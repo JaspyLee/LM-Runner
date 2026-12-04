@@ -631,6 +631,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"dir": str(proj), "items": project_context.list_workspace_files(proj, q, limit=35)})
             except Exception as e:
                 return self._send(400, {"error": str(e)})
+        if parsed_req.path == "/workspace/file":
+            qs = parse_qs(parsed_req.query)
+            try:
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                raw_p = (qs.get("path") or [""])[0].strip().lstrip("@")
+                if not raw_p or raw_p in (".", "./", "\\"):
+                    return self._send(400, {"error": "Provide a file path"})
+                target = (proj / raw_p).resolve()
+                if target != proj and proj not in target.parents:
+                    return self._send(403, {"error": "Path escapes workspace"})
+                if not target.is_file():
+                    return self._send(404, {"error": f"File not found: {raw_p}"})
+                if target.stat().st_size > 2_500_000:
+                    return self._send(413, {"error": "File too large (>2.5 MB)"})
+                content = target.read_text(encoding="utf-8", errors="replace")
+                rel = target.relative_to(proj).as_posix()
+                return self._send(200, {"ok": True, "dir": str(proj), "path": str(target), "rel": rel, "content": content, "size": target.stat().st_size, "lines": len(content.splitlines())})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
         if parsed_req.path == "/workspace/context":
             qs = parse_qs(parsed_req.query)
             try:
@@ -804,6 +823,33 @@ class Handler(BaseHTTPRequestHandler):
                 req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
                 msg = asyncio.run(workspace_git.revert_file(str(req.get("path") or "")))
                 return self._send(200, {"ok": not msg.startswith("Refused"), "result": msg})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if self.path == "/workspace/file":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 3_000_000:
+                    return self._send(413, {"error": "File payload too large"})
+                req = json.loads(self.rfile.read(n))
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                raw_p = str(req.get("path") or "").strip().lstrip("@")
+                if not raw_p or raw_p in (".", "./", "\\"):
+                    return self._send(400, {"error": "Provide a concrete file path"})
+                target = (proj / raw_p).resolve()
+                if target != proj and proj not in target.parents:
+                    return self._send(403, {"error": "Path escapes workspace"})
+                if target.is_dir():
+                    return self._send(400, {"error": "Target is a directory, not a file"})
+                rel = target.relative_to(proj).as_posix()
+                prev = target.read_bytes() if target.is_file() else None
+                content = str(req.get("content") if req.get("content") is not None else "")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                try:
+                    project_context.CheckpointStore(proj).create(f"doc-edit: {rel}", {rel: prev}, [rel])
+                except Exception:
+                    pass
+                return self._send(200, {"ok": True, "dir": str(proj), "path": str(target), "rel": rel, "bytes": len(content.encode("utf-8")), "lines": len(content.splitlines())})
             except Exception as e:
                 return self._send(400, {"error": str(e)})
         if self.path == "/workspace/mention":

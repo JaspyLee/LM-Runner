@@ -524,6 +524,55 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
 .cmd-card pre { margin: 6px 0 0; max-height: 200px; overflow: auto; font-size: 11.5px; padding: 8px; border-radius: 6px; background: rgba(0,0,0,.15); }
 #ctxBadge { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); cursor: pointer; }
 #ctxBadge:hover { color: var(--fg); border-color: var(--accent); }
+/* Doc Viewer / Editor sliding right pane + Full-page expand with Left Live Inference Rail + Mobile/Duo auto-fullscreen */
+#docBtn.on { color: var(--accent); }
+body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+#docPane { width: min(560px, 46vw); min-width: 320px; flex: none; height: 100%; background: var(--side); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; position: relative; z-index: 8; box-shadow: -8px 0 28px rgba(0,0,0,.18); transition: width .22s ease, flex .22s ease; }
+#docPane[hidden] { display: none; }
+:root[data-theme="cyber"] #docPane { background: rgba(8, 10, 17, .95); backdrop-filter: blur(18px); border-left-color: rgba(25, 230, 255, .22); }
+#docResize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 10; }
+#docResize:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+#docPane header { display: flex; align-items: center; gap: 6px; padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px 12px; border-bottom: 1px solid var(--line); flex: none; }
+#docName { flex: 1; min-width: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; font: 600 13px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; }
+#docDirty { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+#docDirty[hidden] { display: none; }
+#docBar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 55%, transparent); flex: none; }
+#docPicker { flex: 1 1 130px; min-width: 110px; max-width: 240px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 4px 7px; font-size: 12px; }
+#docBar button { padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; white-space: nowrap; }
+#docBar button:hover { border-color: var(--accent); }
+#docBar button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+#docModes { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-left: auto; }
+#docModes button { border: 0; border-radius: 0; padding: 4px 9px; background: transparent; color: var(--muted); }
+#docModes button.on { background: var(--accent); color: #fff; }
+#docBody { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+#docEd { flex: 1; min-width: 0; width: 100%; height: 100%; resize: none; border: 0; outline: none; background: var(--bg); color: var(--text); padding: 14px 16px; font: 13.5px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 2; overflow-y: auto; }
+#docPrev { flex: 1; min-width: 0; height: 100%; overflow-y: auto; padding: 14px 18px; background: var(--bg); color: var(--text); border-left: 1px solid var(--line); line-height: 1.6; }
+#docPrev[hidden], #docEd[hidden] { display: none; }
+#docPane[data-view="preview"] #docPrev { border-left: 0; }
+#docFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px max(7px, env(safe-area-inset-bottom)) 12px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); flex: none; }
+#docLiveBadge { display: none; align-items: center; gap: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; color: var(--accent); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 8%, transparent); flex: none; }
+#docMobileBack { position: fixed; top: max(10px, env(safe-area-inset-top)); right: calc(12px + var(--duo-rail, 0px)); z-index: 30; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 600 12.5px/1 system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.3); cursor: pointer; }
+#docMobileBack[hidden] { display: none; }
+/* Expanded full-page mode: Doc fills the page, pushing #main into a compact Left Live Inference Sidebar */
+body.doc-open.doc-expanded #side { margin-left: -260px; pointer-events: none; }
+body.doc-open.doc-expanded #main { width: 330px; min-width: 280px; max-width: 350px; flex: none; border-right: 1px solid var(--line); }
+body.doc-open.doc-expanded #docLiveBadge { display: flex; }
+body.doc-open.doc-expanded #top .title { font-size: 13px; }
+body.doc-open.doc-expanded #top #mascotBtn, body.doc-open.doc-expanded #top #liveBtn, body.doc-open.doc-expanded #top #theme, body.doc-open.doc-expanded #top #pwaReload, body.doc-open.doc-expanded #top #meter { display: none; }
+body.doc-open.doc-expanded #msgs { padding: 10px 10px 16px; font-size: 13.5px; }
+body.doc-open.doc-expanded #composer { padding: 6px 8px 8px; }
+body.doc-open.doc-expanded #tools .pill:not(#think):not(#web):not(#agent) { display: none; }
+body.doc-open.doc-expanded #hint { display: none; }
+body.doc-open.doc-expanded #docPane { flex: 1; width: auto !important; min-width: 0; border-left: 0; box-shadow: none; }
+body.doc-open.doc-expanded #docResize { display: none; }
+/* Constrained mobile screens & iPhone Duo cover screen: automatic full-screen doc editor */
+body.doc-open.doc-mobile-full #docPane { position: fixed; inset: 0; width: 100% !important; min-width: 0; height: 100%; height: var(--duo-full-h, 100dvh); z-index: 25; border-left: 0; box-shadow: none; }
+body.doc-open.doc-mobile-full #docResize, body.doc-open.doc-mobile-full #docExpand { display: none; }
+body.doc-open.doc-mobile-full #docPane header { padding-right: calc(10px + var(--duo-rail, 0px)); }
+body.doc-open.doc-mobile-full #docBar { padding-right: calc(10px + var(--duo-rail, 0px)); }
+body.doc-open.doc-mobile-full #docEd, body.doc-open.doc-mobile-full #docPrev { padding-right: calc(14px + var(--duo-rail, 0px)); font-size: 15px; }
+body.doc-open.doc-mobile-full #docFoot { padding-right: calc(10px + var(--duo-rail, 0px)); padding-bottom: calc(8px + var(--duo-bot, env(safe-area-inset-bottom))); }
+body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
 </style>
 </head>
 <body>
@@ -552,6 +601,7 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
     <div class="title" id="title">New chat</div>
     <div id="chatModelWrap"><select id="chatModel" title="The model answering this chat. Pick another to have it take over from the next reply."></select><span id="chatNote"></span></div>
     <button class="meter" id="meter" hidden title="How full the model's context window is. Click to compact this chat."><span class="bar"><i></i></span><span id="meterText"></span></button>
+    <button class="icon" id="docBtn" title="Doc viewer / editor (slides from right; obscures mascot while open)">📄</button>
     <button class="icon" id="mascotBtn" title="Haru: style and settings">✦</button>
     <button class="icon" id="liveBtn" title="Live output: what every local model is doing right now">◉</button>
     <button class="icon" id="theme" title="Light / dark">◐</button>
@@ -559,6 +609,7 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
     <button class="icon" id="pwaReload" title="Reload app" aria-label="Reload app" onclick="location.reload()">↻</button>
     <button class="icon" id="signOut" title="Sign out" hidden>⎋</button>
   </div>
+  <div id="docLiveBadge"><span>◉ Live inference</span><button type="button" class="pill" id="docPullLive" style="margin-left:auto;padding:2px 8px;font-size:11px" title="Copy latest assistant reply into the Doc Editor">→ Pull to Doc</button></div>
   <div id="scroll"><div id="msgs"></div></div>
   <div id="composer">
     <div id="nudge" hidden><span></span><button class="go">Compact…</button><button class="no" title="Don't remind me again in this chat">Not now</button></div>
@@ -626,6 +677,37 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
   <label class="mrow"><input type="checkbox" id="mFollowOpt"> Watch my cursor after I click the mascot</label>
   <div class="mrow"><button id="mRandom">Surprise me</button><button id="mReset">Reset</button></div>
 </dialog>
+<aside id="docPane" hidden data-view="edit" aria-label="Document viewer and editor">
+  <div id="docResize" title="Drag to resize"></div>
+  <header>
+    <span id="docDirty" hidden title="Unsaved changes"></span>
+    <input id="docName" type="text" value="scratchpad.md" placeholder="filename.md" aria-label="Document filename">
+    <button class="icon" id="docMobileLive" hidden title="Peek at live inference chat">💬</button>
+    <button class="icon" id="docExpand" title="Expand full-page with Live Inference sidebar on the left">⤢</button>
+    <button class="icon" id="docClose" title="Close document pane">✕</button>
+  </header>
+  <div id="docBar">
+    <select id="docPicker" title="Open a file from the active workspace"><option value="">Workspace files…</option></select>
+    <button type="button" id="docNew" title="New blank document">＋ New</button>
+    <button type="button" id="docOpenLocal" title="Open a file from your device (.md, .txt, code, .docx, .pdf)">📂</button>
+    <button type="button" id="docSave" class="primary" title="Save to workspace (Ctrl+S)">💾 Save</button>
+    <button type="button" id="docPull" title="Insert latest assistant reply into editor">← Reply</button>
+    <button type="button" id="docAttach" title="Attach this document to the chat composer">💬 Chat</button>
+    <button type="button" id="docDl" title="Download this document">↓</button>
+    <div id="docModes" role="group" aria-label="Editor view mode">
+      <button type="button" data-dview="edit" class="on">Edit</button>
+      <button type="button" data-dview="split">Split</button>
+      <button type="button" data-dview="preview">Preview</button>
+    </div>
+  </div>
+  <div id="docBody">
+    <textarea id="docEd" spellcheck="true" placeholder="Write Markdown, notes, specs, or open any workspace file…"></textarea>
+    <div id="docPrev" hidden></div>
+  </div>
+  <div id="docFoot"><span id="docStatus">Scratchpad (local)</span><span id="docStats">0 lines · 0 words</span></div>
+  <input type="file" id="docFileInput" hidden>
+</aside>
+<button type="button" id="docMobileBack" hidden>📄 Back to Doc</button>
 <aside id="live" hidden aria-label="Live output">
   <header><h2>Live output</h2><button class="icon" id="liveClose" title="Close">✕</button></header>
   <div class="note">Every local model, including agents and scripts using them. Updates once a second while open.</div>
@@ -1767,6 +1849,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 // ---------- composer, / slash commands & @ mentions ----------
 const SLASH_COMMANDS = [
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
+  { cmd: '/doc', arg: '[path]', desc: 'Open the Doc Viewer / Editor pane (optionally loading a workspace file)' },
   { cmd: '/review', arg: '', desc: 'Angel Security & Correctness code review on uncommitted git diff' },
   { cmd: '/test', arg: '[cmd]', desc: 'Auto-detect & run project tests inline' },
   { cmd: '/undo', arg: '', desc: 'Time-travel checkpoints: view & restore saved file snapshots' },
@@ -1854,6 +1937,7 @@ async function runSlashCommand(raw) {
   const arg = (sp < 0 ? '' : raw.slice(sp + 1)).trim();
   const dir = activeProjectDir();
   if (cmd === '/clear') { $('input').value = ''; grow(); $('newChat').click(); return true; }
+  if (cmd === '/doc') { $('input').value = ''; grow(); openDocPane(arg || ''); return true; }
   if (cmd === '/coder') { $('input').value = ''; grow(); $('settings').click(); dlgTab('coder'); return true; }
   if (cmd === '/compact') {
     $('input').value = ''; grow();
@@ -3026,7 +3110,7 @@ const look = () => {
   }
   return cfg.look;
 };
-let mApp = null, mModel = null, mRaw = null, mLoading = null, mMouth = 0, mTarget = 0, mBusy = false, mLastTalk = 0;
+let mApp = null, mModel = null, mRaw = null, mLoading = null, mMouth = 0, mTarget = 0, mBusy = false, mLastTalk = 0, docPaneOpen = false;
 let mBack = null, mFront = null, mOver = [], mHide = [], mIdx = {}, lookSeq = 0;
 // A necklace sits on her chest, behind her crossed arms. Live2D draws her in one go, so with a necklace on she is
 // drawn in two passes: everything but her arms, then the necklace, then her arms alone (mPass 1 and 2).
@@ -3045,7 +3129,7 @@ const onPointer = e => {
   if (Math.hypot(mPx - mStillX, mPy - mStillY) > 6) { mStillX = mPx; mStillY = mPy; mStillT = mMoved; }      // still = within 6 px
 };
 function mascotFollow(on) {
-  mFollow = on && !!mModel;
+  mFollow = on && !!mModel && !docPaneOpen;
   if (mFollow) { mMoved = Date.now(); window.addEventListener('pointermove', onPointer, { passive: true }); }
   else { window.removeEventListener('pointermove', onPointer); if (mModel) mModel.internalModel.focusController.focus(0, 0); }
   mascotFps();
@@ -3054,7 +3138,7 @@ const loadScript = src => new Promise((ok, bad) => { const s = document.createEl
 // 24 fps idle (smooth arm and body motions), 30 while she talks. Measured: 30 fps costs the model nothing
 // (Chadrock 58.7 tok/s without her, 58.6 with her animating).
 function mascotFps() { if (mApp) mApp.ticker.maxFPS = (mBusy || Date.now() - mLastTalk < 1500) ? 30 : 24; }
-function mascotRun() { if (!mApp) return; if (document.hidden || !cfg.mascot) mApp.ticker.stop(); else { mascotFps(); mApp.ticker.start(); } }
+function mascotRun() { if (!mApp) return; if (document.hidden || !cfg.mascot || docPaneOpen) mApp.ticker.stop(); else { mascotFps(); mApp.ticker.start(); } }
 async function mascotStart() {
   if (mApp) return; if (mLoading) return mLoading;
   mLoading = (async () => {
@@ -3270,7 +3354,7 @@ async function mascotStart() {
 // on her (inside one of her visible pieces) and not on text or a control is passed on to her. The hit test runs
 // only on clicks: the click point is taken into model space and tested against her drawn triangles.
 function mascotHit(x, y) {
-  if (!mModel || !mRaw || !mApp) return false;
+  if (docPaneOpen || !mModel || !mRaw || !mApp) return false;
   const r = mApp.view.getBoundingClientRect(); if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
   const lp = mModel.toLocal(new PIXI.Point((x - r.left) * 220 / r.width, (y - r.top) * 300 / r.height));
   const ci = mRaw.canvasinfo, mx = (lp.x - ci.CanvasOriginX) / ci.PixelsPerUnit, my = (ci.CanvasOriginY - lp.y) / ci.PixelsPerUnit;
@@ -4288,6 +4372,245 @@ newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => {
   renderList();
   await syncChats(true);
 })();
+// ---------- Doc Viewer / Editor Right Pane + Full-Page Expand + Mobile / iPhone Duo Auto-Fullscreen ----------
+let docExpanded = false, docDirty = false, docRelPath = '', docSideWasOpen = false, docMobilePeeking = false;
+let docView = store.get('gufo.docView', 'edit');
+const isConstrainedMobile = () =>
+  window.innerWidth <= 760 ||
+  document.documentElement.hasAttribute('data-duo-rail') ||
+  document.documentElement.hasAttribute('data-duo-bot') ||
+  (window.innerWidth <= 920 && window.innerHeight <= 620);
+
+function updateDocStats() {
+  const txt = $('docEd').value;
+  const lines = txt ? txt.split('\n').length : 0;
+  const words = txt.trim() ? txt.trim().split(/\s+/).length : 0;
+  $('docStats').textContent = `${lines} line${lines === 1 ? '' : 's'} · ${words} word${words === 1 ? '' : 's'} · ${txt.length} chars`;
+  if ($('docPane').dataset.view !== 'edit') $('docPrev').innerHTML = md(txt || '*Empty document*');
+}
+function setDocDirty(d) {
+  docDirty = !!d;
+  $('docDirty').hidden = !docDirty;
+  if (docDirty) $('docStatus').textContent = (docRelPath ? docRelPath + ' · ' : 'Scratchpad · ') + 'Unsaved changes';
+}
+function setDocView(v) {
+  if (!['edit', 'split', 'preview'].includes(v)) v = 'edit';
+  docView = v;
+  store.set('gufo.docView', v);
+  const eff = (v === 'split' && isConstrainedMobile()) ? 'edit' : v;
+  $('docPane').dataset.view = eff;
+  $('docEd').hidden = eff === 'preview';
+  $('docPrev').hidden = eff === 'edit';
+  $('docModes').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.dview === v));
+  if (eff !== 'edit') $('docPrev').innerHTML = md($('docEd').value || '*Empty document*');
+}
+function updateDocResponsive() {
+  if (!docPaneOpen) return;
+  const mob = isConstrainedMobile();
+  document.body.classList.toggle('doc-mobile-full', mob);
+  $('docMobileLive').hidden = !mob;
+  if (mob) {
+    document.body.classList.remove('doc-expanded');
+    document.body.classList.toggle('doc-mobile-peek', docMobilePeeking);
+    $('docMobileBack').hidden = !docMobilePeeking;
+  } else {
+    docMobilePeeking = false;
+    document.body.classList.remove('doc-mobile-peek');
+    $('docMobileBack').hidden = true;
+    document.body.classList.toggle('doc-expanded', docExpanded);
+  }
+  setDocView(docView);
+}
+function setDocExpanded(on) {
+  if (isConstrainedMobile()) return;
+  docExpanded = !!on;
+  if (docExpanded) {
+    docSideWasOpen = !document.body.classList.contains('noside');
+    document.body.classList.add('noside');
+  } else if (docSideWasOpen && window.innerWidth > 760) {
+    document.body.classList.remove('noside');
+  }
+  document.body.classList.toggle('doc-expanded', docExpanded);
+  $('docExpand').textContent = docExpanded ? '⤡' : '⤢';
+  $('docExpand').title = docExpanded ? 'Restore right-side pane' : 'Expand full-page with Live Inference sidebar on the left';
+  updateDocResponsive();
+}
+async function refreshDocFiles() {
+  const sel = $('docPicker');
+  try {
+    const j = await (await fetch(BRIDGE + '/workspace/files?dir=' + encodeURIComponent(activeProjectDir()), { signal: AbortSignal.timeout(3000) })).json();
+    const files = (j.items || []).filter(x => x.kind === 'file');
+    sel.innerHTML = '<option value="">Workspace files (' + files.length + ')…</option>' +
+      files.map(f => `<option value="${esc(f.label)}">${esc(f.label)}</option>`).join('');
+    if (docRelPath) sel.value = docRelPath;
+  } catch { }
+}
+async function loadDocFromWorkspace(relPath) {
+  const p = String(relPath || '').trim().replace(/^@/, '');
+  if (!p) return;
+  $('docStatus').textContent = 'Loading ' + p + '…';
+  try {
+    const r = await fetch(BRIDGE + '/workspace/file?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(p));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) { $('docStatus').textContent = 'Load failed: ' + (j.error || r.status); return; }
+    docRelPath = j.rel;
+    $('docName').value = j.rel;
+    $('docEd').value = j.content || '';
+    setDocDirty(false);
+    $('docStatus').textContent = 'Opened ' + j.rel;
+    updateDocStats();
+    store.set('gufo.docDraft', { name: j.rel, rel: j.rel, text: $('docEd').value });
+  } catch (e) { $('docStatus').textContent = 'Bridge unavailable: ' + e.message; }
+}
+async function saveDocToWorkspace() {
+  const name = ($('docName').value || '').trim() || 'scratchpad.md';
+  const content = $('docEd').value;
+  store.set('gufo.docDraft', { name, rel: name, text: content });
+  $('docStatus').textContent = 'Saving…';
+  try {
+    const r = await fetch(BRIDGE + '/workspace/file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir: activeProjectDir(), path: name, content }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) {
+      docRelPath = j.rel;
+      $('docName').value = j.rel;
+      setDocDirty(false);
+      $('docStatus').textContent = 'Saved ' + j.rel + ' (' + j.lines + ' lines)';
+      refreshDocFiles();
+    } else {
+      $('docStatus').textContent = 'Saved locally (workspace error: ' + (j.error || r.status) + ')';
+    }
+  } catch {
+    setDocDirty(false);
+    $('docStatus').textContent = 'Saved locally in browser scratchpad';
+  }
+}
+function pullLatestReplyToDoc() {
+  const lastBot = [...(cur && cur.msgs || [])].reverse().find(x => x.role === 'assistant' && x.text && x.text.trim());
+  if (!lastBot) { $('docStatus').textContent = 'No assistant reply yet to pull.'; return; }
+  const ed = $('docEd');
+  ed.value = ed.value.trim() ? (ed.value.trimEnd() + '\n\n---\n\n' + lastBot.text) : lastBot.text;
+  setDocDirty(true);
+  updateDocStats();
+  store.set('gufo.docDraft', { name: $('docName').value, rel: docRelPath, text: ed.value });
+  $('docStatus').textContent = 'Inserted latest inference reply';
+}
+function openDocPane(filePath = '') {
+  const wasOpen = docPaneOpen;
+  docPaneOpen = true;
+  docMobilePeeking = false;
+  $('docPane').hidden = false;
+  $('docBtn').classList.add('on');
+  document.body.classList.add('doc-open');
+  // Obscure & disable mascot cleanly while Doc Pane is open
+  if ($('mdlg') && $('mdlg').open) $('mdlg').close();
+  mascotFollow(false);
+  mascotRun();
+  if (!wasOpen) {
+    const saved = store.get('gufo.docDraft', null);
+    if (!filePath && saved && !$('docEd').value) {
+      $('docName').value = saved.name || 'scratchpad.md';
+      docRelPath = saved.rel || '';
+      $('docEd').value = saved.text || '';
+      updateDocStats();
+    }
+  }
+  updateDocResponsive();
+  refreshDocFiles();
+  if (filePath) loadDocFromWorkspace(filePath);
+}
+function closeDocPane() {
+  docPaneOpen = false;
+  docMobilePeeking = false;
+  if (docExpanded) setDocExpanded(false);
+  $('docPane').hidden = true;
+  $('docBtn').classList.remove('on');
+  $('docMobileBack').hidden = true;
+  document.body.classList.remove('doc-open', 'doc-expanded', 'doc-mobile-full', 'doc-mobile-peek');
+  // Re-enable mascot seamlessly when Doc Pane closes
+  mascotRun();
+  if (cfg.mascot && cfg.mFollow) mascotFollow(true);
+}
+$('docBtn').onclick = () => docPaneOpen ? closeDocPane() : openDocPane();
+$('docClose').onclick = closeDocPane;
+$('docExpand').onclick = () => setDocExpanded(!docExpanded);
+$('docMobileLive').onclick = () => { docMobilePeeking = true; updateDocResponsive(); };
+$('docMobileBack').onclick = () => { docMobilePeeking = false; updateDocResponsive(); };
+$('docModes').querySelectorAll('button').forEach(b => b.onclick = () => setDocView(b.dataset.dview));
+$('docPicker').onchange = () => { if ($('docPicker').value) loadDocFromWorkspace($('docPicker').value); };
+$('docNew').onclick = () => { docRelPath = ''; $('docName').value = 'untitled.md'; $('docEd').value = ''; setDocDirty(false); $('docStatus').textContent = 'New document'; updateDocStats(); $('docEd').focus(); };
+$('docSave').onclick = saveDocToWorkspace;
+$('docPull').onclick = pullLatestReplyToDoc;
+$('docPullLive').onclick = pullLatestReplyToDoc;
+$('docAttach').onclick = () => {
+  const name = ($('docName').value || '').trim() || 'document.md';
+  const txt = $('docEd').value;
+  if (!txt.trim()) { $('docStatus').textContent = 'Nothing to attach.'; return; }
+  pendingDocs = pendingDocs.filter(d => d.name !== name);
+  pendingDocs.push({ name, text: txt });
+  renderPending();
+  $('docStatus').textContent = 'Attached ' + name + ' to chat composer';
+  if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+  $('input').focus();
+};
+$('docDl').onclick = () => {
+  const name = ($('docName').value || '').trim() || 'document.md';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([$('docEd').value], { type: 'text/plain;charset=utf-8' }));
+  a.download = name.split('/').pop() || 'document.md';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$('docOpenLocal').onclick = () => $('docFileInput').click();
+$('docFileInput').onchange = async () => {
+  const f = $('docFileInput').files[0]; $('docFileInput').value = '';
+  if (!f) return;
+  try {
+    const txt = await readDoc(f, f.name);
+    docRelPath = '';
+    $('docName').value = f.name;
+    $('docEd').value = txt;
+    setDocDirty(true);
+    $('docStatus').textContent = 'Loaded local file ' + f.name;
+    updateDocStats();
+  } catch (e) { $('docStatus').textContent = 'Could not read file: ' + (e.message || e); }
+};
+$('docEd').addEventListener('input', () => {
+  setDocDirty(true);
+  updateDocStats();
+  store.set('gufo.docDraft', { name: $('docName').value, rel: docRelPath, text: $('docEd').value });
+});
+$('docEd').addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveDocToWorkspace(); return; }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const el = $('docEd'), s = el.selectionStart, en = el.selectionEnd;
+    el.value = el.value.slice(0, s) + '  ' + el.value.slice(en);
+    el.selectionStart = el.selectionEnd = s + 2;
+    setDocDirty(true); updateDocStats();
+  }
+});
+// Desktop drag-to-resize on left border of Doc Pane
+(() => {
+  const h = $('docResize'); let dragging = false;
+  h.addEventListener('pointerdown', e => {
+    if (docExpanded || isConstrainedMobile()) return;
+    dragging = true; h.setPointerCapture(e.pointerId); document.body.style.userSelect = 'none';
+  });
+  h.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const w = Math.max(320, Math.min(window.innerWidth - 300, window.innerWidth - e.clientX));
+    $('docPane').style.width = w + 'px';
+  });
+  const end = () => { dragging = false; document.body.style.userSelect = ''; };
+  h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+})();
+window.addEventListener('resize', updateDocResponsive);
+new MutationObserver(updateDocResponsive).observe(document.documentElement, { attributes: true, attributeFilter: ['data-duo-rail', 'data-duo-bot'] });
+
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !ctrl) syncChats(false); });
 </script>
 </body>

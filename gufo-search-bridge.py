@@ -293,6 +293,7 @@ import runner_registry
 import agent_proxy
 import workspace_git
 import safety_policy
+import project_context
 import lm_coder
 remote_web.ensure_auth()
 runner_registry.sync_proxy_targets(remote_web.PROXY_TARGETS)
@@ -306,7 +307,7 @@ _CODER_JOBS: dict[str, dict] = {}
 
 def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], verify_cmd: str, model: str,
                      policy: str = "safe", mode: str = "solo", angel_url: str = "", angel_model: str = "",
-                     devil_url: str = "", devil_model: str = "", devil_temp: float = 0.65) -> dict:
+                     devil_url: str = "", devil_model: str = "", devil_temp: float = 0.65, worktree: bool = False) -> dict:
     import threading as _th, uuid as _uuid, time as _time
     jid = _uuid.uuid4().hex[:10]
     job = {
@@ -317,6 +318,8 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
         "model": model or "auto",
         "policy": policy,
         "mode": mode,
+        "worktree": bool(worktree),
+        "worktree_branch": "",
         "status": "running",
         "events": [],
         "stats": {},
@@ -337,9 +340,15 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
 
     def _run():
         try:
-            project_dir.mkdir(parents=True, exist_ok=True)
+            target_dir = project_dir
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if worktree:
+                target_dir, br = lm_coder.create_git_worktree(project_dir, (task or "backlog")[:24])
+                job["worktree_branch"] = br
+                job["dir"] = str(target_dir)
+                _emit({"type": "phase", "phase": "worktree", "text": f"Created isolated git worktree branch '{br}' at {target_dir}"})
             coder = lm_coder.LMCoder(
-                project_dir,
+                target_dir,
                 base_url=f"http://127.0.0.1:{PORT}/v1",
                 model=model or "auto",
                 verify_cmd=verify_cmd,
@@ -354,7 +363,7 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
                 stop_check=lambda: bool(job["stop"]),
             )
             if backlog_lines:
-                bl = project_dir / ".lm-coder" / "backlog.md"
+                bl = target_dir / ".lm-coder" / "backlog.md"
                 bl.parent.mkdir(parents=True, exist_ok=True)
                 md_lines = ["# Autonomous Backlog"] + [
                     l if re.match(r"^\s*-\s*\[[ x!]\]", l) else f"- [ ] {l.strip()}"
@@ -379,12 +388,78 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
 
     _th.Thread(target=_run, daemon=True, name=f"lm-coder-{jid}").start()
     return {k: v for k, v in job.items() if k != "stop"}
+
+
+async def _tool_remember_fact(key: str, value: str, category: str = "note") -> str:
+    entry = project_context.remember(WORKSPACE, key, value, category)
+    return f"Remembered [{entry['category']}] {entry['key']}: {entry['value']}"
+
+
+async def _tool_spawn_subagent(goal: str, focus_path: str = ".", role: str = "research") -> str:
+    coder = lm_coder.LMCoder(WORKSPACE, base_url=f"http://127.0.0.1:{PORT}/v1", mode="solo")
+    return coder.run_subagent(goal, focus_path or ".", role or "research")
+
+
+def _resolve_proj_dir(raw_dir: str, headers) -> Path:
+    d = str(raw_dir or ".").strip()
+    if remote_web.is_remote_req(headers):
+        return _ws_path(d)
+    p = Path(d)
+    return p.resolve() if p.is_absolute() else _ws_path(d)
+
+
+def _doctor_report(proj: Path) -> dict:
+    """Comprehensive system diagnostics across all runners, NPU, VRAM, Angel/Devil pairing, and workspace."""
+    ad = lm_coder.discover_angel_devil_endpoints(f"http://127.0.0.1:{PORT}/v1")
+    npu_xclbins = list((Path(r"D:\LocalAI\gufo\npu-tools\runtime_mk")).glob("*.xclbin")) if Path(r"D:\LocalAI\gufo\npu-tools\runtime_mk").is_dir() else []
+    npu_dev = ""
+    try:
+        import subprocess as _sp
+        r = _sp.run(
+            ["powershell.exe", "-NoProfile", "-Command", "(Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -match '\\b(NPU|IPU)\\b|Compute Accelerator' } | Select-Object -First 1).FriendlyName"],
+            capture_output=True, text=True, timeout=6, creationflags=0x08000000,
+        )
+        npu_dev = (r.stdout or "").strip()
+    except Exception:
+        pass
+    ctx = project_context.load_project_context(proj)
+    cps = project_context.CheckpointStore(proj).list()
+    hooks = project_context.load_hooks(proj)
+    return {
+        "ok": True,
+        "bridge_port": PORT,
+        "vram": vram_status(),
+        "gpu_dedicated_gb": gpu_dedicated_gb(),
+        "npu": {
+            "device": npu_dev or "Not detected",
+            "xclbins": len(npu_xclbins),
+            "gufo_npu_ready": bool(npu_dev and npu_xclbins),
+        },
+        "live_runners": ad["live"],
+        "angel_devil": {
+            "dual_models": ad["dual_models"],
+            "angel": ad["angel"],
+            "devil": ad["devil"],
+        },
+        "workspace": {
+            "path": str(proj),
+            "instructions": ctx["labels"],
+            "memory_count": ctx["memory_count"],
+            "hooks": {k: len(v) for k, v in hooks.items()},
+            "checkpoints": len(cps),
+            "detected_test_cmd": project_context.detect_test_command(proj),
+        },
+    }
+
+
 TOOLS.update({
     "repo_map": workspace_git.repo_map,
     "git_status": workspace_git.git_status,
     "git_diff": workspace_git.git_diff,
     "revert_file": workspace_git.revert_file,
     "run_command": workspace_git.run_command,
+    "remember_fact": _tool_remember_fact,
+    "spawn_subagent": _tool_spawn_subagent,
 })
 ALLOWED_ARGS.update({
     "repo_map": {"path", "max_files"},
@@ -392,6 +467,8 @@ ALLOWED_ARGS.update({
     "git_diff": {"path"},
     "revert_file": {"path"},
     "run_command": {"command", "cwd"},
+    "remember_fact": {"key", "value", "category"},
+    "spawn_subagent": {"goal", "focus_path", "role"},
 })
 try:
     import creative_tools
@@ -538,6 +615,55 @@ class Handler(BaseHTTPRequestHandler):
                 elif any(proj.glob("tests/test_*.py")) or any(proj.glob("test_*.py")):
                     suggested = "python -m unittest discover -v"
             return self._send(200, {"path": str(proj), "exists": exists, "pending_backlog": pending, "suggested_verify": suggested})
+        if parsed_req.path == "/workspace/files":
+            qs = parse_qs(parsed_req.query)
+            try:
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                q = (qs.get("q") or [""])[0]
+                return self._send(200, {"dir": str(proj), "items": project_context.list_workspace_files(proj, q, limit=35)})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if parsed_req.path == "/workspace/context":
+            qs = parse_qs(parsed_req.query)
+            try:
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                ctx = project_context.load_project_context(proj)
+                cps = project_context.CheckpointStore(proj).list()
+                hooks = project_context.load_hooks(proj)
+                return self._send(200, {
+                    "dir": str(proj),
+                    **ctx,
+                    "hooks": {k: len(v) for k, v in hooks.items()},
+                    "checkpoints": cps[:10],
+                    "detected_test_cmd": project_context.detect_test_command(proj),
+                })
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if parsed_req.path == "/workspace/memory":
+            qs = parse_qs(parsed_req.query)
+            try:
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                return self._send(200, {"dir": str(proj), "items": project_context.list_memories(proj)})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if parsed_req.path == "/workspace/checkpoints":
+            qs = parse_qs(parsed_req.query)
+            try:
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                store = project_context.CheckpointStore(proj)
+                cid = (qs.get("diff") or [""])[0].strip()
+                if cid:
+                    return self._send(200, {"id": cid, "diff": store.diff(cid)})
+                return self._send(200, {"dir": str(proj), "checkpoints": store.list()})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if parsed_req.path == "/doctor":
+            qs = parse_qs(parsed_req.query)
+            try:
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                return self._send(200, _doctor_report(proj))
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
         if self.path.startswith("/mascot/"):
             return self._static()
         if self.path.startswith("/ws-image?path="):
@@ -672,6 +798,119 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": not msg.startswith("Refused"), "result": msg})
             except Exception as e:
                 return self._send(400, {"error": str(e)})
+        if self.path == "/workspace/mention":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 8000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                res = project_context.resolve_mention(proj, str(req.get("mention") or ""))
+                return self._send(200 if res.get("ok") else 400, res)
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if self.path == "/workspace/memory":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                action = str(req.get("action") or "remember").lower()
+                if action == "forget":
+                    ok = project_context.forget(proj, str(req.get("key") or ""))
+                    return self._send(200, {"ok": ok, "items": project_context.list_memories(proj)})
+                entry = project_context.remember(proj, str(req.get("key") or ""), str(req.get("value") or ""), str(req.get("category") or "note"))
+                return self._send(200, {"ok": True, "entry": entry, "items": project_context.list_memories(proj)})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if self.path == "/workspace/init":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                p, content, created = project_context.generate_lm_md(proj, overwrite=bool(req.get("overwrite")))
+                return self._send(200, {"ok": True, "path": str(p), "created": created, "content": content})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if self.path == "/workspace/test":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Running tests is only available on the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                cmd = str(req.get("command") or "").strip() or project_context.detect_test_command(proj)
+                if not cmd:
+                    return self._send(200, {"ok": False, "command": "", "exit_code": 1, "output": "No test runner auto-detected. Pass a command (e.g. '/test pytest -q')."})
+                sb = lm_coder.ProjectSandbox(proj, policy="safe", trusted_verify_cmd=cmd)
+                rc, out = sb.tool_run_command(cmd, ".", timeout=90, trusted=False)
+                return self._send(200, {"ok": rc == 0, "command": cmd, "exit_code": rc, "output": out[:8000]})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+        if self.path == "/workspace/review":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 64000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                coder = lm_coder.LMCoder(proj, base_url=f"http://127.0.0.1:{PORT}/v1", mode="angel-devil")
+                rep = coder.review_workspace_diff(str(req.get("diff") or ""))
+                return self._send(200, {"ok": True, "review": rep})
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if self.path == "/workspace/plan":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 32000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                task = str(req.get("task") or "").strip()
+                if not task:
+                    return self._send(400, {"error": "Provide a task to plan."})
+                coder = lm_coder.LMCoder(proj, base_url=f"http://127.0.0.1:{PORT}/v1", verify_cmd=str(req.get("verify") or ""), mode="angel-devil")
+                milestones = coder.plan_task(task)
+                return self._send(200, {
+                    "ok": True,
+                    "dir": str(proj),
+                    "task": task,
+                    "verify": coder.verify_cmd,
+                    "milestones": milestones,
+                    "angel_model": coder.angel_model,
+                    "devil_model": coder.devil_model,
+                    "dual_models": coder.dual_models,
+                })
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if self.path == "/workspace/checkpoints/restore":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                cid = str(req.get("id") or "").strip()
+                res = project_context.CheckpointStore(proj).restore(cid)
+                return self._send(200, res)
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+        if self.path == "/coder/compact":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 400000 else b"{}")
+                msgs = req.get("messages") or []
+                if not isinstance(msgs, list) or len(msgs) < 4:
+                    return self._send(200, {"ok": True, "summary": "", "dropped": 0, "note": "Conversation is already short."})
+                keep = max(2, min(int(req.get("keep_recent") or 4), 10))
+                older = msgs[:-keep]
+                lines = []
+                for m in older:
+                    r = str(m.get("role") or "user").upper()
+                    c = m.get("content")
+                    txt = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
+                    lines.append(f"{r}: {txt[:500]}")
+                raw = "\n".join(lines)[:16000]
+                coder = lm_coder.LMCoder(WORKSPACE, base_url=f"http://127.0.0.1:{PORT}/v1", mode="angel-devil")
+                ch = coder._chat([
+                    {"role": "system", "content": "Compress these earlier chat turns into a crisp, high-signal continuation checkpoint: key decisions, files touched, active constraints, and open next steps. Under 220 words."},
+                    {"role": "user", "content": raw},
+                ], tools=None, think=False, temperature=0.1, max_tokens=600, role="angel")
+                summary = re.sub(r"<think>[\s\S]*?(?:</think>|$)", "", (ch.get("message") or {}).get("content") or "").strip()
+                return self._send(200, {"ok": True, "summary": summary, "dropped": len(older), "kept": keep, "model": coder.angel_model})
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
         if self.path == "/coder/start":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -703,6 +942,7 @@ class Handler(BaseHTTPRequestHandler):
                     devil_url=str(req.get("devil_url") or "").strip(),
                     devil_model=str(req.get("devil_model") or "").strip(),
                     devil_temp=devil_temp,
+                    worktree=bool(req.get("worktree")),
                 )
                 return self._send(200, {"ok": True, "job": job})
             except ValueError as e:

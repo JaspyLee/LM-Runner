@@ -44,7 +44,19 @@ if ($Port -eq 8080) {
     } catch { [Console]::Error.WriteLine("start-qwen: could not update the opencode context limit: $($_.Exception.Message)") }
 }   # tested 2026-11-19: 100k-token document read fine, about 20 GB RAM left free
 $env:GUFO_MODELS_DIR = "$root\gufo-models"
-if (Test-Path "$root\gufo\npu-tools\runtime_mk") { $env:GUFO_NPU_DIR = "$root\gufo\npu-tools" }
+if (Test-Path "$root\gufo\npu-tools\runtime_mk") {
+    if ($env:GUFO_NPU -ne '0') {
+        $env:GUFO_NPU_DIR = "$root\gufo\npu-tools"
+        if ($Model -eq 'qwen4') {
+            if (-not $env:GUFO_TWO_BANK) { $env:GUFO_TWO_BANK = '1' }
+            if (-not $env:GUFO_NPU_WHOLE) { $env:GUFO_NPU_WHOLE = '1' }
+            # Keep prefill scratch compact (~3 GiB vs ~9 GiB) in 64 GB VRAM mode so dual Angel/Devil fits comfortably
+            if (-not $env:GUFO_PREFILL_TILE -and (Test-Path "$root\vram-mode.txt") -and ((Get-Content "$root\vram-mode.txt" -TotalCount 1).Trim() -eq '64')) {
+                $env:GUFO_PREFILL_TILE = '8192'
+            }
+        }
+    }
+}
 $exe = "$root\gufo\gufo.exe"; $healthPath = '/ready'
 Set-Location "$root\gufo"
 # Measured 2026-11-20 (pagefile now 90 GB on C:, commit limit 119.5 GB, about 16 GB commit left once loaded):

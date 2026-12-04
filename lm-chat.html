@@ -246,7 +246,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 #side { width: 260px; height: 100%; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; transition: margin-left .18s, transform .2s ease; }
 body.noside #side { margin-left: -260px; }
 #sideClose { display: none; padding: 4px 8px; font-size: 14px; line-height: 1; }
-#sideScrim { position: fixed; inset: 0; z-index: 21; background: rgba(0, 0, 0, .58); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+/* Keep #sideScrim display:none when closed so WebKit/iPhone Duo never sees a fixed full-screen layer blocking Liquid Glass / right-rail transparency. */
+#sideScrim { display: none; position: fixed; inset: 0; z-index: 21; background: rgba(0, 0, 0, .58); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 #side header { padding: max(14px, env(safe-area-inset-top)) 14px 10px max(14px, env(safe-area-inset-left)); display: flex; align-items: center; gap: 10px; }
 .logo { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; line-height: 1; }
 .logo svg.lm-mark { width: 88%; height: 88%; display: block; overflow: visible; }
@@ -486,9 +487,9 @@ dialog#xdlg { width: min(740px, 95vw); max-height: 88vh; overflow-y: auto; }
 @media (max-width: 760px) {
   #live { position: fixed; right: 0; z-index: 6; height: 100%; box-shadow: var(--shadow); }
   #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; height: 100%; max-width: calc(100vw - var(--duo-rail, 0px) - 36px); margin-left: 0 !important; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
-  body.noside #side { transform: translateX(-104%); visibility: hidden; pointer-events: none; }
-  body:not(.noside) #side { transform: translateX(0); visibility: visible; pointer-events: auto; }
-  body:not(.noside) #sideScrim { opacity: 1; pointer-events: auto; }
+  body.noside #side { display: none; }
+  body:not(.noside) #side { display: flex; }
+  body:not(.noside) #sideScrim { display: block; }
   #sideClose { display: inline-flex; align-items: center; justify-content: center; }
   #top { flex-wrap: wrap; row-gap: 6px; column-gap: 4px; padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
   #top .icon { padding: 5px 7px; }
@@ -545,7 +546,7 @@ body.kbd-open #composer { padding-bottom: 2px; }
   body:not(.noside) #tools .pill { padding: 4px 8px; font-size: 12px; }
   body:not(.noside) #send { padding: 5px 12px; font-size: 13.5px; }
   body.doc-open:not(.noside):not(.doc-mobile-full) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
-  body.doc-open:not(.noside):not(.doc-mobile-full) #sideScrim { opacity: 1; pointer-events: auto; }
+  body.doc-open:not(.noside):not(.doc-mobile-full) #sideScrim { display: block; }
   body.doc-open:not(.noside):not(.doc-mobile-full) #sideClose { display: inline-flex; align-items: center; justify-content: center; }
 }
 @media (max-width: 640px) {
@@ -602,9 +603,9 @@ html[data-duo-cover]:not([data-duo-land]) dialog .row { flex-direction: column; 
 html[data-duo-cover] dialog .tabs { flex-wrap: wrap; overflow-x: visible; gap: 5px; }
 html[data-duo-cover] dialog .tabs button { padding: 5px 9px; font-size: 12px; border-radius: 8px; }
 html[data-duo-cover] #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0 !important; max-width: calc(100% - var(--duo-rail, 0px) - 36px); background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
-html[data-duo-cover] body.noside #side { transform: translateX(-104%); visibility: hidden; pointer-events: none; }
-html[data-duo-cover] body:not(.noside) #side { transform: translateX(0); visibility: visible; pointer-events: auto; }
-html[data-duo-cover] body:not(.noside) #sideScrim { opacity: 1; pointer-events: auto; }
+html[data-duo-cover] body.noside #side { display: none; }
+html[data-duo-cover] body:not(.noside) #side { display: flex; }
+html[data-duo-cover] body:not(.noside) #sideScrim { display: block; }
 html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; justify-content: center; }
 #duoEdgeGuard { position: fixed; top: 0; right: 0; height: 1px; pointer-events: none; background: none; overflow: visible; z-index: 2147483647; }
 #duoEdgeGuard > div { position: absolute; top: 0; right: 0; width: 100%; height: 200vh; pointer-events: none; background: none; }
@@ -657,7 +658,7 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 /* Expanded full-page mode: Doc fills the page, pushing #main into a compact Left Live Inference Sidebar */
 body.doc-open.doc-expanded.noside #side { margin-left: -260px; pointer-events: none; }
 body.doc-open.doc-expanded:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0; pointer-events: auto; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
-body.doc-open.doc-expanded:not(.noside) #sideScrim { opacity: 1; pointer-events: auto; }
+body.doc-open.doc-expanded:not(.noside) #sideScrim { display: block; }
 body.doc-open.doc-expanded:not(.noside) #sideClose { display: inline-flex; align-items: center; justify-content: center; }
 body.doc-open:not(.noside):not(.doc-expanded):not(.doc-mobile-full) #docPane { width: min(520px, calc((100vw - 260px) * 0.48)); }
 body.doc-open.doc-expanded #main { width: 330px; min-width: 280px; max-width: 350px; flex: none; border-right: 1px solid var(--line); }
@@ -2066,7 +2067,7 @@ async function runSlashCommand(raw) {
       `- **UA / Platform:** \`${navigator.platform}\` · \`maxTouchPoints=${navigator.maxTouchPoints}\` · \`${navigator.userAgent.slice(0, 96)}\``,
       `- **Screen / Inner / Outer:** \`${screen.width}×${screen.height}\` / \`${innerWidth}×${innerHeight}\` / \`${outerWidth}×${outerHeight}\``,
       `- **VisualViewport:** \`${vv ? `${Math.round(vv.width)}×${Math.round(vv.height)} @ ${vv.scale.toFixed(2)}x` : 'n/a'}\` · **Orientation:** \`${(screen.orientation && screen.orientation.type) || 'n/a'}\``,
-      `- **Duo Rail:** \`rail=${duoRail}px\` · \`full=${duoFull}px\` · \`bot=${duoBot}px\` · \`cover=${rt.hasAttribute('data-duo-cover')}\` · \`blocked=${duoBlockedShape || 'none'}\``,
+      `- **Duo Rail:** \`rail=${duoRail}px\` · \`full=${duoFull}px\` · \`bot=${duoBot}px\` · \`cover=${rt.hasAttribute('data-duo-cover')}\``,
       `- **Sidebar / Main / Box:** \`#side ${Math.round(sideRect.width)}px (${getComputedStyle($('side')).position})\` · \`#main ${Math.round(mainRect.left)}..${Math.round(mainRect.right)}\` · \`#box ${Math.round(boxRect.left)}..${Math.round(boxRect.right)} (bottom=${Math.round(boxRect.bottom)})\``,
     ].join('\n');
     appendLocalCard(raw, md);
@@ -4227,7 +4228,7 @@ function mascotPlace(mode, sliding) {
   mascotDisplayApply(sliding);
   if (!sliding && !mSliding) mdlgTimer = setTimeout(mdlgPlace, 400);      // after her slide (0.35 s), move the Style pane clear of her
 }
-let duoRail = 0, duoFull = 0, duoBot = 0, duoFullH = 0, duoLand = false, duoBaseH = 0, duoShape = '', duoBlockedShape = '', duoScaleTimer = null, duoEdgeEl = null, duoBotEl = null;
+let duoRail = 0, duoFull = 0, duoBot = 0, duoFullH = 0, duoLand = false, duoBaseH = 0, duoShape = '', duoEdgeEl = null, duoBotEl = null;
 const DUO_ORIG_VP = 'width=device-width, initial-scale=1, viewport-fit=cover';
 const DUO_STANDINS = [[320, 568], [375, 667], [390, 844], [414, 896]];
 const duoScreenShape = () => {
@@ -4246,7 +4247,7 @@ function duoMeasure() {
   const h = kbd && duoBaseH ? duoBaseH : innerHeight;
   if (!kbd) duoBaseH = innerHeight;
   const standalone = matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
-  const isPort = type ? type === 'portrait-primary' : (innerWidth < h);
+  const isPort = type ? type.startsWith('portrait') : (innerWidth < h);
   const isLand = type ? type.startsWith('landscape') : (innerWidth > h);
   const shortSide = Math.min(screen.width, screen.height);
   const longSide = Math.max(screen.width, screen.height);
@@ -4254,7 +4255,7 @@ function duoMeasure() {
   const rightSide = !isLand || type !== 'landscape-primary';
   const shown = vv ? vv.width * vv.scale : innerWidth;
   if (isCover) {
-    if (!isPort && !(rightSide && isLand)) return null;
+    if (!isPort && !((standalone || rightSide) && isLand)) return null;
     let full = isLand ? longSide : shortSide;
     const hidden = outerHeight === innerHeight && DUO_STANDINS.some(([w, sh]) => screen.width === w && screen.height === sh);
     if (hidden && isPort) {
@@ -4271,13 +4272,12 @@ function duoMeasure() {
     const vpH = botGap > 0 ? Math.round(fullH) : Math.ceil(h - 0.05);
     return { full: Math.round(full), gap, height: vpH, botGap, land: isLand, cover: true };
   }
-  // Unfolded iPhone Duo in Standalone Web App: iOS places an ~84-96pt vertical status rail on the right in both Full View and Split View right half.
+  // Unfolded iPhone Duo in Standalone Web App: iOS places an ~84-96pt vertical status rail on the right in Full View (landscape & portrait) and Split View right half.
   if (!standalone) return null;
-  if (isLand) {
-    const gap = Math.round(longSide - shown);
-    if (gap >= 40 && gap <= 120) {
-      return { full: Math.round(longSide), gap, height: Math.ceil(h - 0.05), botGap: 0, land: true, cover: false };
-    }
+  const full = isLand ? longSide : shortSide;
+  const gap = Math.round(full - shown);
+  if (gap >= 40 && gap <= 120) {
+    return { full: Math.round(full), gap, height: Math.ceil(h - 0.05), botGap: 0, land: isLand, cover: false };
   }
   const halfFull = Math.round(longSide / 2);
   const halfGap = Math.round(halfFull - shown);
@@ -4288,7 +4288,6 @@ function duoMeasure() {
 }
 function duoRestore(vp) {
   const root = document.documentElement;
-  clearTimeout(duoScaleTimer); duoScaleTimer = null;
   duoRail = 0; duoFull = 0; duoBot = 0; duoFullH = 0; duoLand = false; duoBaseH = 0; duoShape = '';
   if (vp && vp.getAttribute('content') !== DUO_ORIG_VP) vp.setAttribute('content', DUO_ORIG_VP);
   root.removeAttribute('data-duo-rail');
@@ -4312,16 +4311,13 @@ function syncDuoRail() {
     setTimeout(syncKbd, 250);
     return;
   }
-  if (duoBlockedShape && duoBlockedShape === nowShape) return;
-  if (duoBlockedShape && duoBlockedShape !== nowShape) duoBlockedShape = '';
   const vv = window.visualViewport;
   if (duoRail && vv && vv.scale > 1.03) return;
   const s = duoMeasure();
   const root = document.documentElement;
   if (s) {
     const content = `width=${s.full}, height=${s.height}, initial-scale=1, minimum-scale=1, viewport-fit=cover`;
-    const changed = vp.getAttribute('content') !== content;
-    if (changed) vp.setAttribute('content', content);
+    if (vp.getAttribute('content') !== content) vp.setAttribute('content', content);
     duoRail = s.gap; duoFull = s.full; duoBot = s.botGap; duoFullH = s.height; duoLand = s.land; duoShape = nowShape;
     root.setAttribute('data-duo-rail', 'right');
     if (s.cover) root.setAttribute('data-duo-cover', '1'); else root.removeAttribute('data-duo-cover');
@@ -4342,18 +4338,6 @@ function syncDuoRail() {
     if (!duoEdgeEl) { duoEdgeEl = document.createElement('div'); duoEdgeEl.id = 'duoEdgeGuard'; duoEdgeEl.setAttribute('aria-hidden', 'true'); duoEdgeEl.appendChild(document.createElement('div')); root.appendChild(duoEdgeEl); }
     duoEdgeEl.style.width = (s.gap + 8) + 'px';
     if (window.scrollX) window.scrollTo(0, window.scrollY);
-    // Safety net for unfolded / Split View: if iOS zooms out (shrink-to-fit) instead of extending behind the status rail, revert immediately.
-    if (!s.cover && changed) {
-      clearTimeout(duoScaleTimer);
-      duoScaleTimer = setTimeout(() => {
-        const v2 = window.visualViewport;
-        if (duoRail && v2 && v2.scale < 0.97) {
-          duoBlockedShape = duoShape;
-          duoRestore(vp);
-          mRefit();
-        }
-      }, 180);
-    }
   } else if (duoRail) {
     duoRestore(vp);
   }

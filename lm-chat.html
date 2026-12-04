@@ -621,6 +621,7 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
   <h3>Settings</h3>
   <div class="tabs" role="tablist">
     <button type="button" class="on" id="tabGen" role="tab" aria-selected="true">General</button>
+    <button type="button" id="tabCoder" role="tab" aria-selected="false">Auto-Coder</button>
     <button type="button" id="tabHub" role="tab" aria-selected="false">Model Hub</button>
     <button type="button" id="tabAgents" role="tab" aria-selected="false">Agents &amp; Plugins</button>
     <button type="button" id="tabProf" role="tab" aria-selected="false">Profile &amp; Access</button>
@@ -647,6 +648,23 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
     <label for="api">Server address</label>
     <input id="api" type="text">
     <div class="btns"><button id="dlgCancel">Cancel</button><button class="primary" id="dlgSave">Save</button></div>
+  </div>
+  <div class="pane" id="paneCoder" hidden>
+    <p class="dim">Run <b>LM-Coder</b> continuously &amp; hands-off against your active local model (Qwen4 + NPU). Plans milestones, checkpoints files, runs your verify command, self-corrects failures, and rolls back automatically if a milestone breaks.</p>
+    <div class="row">
+      <div><label for="acDir">Project folder (relative to workspace or local path)</label><input id="acDir" type="text" value="." placeholder="e.g. my-app or D:\Projects\my-app"></div>
+      <div><label for="acVerify">Verify / test command</label><input id="acVerify" type="text" placeholder="e.g. python -m unittest discover -v"></div>
+    </div>
+    <label for="acTask">Task or continuous backlog (1 line = single task; multiple lines = sequential backlog queue)</label>
+    <textarea id="acTask" rows="4" placeholder="Fix failing tests in test_app.py&#10;Add CSV export endpoint with unit tests&#10;Update README with usage examples"></textarea>
+    <div class="pw-actions" style="margin-top:10px">
+      <button type="button" class="primary" id="acStart">▶ Start Autonomous Run</button>
+      <button type="button" id="acRefresh">Refresh</button>
+      <span id="acMsg" class="dim" style="margin:0"></span>
+    </div>
+    <label style="margin-top:12px">Autonomous runs &amp; live feed</label>
+    <div id="acJobs" class="hub-list" style="max-height:260px"></div>
+    <div class="btns"><button type="button" id="acClose">Close</button></div>
   </div>
   <div class="pane" id="paneHub" hidden>
     <p class="dim">Search Hugging Face GGUF models, check 64 GB / 96 GB VRAM fit and tool-calling quant quality before downloading, and zero-copy hardlink across runners.</p>
@@ -1841,7 +1859,7 @@ function openXray(m) {
   $('xdlg').showModal();
 }
 
-let hubPollTimer = null;
+let hubPollTimer = null, coderPollTimer = null;
 async function loadProfileAuth() {
   const base = IS_WEB ? '' : BRIDGE;
   $('pwMsg').className = 'pw-msg'; $('pwMsg').textContent = '';
@@ -1890,16 +1908,65 @@ async function updateWebPasscode(generate) {
   }
 }
 function dlgTab(which) {
-  const map = { gen: ['tabGen', 'paneGen'], hub: ['tabHub', 'paneHub'], agents: ['tabAgents', 'paneAgents'], prof: ['tabProf', 'paneProf'] };
+  const map = { gen: ['tabGen', 'paneGen'], coder: ['tabCoder', 'paneCoder'], hub: ['tabHub', 'paneHub'], agents: ['tabAgents', 'paneAgents'], prof: ['tabProf', 'paneProf'] };
   for (const [k, [tid, pid]] of Object.entries(map)) {
     const on = k === which;
     $(tid).classList.toggle('on', on); $(tid).setAttribute('aria-selected', String(on));
     $(pid).hidden = !on;
   }
   clearInterval(hubPollTimer); hubPollTimer = null;
+  clearInterval(coderPollTimer); coderPollTimer = null;
   if (which === 'prof') loadProfileAuth();
+  if (which === 'coder') { refreshCoderJobs(); coderPollTimer = setInterval(refreshCoderJobs, 2000); }
   if (which === 'hub') { refreshHubJobs(); hubPollTimer = setInterval(refreshHubJobs, 2500); }
   if (which === 'agents') loadAgentsPanel();
+}
+async function refreshCoderJobs() {
+  try {
+    const j = await (await fetch(BRIDGE + '/coder/status', { signal: AbortSignal.timeout(4000) })).json();
+    const box = $('acJobs'); box.textContent = '';
+    const jobs = j.jobs || [];
+    if (!jobs.length) { box.innerHTML = '<div class="dim">No autonomous runs yet. Enter a folder + task(s) above and click Start, or use <code>lm-coder.cmd</code> from any terminal.</div>'; return; }
+    for (const job of jobs) {
+      const card = document.createElement('div'); card.className = 'hub-card';
+      const st = job.stats || {};
+      const evLines = (job.events || []).slice(-6).map(e => {
+        if (e.type === 'plan') return '📋 Plan: ' + (e.summary || '') + ' (' + (e.milestones || []).length + ' milestone(s))';
+        if (e.type === 'milestone_start') return '▶ Milestone ' + (e.index + 1) + '/' + e.total + ': ' + e.title;
+        if (e.type === 'tool') return (e.bad ? '⚠ ' : '🔧 ') + '[' + e.round + '] ' + e.name + ': ' + String(e.preview || '').split('\n')[0].slice(0, 90);
+        if (e.type === 'verify') return (e.ok ? '✅ ' : '❌ ') + 'Verify: ' + String(e.output || '').split('\n')[0].slice(0, 90);
+        if (e.type === 'milestone_done') return '✅ Done: ' + e.title + (e.files && e.files.length ? ' (' + e.files.join(', ') + ')' : '');
+        if (e.type === 'milestone_failed') return '↩ Rolled back: ' + e.title;
+        if (e.type === 'done') return (e.ok ? '🎉 PASS' : '❌ FAIL') + ' · turns=' + (e.stats && e.stats.turns || 0) + ' · KV=' + (e.stats && e.stats.cache_hit_pct || 0) + '%';
+        return e.text || e.type;
+      }).join('\n');
+      const badgeCls = job.status === 'done' ? 'great' : job.status === 'running' ? 'caution' : 'warn';
+      card.innerHTML = `<div class="top"><b>${esc(job.task.slice(0, 72))}</b><span class="badge ${badgeCls}">${esc(job.status)}</span></div>` +
+        `<div class="meta2">${esc(job.dir)}${st.turns ? ` · ${st.turns} turns · KV ${st.cache_hit_pct || 0}% · ${st.elapsed_s || 0}s` : ''}${job.error ? ' · ' + esc(job.error) : ''}</div>` +
+        (evLines ? `<pre class="x-pre" style="max-height:130px;font-size:11px;margin-top:6px">${esc(evLines)}</pre>` : '');
+      if (job.status === 'running') {
+        const sb = document.createElement('button'); sb.textContent = '⏹ Stop'; sb.style.marginTop = '6px';
+        sb.onclick = async () => { sb.disabled = true; await fetch(BRIDGE + '/coder/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: job.id }) }); refreshCoderJobs(); };
+        card.append(sb);
+      }
+      box.append(card);
+    }
+  } catch { }
+}
+async function startCoderRun() {
+  const raw = $('acTask').value.trim();
+  if (!raw) { $('acMsg').textContent = 'Enter a task or backlog items first.'; return; }
+  const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
+  const payload = { dir: $('acDir').value.trim() || '.', verify: $('acVerify').value.trim(), model: 'auto' };
+  if (lines.length > 1) payload.backlog = lines.join('\n'); else payload.task = lines[0];
+  $('acStart').disabled = true; $('acMsg').textContent = 'Starting…';
+  try {
+    const r = await fetch(BRIDGE + '/coder/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const j = await r.json().catch(() => ({}));
+    $('acMsg').textContent = r.ok ? ('Started job ' + j.job.id) : (j.error || 'Could not start.');
+    refreshCoderJobs();
+  } catch { $('acMsg').textContent = 'Bridge unreachable.'; }
+  finally { $('acStart').disabled = false; }
 }
 async function refreshHubJobs() {
   try {
@@ -2009,9 +2076,13 @@ async function saveProxyPrefs() {
   } catch { }
 }
 $('tabGen').onclick = () => dlgTab('gen');
+$('tabCoder').onclick = () => dlgTab('coder');
 $('tabHub').onclick = () => dlgTab('hub');
 $('tabAgents').onclick = () => dlgTab('agents');
 $('tabProf').onclick = () => dlgTab('prof');
+$('acStart').onclick = startCoderRun;
+$('acRefresh').onclick = refreshCoderJobs;
+$('acClose').onclick = () => { clearInterval(coderPollTimer); $('dlg').close(); };
 $('hubGo').onclick = searchHub;
 $('hubQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchHub(); } });
 $('hubClose').onclick = () => { clearInterval(hubPollTimer); $('dlg').close(); };
@@ -2024,7 +2095,7 @@ for (const b of document.querySelectorAll('[data-snip]')) {
     flash(b, txt);
   };
 }
-$('dlg').addEventListener('close', () => { clearInterval(hubPollTimer); hubPollTimer = null; });
+$('dlg').addEventListener('close', () => { clearInterval(hubPollTimer); hubPollTimer = null; clearInterval(coderPollTimer); coderPollTimer = null; });
 $('pwShow').onchange = () => { const t = $('pwShow').checked ? 'text' : 'password'; $('pwCur').type = t; $('pwNew').type = t; $('pwConf').type = t; };
 $('pwSave').onclick = () => updateWebPasscode(false);
 $('pwGen').onclick = () => updateWebPasscode(true);

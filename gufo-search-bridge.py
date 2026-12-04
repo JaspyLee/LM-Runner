@@ -291,10 +291,81 @@ import remote_web
 import runner_registry
 import agent_proxy
 import workspace_git
+import lm_coder
 remote_web.ensure_auth()
 runner_registry.sync_proxy_targets(remote_web.PROXY_TARGETS)
 workspace_git.resolve, workspace_git.WORKSPACE = _ws_path, WORKSPACE
 agent_code.before_edit = workspace_git.snapshot_before_edit
+
+# Autonomous Coder job manager (POST /coder/start, GET /coder/status, POST /coder/stop)
+_CODER_LOCK = threading.Lock()
+_CODER_JOBS: dict[str, dict] = {}
+
+
+def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], verify_cmd: str, model: str) -> dict:
+    import threading as _th, uuid as _uuid, time as _time
+    jid = _uuid.uuid4().hex[:10]
+    job = {
+        "id": jid,
+        "dir": str(project_dir),
+        "task": task or f"Backlog ({len(backlog_lines)} items)",
+        "verify": verify_cmd,
+        "model": model or "auto",
+        "status": "running",
+        "events": [],
+        "stats": {},
+        "ok": None,
+        "error": "",
+        "stop": False,
+        "started_at": _time.time(),
+        "finished_at": 0.0,
+    }
+    with _CODER_LOCK:
+        _CODER_JOBS[jid] = job
+
+    def _emit(ev: dict):
+        with _CODER_LOCK:
+            job["events"].append(ev)
+            if len(job["events"]) > 200:
+                job["events"] = job["events"][-200:]
+
+    def _run():
+        try:
+            project_dir.mkdir(parents=True, exist_ok=True)
+            coder = lm_coder.LMCoder(
+                project_dir,
+                base_url=f"http://127.0.0.1:{PORT}/v1",
+                model=model or "auto",
+                verify_cmd=verify_cmd,
+                emit=_emit,
+                stop_check=lambda: bool(job["stop"]),
+            )
+            if backlog_lines:
+                bl = project_dir / ".lm-coder" / "backlog.md"
+                bl.parent.mkdir(parents=True, exist_ok=True)
+                md_lines = ["# Autonomous Backlog"] + [
+                    l if re.match(r"^\s*-\s*\[[ x!]\]", l) else f"- [ ] {l.strip()}"
+                    for l in backlog_lines if l.strip()
+                ]
+                bl.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+                res = coder.run_backlog(bl)
+            else:
+                res = coder.run_task(task)
+            job["ok"] = bool(res.get("ok"))
+            job["stats"] = res.get("stats") or {}
+            job["status"] = "done" if job["ok"] else "failed"
+        except KeyboardInterrupt:
+            job["status"] = "stopped"
+            job["ok"] = False
+        except Exception as e:
+            job["status"] = "error"
+            job["ok"] = False
+            job["error"] = f"{type(e).__name__}: {str(e)[:240]}"
+        finally:
+            job["finished_at"] = _time.time()
+
+    _th.Thread(target=_run, daemon=True, name=f"lm-coder-{jid}").start()
+    return {k: v for k, v in job.items() if k != "stop"}
 TOOLS.update({
     "repo_map": workspace_git.repo_map,
     "git_status": workspace_git.git_status,
@@ -408,6 +479,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(502, {"error": f"Could not inspect repo: {type(e).__name__}: {e}"})
         if parsed_req.path == "/hub/jobs":
             return self._send(200, {"jobs": runner_registry.list_jobs()})
+        if parsed_req.path == "/coder/status":
+            with _CODER_LOCK:
+                jobs = [
+                    {k: v for k, v in j.items() if k != "stop"}
+                    for j in sorted(_CODER_JOBS.values(), key=lambda x: x["started_at"], reverse=True)[:10]
+                ]
+            return self._send(200, {"jobs": jobs, "workspace": str(WORKSPACE)})
         if self.path.startswith("/mascot/"):
             return self._static()
         if self.path.startswith("/ws-image?path="):
@@ -542,6 +620,41 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": not msg.startswith("Refused"), "result": msg})
             except Exception as e:
                 return self._send(400, {"error": str(e)})
+        if self.path == "/coder/start":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 64000 else b"{}")
+                raw_dir = str(req.get("dir") or ".").strip()
+                if remote_web.is_remote_req(self.headers):
+                    proj = _ws_path(raw_dir)
+                else:
+                    p = Path(raw_dir)
+                    proj = p.resolve() if p.is_absolute() else _ws_path(raw_dir)
+                task = str(req.get("task") or "").strip()
+                backlog = [l.strip() for l in str(req.get("backlog") or "").splitlines() if l.strip()]
+                if not task and not backlog:
+                    return self._send(400, {"error": "Provide a task or at least one backlog item."})
+                verify = str(req.get("verify") or "").strip()
+                mdl = str(req.get("model") or "auto").strip()
+                job = _start_coder_job(proj, task, backlog, verify, mdl)
+                return self._send(200, {"ok": True, "job": job})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if self.path == "/coder/stop":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 2000 else b"{}")
+                jid = str(req.get("id") or "")
+                with _CODER_LOCK:
+                    j = _CODER_JOBS.get(jid)
+                    if j:
+                        j["stop"] = True
+                        return self._send(200, {"ok": True})
+                return self._send(404, {"error": "job not found"})
+            except Exception:
+                return self._send(400, {"error": "bad request"})
         if self.path == "/extract":
             return self._extract()
         if self.path == "/agent/open":      # open the agent's workspace folder in Explorer (only that folder)

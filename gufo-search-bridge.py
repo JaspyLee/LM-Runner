@@ -18,6 +18,7 @@ import io
 import json
 import re
 import sys
+import threading
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -690,12 +691,17 @@ class Handler(BaseHTTPRequestHandler):
                 import subprocess as _sp
                 ps = (
                     "Add-Type -AssemblyName System.Windows.Forms; "
-                    "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
+                    "[System.Windows.Forms.Application]::EnableVisualStyles(); "
+                    "$f = New-Object System.Windows.Forms.Form; "
+                    "$f.TopMost = $true; $f.Opacity = 0; $f.ShowInTaskbar = $false; "
+                    "$f.StartPosition = 'CenterScreen'; $f.Size = New-Object System.Drawing.Size(1,1); "
+                    "$f.Show(); $f.Activate(); "
                     "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
                     "$d.Description = 'Select project folder for LM-Coder'; "
                     "$d.ShowNewFolderButton = $true; "
                     f"$d.SelectedPath = '{init_dir.replace(chr(39), chr(39)*2)}'; "
-                    "if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }; $f.Dispose()"
+                    "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }; "
+                    "$f.Close(); $f.Dispose()"
                 )
                 r = _sp.run(
                     ["powershell.exe", "-NoProfile", "-STA", "-Command", ps],

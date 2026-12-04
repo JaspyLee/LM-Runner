@@ -1,0 +1,139 @@
+# Starts Qwen3.8-Flash-Next (UD-Q4_K_XL) + MTP on the Radeon 8060S with the Gufo engine (D:\LocalAI\gufo).
+# OpenAI-compatible API only (no web UI): http://127.0.0.1:8080/v1, model name "flash-next".
+# (Qwen 27B, gpt-oss and llama.cpp were removed on 2026-11-20; Flash-Next on Gufo is the only model left.)
+#
+# Examples:
+#   .\start-qwen.ps1
+#   .\start-qwen.ps1 -Port 8081 -Context 65536 -Extra '--think','off'
+param(
+    [ValidateSet('flashnext', 'orca')]
+    [string]$Model = 'flashnext',   # orca = OrcaRouter's uncensored Flash-Next (Q4_K_S), for testing; needs download-orca.ps1 first
+    [string]$Drafter = 'official',  # orca only: 'official' = the Unsloth MTP drafter (default; measured a hair faster with the NeosQ build, 2026-11-21), 'own' = NeosQ's drafter, 'off' = none
+    [int]$Port = 8080,
+    [int]$Context = 0,        # tokens per conversation (prompt + reply); 0 = the default below
+    [switch]$Large,           # large-context mode: 409600 tokens with YaRN (the tray's "Large context" item)
+    [string[]]$Extra = @()    # extra Gufo options, appended as given
+)
+
+$root = 'D:\LocalAI'
+
+# Flash-Next (104 GB) only fits with AMD Software's Variable Graphics Memory at 96 GB AND a large pagefile
+# (90 GB on C: since 2026-11-20; the D: pagefile stopped being created). With the default split it fails at ~64 GB ("device allocation failed"); with 96 GB but
+# only a small pagefile it runs out of commit.
+# Measured 2026-11-19 with exactly these settings (1 session, 65536 context, RAM cache off):
+# ready in 21-24 s, 43-49 tok/s, prompts read at 1,355-1,482 tok/s. More sessions untested.
+# Requests must send "model": "flash-next". Thinking is on by default; add -Extra '--think','off'
+# for long documents (with thinking on it used a 5,000-token reply budget without answering).
+# Large mode (YaRN, above the native 262144). Tested 2026-11-20 at 409600: a 318k-token document was read at
+# 1,231 tok/s and answered correctly at 68 tok/s; GPU memory 94.8 of 96 GB, about 9 GB commit left.
+# 524288 and 655360 also load but spill out of GPU memory into system RAM and were not tested with a document.
+# A conversation stays in normal (non-YaRN) mode until it actually holds more than 262144 tokens.
+if ($Large -and $Context -le 0) { $Context = 409600 }
+if ($Context -gt 262144 -and $Extra -notcontains '--enable-yarn') { $Extra += '--enable-yarn' }
+if ($Context -le 0) { $Context = 131072 }
+# Keep the opencode agent's idea of the window in step with what is actually loaded (normal or Large mode).
+if ($Port -eq 8080) {
+    try {
+        $oc = "$env:USERPROFILE\.config\opencode\opencode.json"
+        if (Test-Path $oc) {
+            $old = [IO.File]::ReadAllText($oc)
+            # Only the first limit (the gufo provider's flash-next); the halo-box and Lemonade entries keep their own.
+            $new = ([regex]'("limit"\s*:\s*\{\s*"context"\s*:\s*)\d+').Replace($old, "`${1}$Context", 1)
+            if ($new -ne $old) { [IO.File]::WriteAllText($oc, $new, (New-Object Text.UTF8Encoding $false)) }
+        }
+    } catch { [Console]::Error.WriteLine("start-qwen: could not update the opencode context limit: $($_.Exception.Message)") }
+}   # tested 2026-11-19: 100k-token document read fine, about 20 GB RAM left free
+$env:GUFO_MODELS_DIR = "$root\gufo-models"
+$exe = "$root\gufo\gufo.exe"; $healthPath = '/ready'
+Set-Location "$root\gufo"
+# Measured 2026-11-20 (pagefile now 90 GB on C:, commit limit 119.5 GB, about 16 GB commit left once loaded):
+#   MTP drafter 77-89 tok/s on code, 41-44 on prose; no drafter 28-29 tok/s; DFlash2 is refused for this model.
+#   Image input (--mmproj) works and costs no speed. 262144 context also loads (about 13 GB commit left).
+# --stall-timeout-ms: a hung GPU request ends the server instead of hanging forever (exit 75 = GPU lost; restarted below).
+# --reasoning-effort/-budget: the default (xhigh, unlimited) can think without ever answering.
+$g = "$root\gufo-models\flash-next-q4"
+# --max-request-bytes: the default of 8 MB is too small for an agent session with many screenshots in its history
+# (seen 2026-11-20: "request body is too large" after about 25 desktop screenshots).
+$argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model flash-next-q4 --speculative mtp --mtp-model $g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes off --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+if ($Model -eq 'orca') {
+    # Community build: NeosQ/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL, a requant of OrcaRouter's abliteration in
+    # the same Unsloth recipe as the official file (so Gufo's Flash-Next loader accepts it). Loaded by path.
+    # (OrcaRouter's own Q4_K_S files in flash-next-uncensored do NOT load in Gufo 0.35.0: wrong tensor formats.) It answers under the same name "flash-next", so the chat page and
+    # the agent need no changes. The vision file is the official one (the build leaves vision untouched).
+    $o = "$root\gufo-models\flash-next-uncensored-ud"
+    $first = "$o\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00001-of-00003.gguf"
+    if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing. Download it first (see download-orca.ps1 -FromRepo)."); exit 1 }
+    $spec = switch ($Drafter) {
+        'own'      { "--speculative mtp --mtp-model $o\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-mtp-Q8_0.gguf" }
+        'off'      { '--speculative off' }
+        default    { "--speculative mtp --mtp-model $g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf" }
+    }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model $first $spec --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes off --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+}
+if ($Extra) { $argLine += ' ' + ($Extra -join ' ') }
+
+# Retry: after the model is stopped, the GPU takes a while to release its memory, and a server started
+# in that window dies within seconds. So if the server exits during startup, wait and try again
+# (up to 5 attempts). Watchdog: if it is not answering /ready within $loadTimeout seconds, it is
+# stopped and started again.
+$loadTimeout = 120
+
+# GPU release pause: last-stop.txt ("<time>|<model>") is written here and by the tray's Stop-Server;
+# the next start waits until 150 s have passed since Flash-Next stopped.
+$stopFile = "$root\last-stop.txt"
+function Mark-Stop { try { Set-Content $stopFile "$((Get-Date).ToString('o'))|$Model" -Encoding ascii } catch { } }
+function Wait-GpuRelease {
+    if (-not (Test-Path $stopFile)) { return }
+    try {
+        $parts = ("" + (Get-Content $stopFile -TotalCount 1)).Split('|')
+        $need = 150
+        $remain = [int]($need - ((Get-Date) - [datetime]::Parse($parts[0], $null, 'RoundtripKind')).TotalSeconds)
+        if ($remain -gt 0 -and $remain -le $need) {
+            # Measured 2026-11-24: GPU memory is free within 2 s of a model stopping, so watch it instead of
+            # sleeping the full 150 s; fall back to the timed wait only if the reading is unavailable.
+            [Console]::Error.WriteLine("start-qwen: waiting up to $remain s for the GPU to release the previous model")
+            $until = (Get-Date).AddSeconds($remain)
+            while ((Get-Date) -lt $until) {
+                $gb = $null
+                try { $gb = ((Get-Counter '\GPU Adapter Memory(*)\Dedicated Usage' -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Maximum).Maximum / 1GB } catch { }
+                if ($null -ne $gb -and $gb -lt 10) { Start-Sleep 3; break }   # free; a short margin, then go
+                Start-Sleep 2
+            }
+        }
+    } catch { }
+}
+Wait-GpuRelease
+try { Set-Content "$root\running-model.txt" $Model -Encoding ascii } catch { }
+foreach ($attempt in 1..5) {
+    $started = Get-Date
+    # -NoNewWindow: the server writes to this script's output/error streams (the tray's log files).
+    $proc = Start-Process -FilePath $exe -ArgumentList $argLine -NoNewWindow -PassThru
+    $ready = $false; $hung = $false
+    while (-not $proc.HasExited) {
+        try {
+            $req = [System.Net.WebRequest]::Create("http://127.0.0.1:$Port$healthPath"); $req.Timeout = 2000
+            $resp = $req.GetResponse(); $resp.Close(); $ready = $true
+        } catch { }
+        if ($ready) { $proc.WaitForExit(); break }           # loaded: stay here until the server ends
+        if (((Get-Date) - $started).TotalSeconds -gt $loadTimeout) {
+            $hung = $true
+            try { $proc.Kill() } catch { }
+            break
+        }
+        Start-Sleep 2
+    }
+    if ($ready -or $hung) { Mark-Stop }                      # it held GPU memory until just now
+    if ($ready -and $attempt -lt 5 -and $proc.ExitCode -eq 75) {   # GPU device lost while running: start again
+        [Console]::Error.WriteLine("start-qwen: server lost the GPU (exit 75); restarting after the GPU release pause")
+        Wait-GpuRelease
+        continue
+    }
+    if ($ready -or $attempt -eq 5) { break }                 # ran normally (or out of attempts): do not restart
+    if ($hung) {
+        [Console]::Error.WriteLine("start-qwen: model not loaded after $loadTimeout s (attempt $attempt of 5); stopped it, retrying after the GPU release pause")
+        Wait-GpuRelease
+    } else {
+        [Console]::Error.WriteLine("start-qwen: server exited during startup (attempt $attempt of 5); retrying in 30 s")
+        Start-Sleep 30
+    }
+}

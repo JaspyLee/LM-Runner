@@ -1,0 +1,663 @@
+"""Local bridge that lets the LM Chat page (lm-chat.html) use the Brave search tools.
+
+A web page cannot call Brave itself (the API key would have to sit in the page), so the page asks
+this small server on 127.0.0.1:8089, which runs the same two tools as brave-search-mcp.py:
+    POST /tool   {"name": "brave_web_search" | "fetch_page", "arguments": {...}}  ->  {"result": "..."}
+    GET  /health ->  {"ok": true, "key": true|false}
+    POST /extract {"name": "report.docx", "data": "<base64>"}  ->  {"text": "..."}   (docx, pptx, xlsx, pdf)
+    Agent mode adds list_files, read_file, write_file and download_file to /tool, all confined to
+    D:\\LocalAI\\agent-workspace (GET /agent tells the page where; POST /agent/open opens it in Explorer).
+The API key stays in brave-api-key.txt and is never sent to the page.
+Only this PC can reach it, and only the chat page (a local file, or a localhost page) is accepted.
+Started and stopped by the LM-Runner tray (qwen-tray.ps1).
+"""
+import asyncio
+import base64
+import importlib.util
+import io
+import json
+import re
+import sys
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+PORT = 8089
+CONTROL = Path(r"D:\LocalAI\gufo-control.txt")   # read by the LM-Runner tray (qwen-tray.ps1)
+VRAM_FILE = Path(r"D:\LocalAI\vram-mode.txt")    # dynamic VRAM allocation: 96 (AI) or 64 (gaming)
+HB_MODELS = Path(r"D:\LocalAI\halobox\models")
+MASCOT = Path(r"D:\LocalAI\mascot")
+HB_RUNNING = Path(r"D:\LocalAI\halobox-running.txt")   # written by start-halobox.ps1: "<alias>|<mode>"
+GUFO_EST_VRAM_GB = 92.0   # Flash-Next UD-Q4_K_XL + MTP + vision + KV (needs 96 GB VGM allocation)
+
+
+def vram_mode() -> int:
+    """Active dynamic VRAM profile: 96 (AI) or 64 (gaming), shared with qwen-tray.ps1.
+    Defaults to matching the detected GPU VRAM allocation if vram-mode.txt has not been set yet."""
+    try:
+        if VRAM_FILE.exists():
+            v = VRAM_FILE.read_text(encoding="ascii").strip()
+            if v in ("64", "96"):
+                return int(v)
+    except Exception:
+        pass
+    det = detect_gpu_vram_gb()
+    return 64 if (det is not None and det <= 72) else 96
+
+
+def detect_gpu_vram_gb() -> int | None:
+    """Best-effort read of the primary GPU's dedicated VRAM allocation from Windows registry (qwMemorySize)."""
+    try:
+        import winreg
+        base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        best = 0
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
+            for i in range(32):
+                try:
+                    sub = winreg.EnumKey(k, i)
+                except OSError:
+                    break
+                if not sub.isdigit():
+                    continue
+                try:
+                    with winreg.OpenKey(k, sub) as sk:
+                        val, _ = winreg.QueryValueEx(sk, "HardwareInformation.qwMemorySize")
+                        if isinstance(val, bytes):
+                            val = int.from_bytes(val, "little")
+                        if isinstance(val, int) and val > best:
+                            best = val
+                except OSError:
+                    continue
+        return round(best / 2**30) if best > 0 else None
+    except Exception:
+        return None
+
+
+def vram_status() -> dict:
+    mode = vram_mode()
+    return {"mode": mode, "usable_gb": 60 if mode == 64 else 96, "detected_gb": detect_gpu_vram_gb()}
+
+
+def fits_vram(est_gb: float) -> bool:
+    mode = vram_mode()
+    return True if mode >= 96 else (est_gb <= 60.0)
+
+
+def halobox_models() -> list:
+    """GGUF model files halo-box can run (vision projectors and split parts after the first left out)."""
+    if not HB_MODELS.exists():
+        return []
+    return sorted(p.name for p in HB_MODELS.glob("*.gguf")
+                  if "mmproj" not in p.name.lower() and not re.search(r"-0000[2-9]-of-", p.name))
+
+
+def halobox_model_info() -> dict:
+    """Disk size (summing split shards) and estimated VRAM (weights + KV + runtime overhead) for each halo-box model."""
+    info = {}
+    for name in halobox_models():
+        p = HB_MODELS / name
+        m = re.match(r"^(.+)-\d{5}-of-\d{5}\.gguf$", name)
+        if m and "flash-next" in name.lower() and name.endswith("-00001-of-00002.gguf"):
+            # GSQ-RCO Flash-Next shard 2 is the 26.8 GB PLE/n-gram table, kept in System RAM via --lazy-mode on.
+            total_bytes = p.stat().st_size if p.is_file() else 0
+        elif m:
+            total_bytes = sum(s.stat().st_size for s in HB_MODELS.glob(f"{m.group(1)}-*-of-*.gguf") if s.is_file())
+        else:
+            total_bytes = p.stat().st_size if p.is_file() else 0
+        size_gb = total_bytes / 2**30
+        is_ssm = False
+        has_mtp = False
+        try:
+            with p.open("rb") as f:
+                hdr = f.read(8 * 1024 * 1024)
+                is_ssm = b".ssm." in hdr
+                has_mtp = b"nextn_predict_layers" in hdr
+        except OSError:
+            pass
+        if not has_mtp and "flash-next" in name.lower():
+            has_mtp = (HB_MODELS.parent / "mtp" / "mtp-Qwen3.8-Flash-Next-Q4_0.gguf").is_file()
+        best_mode = "mtp" if has_mtp else "ngram"
+        kv = 9.0 if "flash-next" in name.lower() else (6.5 if is_ssm else (min(max(2.0, size_gb * 0.45), 12.0) + 1.5))
+        info[name] = {"size_gb": round(size_gb, 1), "est_vram_gb": round(size_gb + kv, 1), "ssm": is_ssm, "best_mode": best_mode}
+    return info
+spec = importlib.util.spec_from_file_location("brave_tools", Path(__file__).with_name("brave-search-mcp.py"))
+brave = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(brave)
+TOOLS = {"brave_web_search": brave.brave_web_search, "fetch_page": brave.fetch_page}
+ALLOWED_ARGS = {"brave_web_search": {"query", "count"}, "fetch_page": {"url", "max_chars"}}
+
+# ---- Agent mode: file tools that work only inside one folder ----
+# The model can list, read and write files and download from the web, all inside WORKSPACE (never outside it: paths
+# are resolved and checked). Nothing is ever run or opened. Downloads go to WORKSPACE\downloads, http(s) only, not
+# to this PC or the local network, at most 500 MB, never overwriting; LM Chat asks you before each one.
+WORKSPACE = Path(r"D:\LocalAI\agent-workspace")
+MAX_WRITE, MAX_READ, MAX_DOWNLOAD = 2_000_000, 120_000, 500 * 2**20
+
+
+def _ws_path(rel: str) -> Path:
+    rel = str(rel or "").replace("\\", "/").strip()
+    ws = str(WORKSPACE).replace("\\", "/").rstrip("/")
+    if rel.lower().startswith(ws.lower()):      # the workspace's own full path (models often give it): make it relative
+        rel = rel[len(ws):] or "."
+    rel = re.sub(r"^/?(agent-)?workspace(/|$)", "", rel, flags=re.I).lstrip("/")      # "/workspace/x" -> "x"
+    if rel in ("", "."):
+        return WORKSPACE.resolve()
+    if re.match(r"^[a-zA-Z]:", rel):
+        raise ValueError("Give a path inside the workspace, like src/app.py.")
+    target = (WORKSPACE / rel).resolve()
+    if target != WORKSPACE.resolve() and WORKSPACE.resolve() not in target.parents:
+        raise ValueError("That path is outside the workspace.")
+    return target
+
+
+def _size(n: int) -> str:
+    return f"{n} bytes" if n < 1024 else f"{n / 1024:.1f} KB" if n < 2**20 else f"{n / 2**20:.1f} MB"
+
+
+async def list_files(path: str = ".") -> str:
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    base = WORKSPACE.resolve() if path in (None, "", ".", "/") else _ws_path(path)
+    if not base.exists():
+        return f"No such folder: {path}"
+    rows = []
+    for p in sorted(base.rglob("*")):
+        if len(rows) >= 300:
+            rows.append("... (more files not shown)"); break
+        rel = p.relative_to(WORKSPACE.resolve()).as_posix()
+        rows.append(rel + "/" if p.is_dir() else f"{rel}  ({_size(p.stat().st_size)})")
+    return "Workspace is empty." if not rows else "\n".join(rows)
+
+
+async def read_file(path: str) -> str:
+    p = _ws_path(path)
+    if not p.is_file():
+        return f"No such file: {path}"
+    raw = p.read_bytes()
+    text = raw[:MAX_READ].decode("utf-8", errors="replace")
+    nl = b"\n"
+    lines = raw.count(nl) + (1 if raw and not raw.endswith(nl) else 0)
+    head = f"{p.relative_to(WORKSPACE.resolve()).as_posix()}: {lines} lines, {_size(len(raw))}\n---\n"
+    return head + text + ("\n... (truncated)" if len(raw) > MAX_READ else "")
+
+
+async def write_file(path: str, content: str, append: bool = False) -> str:
+    p = _ws_path(path)
+    refusal = agent_code.write_guard(p, str(content), bool(append))
+    if refusal:
+        return refusal
+    data = str(content).encode("utf-8")
+    if len(data) > MAX_WRITE:
+        return f"Refused: content is {_size(len(data))}; the limit is {_size(MAX_WRITE)} per write."
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "ab" if append else "wb") as f:
+        f.write(data)
+    return f"{'Appended to' if append else 'Wrote'} {p.relative_to(WORKSPACE.resolve()).as_posix()} ({_size(len(data))})."
+
+
+def _public_url(url: str) -> bool:
+    import ipaddress, socket
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    try:
+        addrs = {ai[4][0] for ai in socket.getaddrinfo(u.hostname, None)}
+    except Exception:
+        return False
+    return all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
+
+
+async def download_file(url: str, filename: str = "") -> str:
+    import httpx
+    if not _public_url(url):
+        return "Refused: only public http(s) addresses can be downloaded."
+    name = re.sub(r"[^A-Za-z0-9._ -]", "_", (filename or urlparse(url).path.rsplit("/", 1)[-1] or "download")).strip(" .") or "download"
+    folder = WORKSPACE / "downloads"; folder.mkdir(parents=True, exist_ok=True)
+    target, i = folder / name, 1
+    while target.exists():      # never overwrite
+        stem, dot, ext = name.rpartition(".")
+        target = folder / (f"{stem} ({i}).{ext}" if dot else f"{name} ({i})"); i += 1
+    total = 0
+    try:
+        # Follow redirects manually so every hop is validated as a public host BEFORE connecting (prevents SSRF).
+        async with httpx.AsyncClient(timeout=60, follow_redirects=False, headers={"User-Agent": "LM-Chat-agent/1.0"}) as client:
+            cur_url = url
+            for hop in range(6):
+                async with client.stream("GET", cur_url) as r:
+                    if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                        if hop == 5:
+                            raise ValueError("too many redirects")
+                        cur_url = str(r.url.join(r.headers["location"]))
+                        if not _public_url(cur_url):
+                            raise ValueError("redirected to a local or non-public address")
+                        continue
+                    r.raise_for_status()
+                    with open(target, "wb") as f:
+                        async for chunk in r.aiter_bytes(1 << 20):
+                            total += len(chunk)
+                            if total > MAX_DOWNLOAD:
+                                raise ValueError("larger than 500 MB")
+                            f.write(chunk)
+                    break
+    except Exception as e:
+        target.unlink(missing_ok=True)
+        return f"Download failed: {e}."
+    return f"Downloaded {target.relative_to(WORKSPACE.resolve()).as_posix()} ({_size(total)}). It was saved only; nothing was opened or run."
+
+
+TOOLS.update({"list_files": list_files, "read_file": read_file, "write_file": write_file, "download_file": download_file})
+ALLOWED_ARGS.update({"list_files": {"path"}, "read_file": {"path"}, "write_file": {"path", "content", "append"}, "download_file": {"url", "filename"}})
+
+# Code tools (agent_code.py): guarded edits, code checks, and test_page, which opens a workspace page in a hidden
+# Edge with its own empty profile. That is the one place Agent mode runs anything: pages the agent wrote, sandboxed
+# in that browser, never programs on the PC.
+spec2 = importlib.util.spec_from_file_location("agent_code", Path(__file__).with_name("agent_code.py"))
+agent_code = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(agent_code)
+agent_code.resolve, agent_code.WORKSPACE = _ws_path, WORKSPACE
+TOOLS.update(agent_code.TOOLS)
+ALLOWED_ARGS.update(agent_code.ALLOWED)
+
+# 3D-asset tools (creative_tools.py): ComfyUI multi-view + mesh, guarded Blender scripts, image viewing for vision models.
+sys.path.insert(0, str(Path(__file__).parent))      # -I leaves this folder off the import path
+import remote_web
+remote_web.ensure_auth()
+try:
+    import creative_tools
+    creative_tools.resolve = _ws_path
+    TOOLS.update(creative_tools.TOOLS)
+    ALLOWED_ARGS.update(creative_tools.ALLOWED)
+except Exception as e:      # the bridge still serves search and code tools without them
+    sys.stderr.write(f"creative tools unavailable: {type(e).__name__}: {e}\n")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "gufo-search-bridge"
+
+    def log_message(self, fmt, *args):      # one short line per request, never the query text or the key
+        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def _send(self, code: int, obj=None):
+        body = b"" if obj is None else json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        origin = self.headers.get("Origin")
+        if origin and remote_web.origin_ok(self.headers):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _guard(self) -> bool:
+        if remote_web.origin_ok(self.headers):
+            return True
+        self._send(403, {"error": "origin not allowed"})
+        return False
+
+    def do_OPTIONS(self):
+        if self._guard():
+            self._send(204)
+
+    def _static(self):
+        """LM Chat's mascot (D:\\LocalAI\\mascot): the Live2D engine and model files. A page opened from disk
+        cannot load them itself, so the bridge serves them, read-only, from that one folder."""
+        from urllib.parse import unquote
+        rel = unquote(self.path.split("?", 1)[0][len("/mascot/"):])
+        target = (MASCOT / rel).resolve()
+        if MASCOT.resolve() not in target.parents or not target.is_file():
+            return self._send(404, {"error": "not found"})
+        body = target.read_bytes()
+        types = {".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".moc3": "application/octet-stream", ".txt": "text/plain"}
+        self.send_response(200)
+        origin = self.headers.get("Origin")
+        if origin and remote_web.origin_ok(self.headers):
+            self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+        self.send_header("Content-Type", types.get(target.suffix.lower(), "application/octet-stream"))
+        self.send_header("Cache-Control", "max-age=86400")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+
+    def do_GET(self):
+        if not self._guard():
+            return
+        if remote_web.handle_web_get(self):
+            return
+        if remote_web.handle_proxy(self, "GET"):
+            return
+        if self.path == "/health" and not remote_web.is_remote_req(self.headers):
+            return self._send(200, {"ok": True, "key": bool(brave._api_key()), "pdf": importlib.util.find_spec("pypdf") is not None})
+        if not remote_web.is_authenticated(self.headers):
+            return self._send(401, {"error": "sign in required"})
+        if self.path.startswith("/mascot/"):
+            return self._static()
+        if self.path.startswith("/ws-image?path="):
+            # an image from the agent workspace (only there, only pictures), so LM Chat can show it to a vision model
+            from urllib.parse import unquote
+            try:
+                p = _ws_path(unquote(self.path.split("=", 1)[1]))
+            except ValueError:
+                return self._send(403, {"error": "outside the workspace"})
+            types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+            if not p.is_file() or p.suffix.lower() not in types or p.stat().st_size > 20_000_000:
+                return self._send(404, {"error": "no such image"})
+            data = p.read_bytes()
+            self.send_response(200)
+            origin = self.headers.get("Origin")
+            if origin and remote_web.origin_ok(self.headers):
+                self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+            self.send_header("Content-Type", types[p.suffix.lower()]); self.send_header("Content-Length", str(len(data)))
+            self.end_headers(); self.wfile.write(data)
+            return
+        if self.path == "/vram":
+            return self._send(200, vram_status())
+        if self.path == "/gpu":
+            # GPU memory in use, so LM Chat can switch engines as soon as the old model has really let go.
+            return self._send(200, {"dedicated_gb": gpu_dedicated_gb()})
+        if self.path == "/gufo":
+            try:
+                urllib.request.urlopen("http://127.0.0.1:8080/ready", timeout=1.5).close()
+                ready = True
+            except Exception:
+                ready = False
+            return self._send(200, {"ready": ready, "pending": CONTROL.read_text(encoding="ascii").strip() if CONTROL.exists() else None})
+        if self.path == "/halobox":
+            # halo-box's model files and whether its server (port 8083) is up, for LM Chat's engine list.
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8083/health", timeout=1.5) as r:
+                    ready = r.status == 200
+            except Exception:
+                ready = False
+            running = HB_RUNNING.read_text(encoding="ascii").strip() if HB_RUNNING.exists() else ""
+            try:      # the coding pair's planner, if one is running
+                with urllib.request.urlopen("http://127.0.0.1:8084/health", timeout=1.5) as r:
+                    brain = r.status == 200
+            except Exception:
+                brain = False
+            b2 = Path(r"D:\LocalAI\halobox-running-8084.txt")
+            models = halobox_models()
+            minfo = halobox_model_info()
+            hands = next((m for m in models if "coder" in m.lower()), None)
+            planner = next((m for m in models if "chadrock" in m.lower()), None)
+            pair_est = round(minfo[hands]["est_vram_gb"] + minfo[planner]["est_vram_gb"], 1) if hands and planner else 55.0
+            return self._send(200, {"models": models, "model_info": minfo, "gufo_est_vram_gb": GUFO_EST_VRAM_GB, "pair_est_vram_gb": pair_est,
+                                    "ready": ready, "running": running, "brain_ready": brain,
+                                    "brain": b2.read_text(encoding="ascii").strip() if brain and b2.exists() else ""})
+        if self.path == "/agent":      # where Agent mode works, for LM Chat
+            return self._send(200, {"workspace": str(WORKSPACE)})
+        if self.path == "/health":
+            self._send(200, {"ok": True, "key": bool(brave._api_key()), "pdf": importlib.util.find_spec("pypdf") is not None})
+        else:
+            self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._guard():
+            return
+        if remote_web.handle_auth_post(self):
+            return
+        if not remote_web.is_authenticated(self.headers):
+            return self._send(401, {"error": "sign in required"})
+        if remote_web.handle_chats_post(self):
+            return
+        if remote_web.handle_proxy(self, "POST"):
+            return
+        if self.path == "/extract":
+            return self._extract()
+        if self.path == "/agent/open":      # open the agent's workspace folder in Explorer (only that folder)
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Opening Explorer is only available on the local PC."})
+            import os
+            WORKSPACE.mkdir(parents=True, exist_ok=True); os.startfile(str(WORKSPACE))
+            return self._send(200, {"ok": True})
+        if self.path == "/vram":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                mode = int(json.loads(self.rfile.read(n) if 0 < n < 1000 else b"{}").get("mode"))
+            except Exception:
+                mode = None
+            if mode not in (64, 96):
+                return self._send(400, {"error": "mode must be 64 or 96"})
+            VRAM_FILE.write_text(str(mode), encoding="ascii")
+            return self._send(200, vram_status())
+        if self.path == "/gufo":
+            # LM Chat lends the GPU to Lemonade and back: {"action": "stop" | "start"}. The LM-Runner tray
+            # picks the request up from gufo-control.txt within a second (and waits for the GPU on start).
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                action = json.loads(self.rfile.read(n) if 0 < n < 1000 else b"{}").get("action")
+            except Exception:
+                action = None
+            if action not in ("stop", "start"):
+                return self._send(400, {"error": "action must be stop or start"})
+            if action == "start" and not fits_vram(GUFO_EST_VRAM_GB):
+                return self._send(400, {"error": "Flash-Next needs the 96 GB VRAM allocation (currently in 64 GB mode)."})
+            CONTROL.write_text(action, encoding="ascii")
+            return self._send(200, {"ok": True, "action": action})
+        if self.path == "/halobox":
+            # LM Chat asks the tray to start a halo-box model: {"action": "start", "model": "<file>.gguf", "mode": "mtp"}
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 2000 else b"{}")
+            except Exception:
+                req = {}
+            minfo = halobox_model_info()
+            if req.get("action") == "pair":      # the coding pair: Qwen3-Coder on 8083 + Chadrock on 8084
+                models = halobox_models()
+                hands = next((m for m in models if "coder" in m.lower()), None)
+                planner = next((m for m in models if "chadrock" in m.lower()), None)
+                pair_est = (minfo[hands]["est_vram_gb"] + minfo[planner]["est_vram_gb"]) if hands and planner else 55.0
+                if not fits_vram(pair_est):
+                    return self._send(400, {"error": f"The coding pair needs ~{pair_est:.0f} GB VRAM and will not fit in 64 GB mode."})
+                CONTROL.write_text("pair", encoding="ascii")
+                return self._send(200, {"ok": True, "action": "pair"})
+            model = req.get("model")
+            if req.get("action") != "start" or model not in minfo:
+                return self._send(400, {"error": "need action start and a model from GET /halobox"})
+            mode = minfo[model].get("best_mode") or "mtp"
+            if not fits_vram(minfo[model]["est_vram_gb"]):
+                return self._send(400, {"error": f"{model} needs ~{minfo[model]['est_vram_gb']:.0f} GB VRAM and will not fit in 64 GB mode."})
+            CONTROL.write_text(f"halobox|{model}|{mode}", encoding="ascii")
+            return self._send(200, {"ok": True, "model": model, "mode": mode})
+        if self.path == "/pair-agent":
+            return self._pair_agent()
+        if self.path != "/tool":
+            return self._send(404, {"error": "not found"})
+        if "application/json" not in (self.headers.get("Content-Type") or ""):
+            return self._send(415, {"error": "send application/json"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 2_500_000:      # room for an agent's write_file content
+                raise ValueError
+            req = json.loads(self.rfile.read(n))
+            name, args = req["name"], req.get("arguments") or {}
+            if isinstance(args, str):
+                args = json.loads(args or "{}")
+            fn = TOOLS[name]
+            args = {k: v for k, v in args.items() if k in ALLOWED_ARGS[name]}
+        except KeyError:
+            return self._send(400, {"error": "unknown tool"})
+        except Exception:
+            return self._send(400, {"error": "bad request"})
+        if remote_web.is_remote_req(self.headers) and name == "blender_run":
+            return self._send(200, {"result": "Refused: Blender scripts can only be approved and run on the local PC."})
+        try:
+            if agent_code.garbled(args):      # the server's tool-call parser cut the call up: do not apply it
+                result = ("Rejected: the arguments contain tool-call markup (</parameter>, <tool_call>), so the call was garbled. "
+                          "Nothing was changed; send it again with clean arguments.")
+            else:
+                result = asyncio.run(fn(**args))
+        except TypeError:
+            result = "Tool call failed: wrong or missing arguments."
+        except ValueError as e:      # our own refusals (a path outside the workspace and the like)
+            result = f"Refused: {e}"
+        except Exception as e:      # the model gets a short message, not a stack trace
+            result = f"Tool call failed: {type(e).__name__}: {str(e)[:200]}"
+        self._send(200, {"result": str(result)})
+
+
+def gpu_dedicated_gb():
+    """Largest 'GPU Adapter Memory\\Dedicated Usage' in GB (Windows performance counter), or None if unreadable."""
+    import subprocess
+    try:
+        out = subprocess.run(["typeperf", r"\GPU Adapter Memory(*)\Dedicated Usage", "-sc", "1"],
+                             capture_output=True, text=True, timeout=15, creationflags=0x08000000).stdout
+        rows = [l for l in out.splitlines() if l.startswith('"') and "/" in l[:12]]
+        vals = [float(v.strip('"')) for v in rows[-1].split(",")[1:] if v.strip('"').replace(".", "", 1).isdigit()]
+        return round(max(vals) / 2**30, 1) if vals else None
+    except Exception:
+        return None
+
+
+def _xml_text(data: bytes, para_tag: str, text_tag: str, tab_tag: str | None = None) -> str:
+    """Text of an Office XML part: one line per paragraph (matching on the tag name without namespace)."""
+    out, cur = [], []
+    for event, el in ET.iterparse(io.BytesIO(data), events=("end",)):
+        tag = el.tag.rsplit("}", 1)[-1]
+        if tag == text_tag and el.text:
+            cur.append(el.text)
+        elif tab_tag and tag == tab_tag:
+            cur.append("\t")
+        elif tag == para_tag:
+            out.append("".join(cur))
+            cur = []
+    if cur:
+        out.append("".join(cur))
+    return "\n".join(out)
+
+
+def extract_text(name: str, raw: bytes) -> str:
+    """Readable text from a .docx, .pptx, .xlsx or .pdf file."""
+    ext = name.lower().rsplit(".", 1)[-1] if "." in name else ""
+    if ext == "pdf":
+        try:
+            import pypdf
+        except ImportError:
+            raise ValueError("PDF reading is not installed yet (it needs the pypdf package).")
+        reader = pypdf.PdfReader(io.BytesIO(raw))
+        pages = [(p.extract_text() or "").strip() for p in reader.pages]
+        text = "\n\n".join(f"[page {i}]\n{t}" for i, t in enumerate(pages, 1) if t)
+        if not text.strip():
+            raise ValueError("No text found in this PDF (it may be scanned images).")
+        return text
+    if ext in ("docx", "pptx", "xlsx"):
+        try:
+            z = zipfile.ZipFile(io.BytesIO(raw))
+        except zipfile.BadZipFile:
+            raise ValueError("This file is not a valid Office document.")
+        names = z.namelist()
+        if sum(i.file_size for i in z.infolist()) > 400_000_000:
+            raise ValueError("This document is too large to read.")
+        if ext == "docx":
+            return _xml_text(z.read("word/document.xml"), "p", "t", "tab")
+        if ext == "pptx":
+            slides = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
+            return "\n\n".join(f"[slide {i}]\n{_xml_text(z.read(n), 'p', 't')}" for i, n in enumerate(slides, 1))
+        shared = []
+        if "xl/sharedStrings.xml" in names:
+            shared = _xml_text(z.read("xl/sharedStrings.xml"), "si", "t").split("\n")
+        sheets = sorted((n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
+        parts = []
+        for i, n in enumerate(sheets, 1):
+            rows = []
+            local = lambda el, name: [x for x in el.iter() if x.tag.rsplit("}", 1)[-1] == name]
+            for row in local(ET.parse(io.BytesIO(z.read(n))).getroot(), "row"):
+                cells = []
+                for c in local(row, "c"):
+                    v = next(iter(local(c, "v")), None)
+                    val = v.text if v is not None and v.text is not None else "".join(t.text or "" for t in local(c, "t"))
+                    if c.get("t") == "s" and val.isdigit() and int(val) < len(shared):
+                        val = shared[int(val)]
+                    cells.append(val)
+                rows.append("\t".join(cells))
+            parts.append(f"[sheet {i}]\n" + "\n".join(rows))
+        return "\n\n".join(parts)
+    raise ValueError("Unsupported file type.")
+
+
+def _extract(self):
+    """POST /extract {"name": "report.docx", "data": "<base64>"} -> {"text": "..."} or {"error": "..."}"""
+    if "application/json" not in (self.headers.get("Content-Type") or ""):
+        return self._send(415, {"error": "send application/json"})
+    try:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 90_000_000:
+            return self._send(413, {"error": "File too large (limit about 60 MB)."})
+        req = json.loads(self.rfile.read(n))
+        name, raw = str(req["name"]), base64.b64decode(req["data"])
+    except Exception:
+        return self._send(400, {"error": "bad request"})
+    try:
+        self._send(200, {"text": extract_text(name, raw)})
+    except ValueError as e:
+        self._send(200, {"error": str(e)})
+    except Exception as e:
+        self._send(200, {"error": f"Could not read this file ({type(e).__name__})."})
+
+
+Handler._extract = _extract
+
+# ---- The coding pair as a team (pair_agent.py): Chadrock plans and reviews, Qwen3-Coder writes ----
+spec3 = importlib.util.spec_from_file_location("pair_agent", Path(__file__).with_name("pair_agent.py"))
+pair_agent = importlib.util.module_from_spec(spec3)
+spec3.loader.exec_module(pair_agent)
+pair_agent.TOOLS, pair_agent.WORKSPACE, pair_agent.resolve = TOOLS, WORKSPACE, _ws_path
+import threading
+PAIR_LOCK = threading.Lock()
+
+
+def _pair_agent(self):
+    """POST {"request": "...", "history": "...", "think": true} -> server-sent events until {"type": "done"}.
+    Closing the connection (Stop in LM Chat) stops the run after the current model call."""
+    try:
+        n = int(self.headers.get("Content-Length") or 0)
+        req = json.loads(self.rfile.read(n) if 0 < n < 400_000 else b"{}")
+        request = str(req.get("request") or "").strip()
+    except Exception:
+        request = ""
+    if not request:
+        return self._send(400, {"error": "need a request"})
+    if not PAIR_LOCK.acquire(blocking=False):
+        return self._send(409, {"error": "The coding pair is already working on a request."})
+    gone = threading.Event()
+    try:
+        self.send_response(200)
+        origin = self.headers.get("Origin")
+        if origin and remote_web.origin_ok(self.headers):
+            self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+
+        def emit(ev):
+            if gone.is_set():
+                return
+            try:
+                self.wfile.write(("data: " + json.dumps(ev, ensure_ascii=False) + "\n\n").encode("utf-8")); self.wfile.flush()
+            except OSError:
+                gone.set()
+        try:
+            pair_agent.PairAgent(emit, stop=gone.is_set, think=req.get("think", True) is not False).run(request, str(req.get("history") or "")[:20000])
+        except pair_agent.Stopped:
+            pass
+        except Exception as e:
+            emit({"type": "done", "ok": False, "text": f"The coding pair stopped: {type(e).__name__}: {str(e)[:300]}"})
+    finally:
+        PAIR_LOCK.release()
+
+
+Handler._pair_agent = _pair_agent
+
+if __name__ == "__main__":
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        sys.exit(f"gufo-search-bridge: port {PORT} is already in use (is the bridge already running?)")
+    sys.stderr.write(f"gufo-search-bridge listening on http://127.0.0.1:{PORT}\n")
+    srv.serve_forever()

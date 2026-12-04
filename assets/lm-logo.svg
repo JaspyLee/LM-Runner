@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="180" height="180" role="img" aria-label="L3M — Local Large Language Model">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#1c1538"/>
+      <stop offset="100%" stop-color="#070a14"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19e6ff"/>
+      <stop offset="52%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#e879f9"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="180" height="180" rx="40" fill="#06070c"/>
+  <circle cx="90" cy="90" r="74" fill="url(#bg)" stroke="url(#ring)" stroke-width="5.5" filter="url(#glow)"/>
+  <g transform="translate(18,18) scale(1.44)">
+    <path fill="#19e6ff" d="M18 26h10v39h18v9H18zM53 26h9l5.5 23L73 26h9v48h-8.5V43l-4.5 18h-3l-4.5-18v31H53z"/>
+    <text x="40.5" y="46" text-anchor="middle" dominant-baseline="central" font-size="25" font-weight="800" fill="#d88cff" filter="url(#glow)" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">3</text>
+  </g>
+</svg>

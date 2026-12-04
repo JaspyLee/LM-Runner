@@ -1,0 +1,65 @@
+# Secrets, tokens, auth state & personal chat histories
+brave-api-key.txt
+hf-token.txt
+remote-passcode.txt
+web-auth.json
+chats-sync.json
+mcp-servers.json
+
+# Runtime state & logs
+runner.txt
+model.txt
+running-model.txt
+vram-mode.txt
+context-mode.txt
+gufo-control.txt
+halobox-running*.txt
+last-stop.txt
+logs/
+tmp/
+*.log
+*.bak
+
+# Stripped inference runners, toolchains & model weights
+gufo/
+gufo-*/
+gufo-models/
+halobox/
+lemonade/
+lemonade-data/
+ComfyUI*/
+comfyui-dl/
+downloads/
+agent-workspace/
+claude-qwen-home/
+mcp-venv/
+node/
+node24/
+git/
+opencode/
+*.gguf
+*.gguf_file
+*.bin
+*.safetensors
+*.xclbin
+*.exe
+*.dll
+*.zip
+*.tar.gz
+
+# Licensed Live2D SDK & character art assets (bring your own)
+mascot/*.min.js
+mascot/LICENSE-*.txt
+mascot/chars/
+mascot/haru/
+mascot/haru-full/
+mascot/haru2/
+mascot/dl-*/
+mascot/*.moc3
+mascot/*.png
+
+# Python / OS artifacts
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

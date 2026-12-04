@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Llama activity</title>
+<style>
+  :root {
+    --bg: #f4f5f2; --panel: #ffffff; --line: #dcdfd6; --text: #1c211b; --muted: #687064;
+    --accent: #1f8a4c; --accent-soft: #d5eedd; --warn: #b7791f; --warn-soft: #f6e7c8; --bad: #b3403a;
+    --track: #e8eae3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121512; --panel: #1a1e1a; --line: #2b312a; --text: #e6eae3; --muted: #8d968a;
+      --accent: #4cc37c; --accent-soft: #1d3a29; --warn: #e0a84a; --warn-soft: #3a2f17; --bad: #e0736c;
+      --track: #252a24;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+  }
+  .num { font-family: "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+  main { max-width: 760px; margin: 0 auto; display: grid; gap: 12px; }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  #model { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--accent); }
+  .dot.busy { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+  .dot.down { background: var(--bad); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
+  #state { margin-left: auto; color: var(--muted); font-size: 12px; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .hero { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: end; }
+  .hero .big { font-size: 44px; line-height: 1; font-weight: 600; }
+  .hero .unit { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .hero svg { width: 100%; height: 64px; display: block; }
+  .hero .stats { grid-column: 1 / -1; display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+  .hero .stats b { color: var(--text); font-weight: 600; }
+
+  .slot { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .slot:first-child { border-top: 0; padding-top: 0; }
+  .slot:last-child { padding-bottom: 0; }
+  .slot .top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .slot .name { font-weight: 600; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--track); color: var(--muted); }
+  .badge.gen { background: var(--accent-soft); color: var(--accent); }
+  .badge.read { background: var(--warn-soft); color: var(--warn); }
+  .slot .rate { margin-left: auto; }
+  .slot .detail { color: var(--muted); font-size: 12px; }
+  .bar { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .4s linear; }
+  .bar.read i { background: var(--warn); }
+
+  h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  #log { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; font-size: 12px; }
+  #log li { display: grid; grid-template-columns: auto 1fr; gap: 10px; padding: 3px 0; }
+  #log time { color: var(--muted); }
+  #log .empty { color: var(--muted); display: block; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <span class="dot" id="dot"></span>
+    <h1>Llama activity</h1>
+    <span id="model"></span>
+    <span id="state">connecting…</span>
+  </header>
+
+  <section class="panel hero">
+    <div>
+      <div class="big num" id="rate">0.0</div>
+      <div class="unit">tokens / second, all slots</div>
+    </div>
+    <svg id="spark" viewBox="0 0 300 64" preserveAspectRatio="none" aria-label="Tokens per second over the last two minutes">
+      <path id="sparkFill" fill="var(--accent-soft)" d=""/>
+      <path id="sparkLine" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke" d=""/>
+    </svg>
+    <div class="stats">
+      <span>Peak <b class="num" id="peak">0.0</b> tok/s</span>
+      <span>Generated this session <b class="num" id="total">0</b> tokens</span>
+      <span>Requests finished <b class="num" id="done">0</b></span>
+      <span id="srvWrap" hidden>Since server start <b class="num" id="srvGen">0</b> generated, <b class="num" id="srvPrompt">0</b> read</span>
+    </div>
+  </section>
+
+  <section class="panel" id="slots"></section>
+
+  <section class="panel">
+    <h2>Recent activity</h2>
+    <ul id="log"><li class="empty">Nothing yet. Activity appears here when a request starts.</li></ul>
+  </section>
+</main>
+
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  // Served by the Llama server itself (http://127.0.0.1:8080/ticker.html): talk to that same server.
+  // Opened as a file: talk to port 8080, or the port given as ?port=.
+  const base = (location.protocol.startsWith('http') && !q.get('port'))
+    ? location.origin : `http://127.0.0.1:${q.get('port') || 8080}`;
+  const POLL_MS = 500, WINDOW_MS = 2500, SPARK_POINTS = 240;
+
+  const $ = id => document.getElementById(id);
+  const fmt = n => n.toLocaleString('en-US');
+  const slots = new Map();          // id -> tracking state
+  const spark = new Array(SPARK_POINTS).fill(0);
+  let peak = 0, total = 0, done = 0, online = null;
+
+  function log(text) {
+    const ul = $('log');
+    const empty = ul.querySelector('.empty');
+    if (empty) empty.remove();
+    const li = document.createElement('li');
+    const t = document.createElement('time');
+    t.className = 'num';
+    t.textContent = new Date().toLocaleTimeString('en-GB');
+    const s = document.createElement('span');
+    s.textContent = text;
+    li.append(t, s);
+    ul.prepend(li);
+    while (ul.children.length > 60) ul.lastChild.remove();
+  }
+
+  function slotEl(id) {
+    const el = document.createElement('div');
+    el.className = 'slot';
+    el.innerHTML = `
+      <div class="top">
+        <span class="name">Slot ${id}</span>
+        <span class="badge" data-k="badge">idle</span>
+        <span class="rate num" data-k="rate"></span>
+      </div>
+      <div class="bar" data-k="bar"><i></i></div>
+      <div class="detail num" data-k="detail">&nbsp;</div>`;
+    $('slots').append(el);
+    const pick = k => el.querySelector(`[data-k="${k}"]`);
+    return { badge: pick('badge'), rate: pick('rate'), bar: pick('bar'), fill: pick('bar').firstElementChild, detail: pick('detail') };
+  }
+
+  function update(data) {
+    const now = performance.now();
+    let sum = 0, busy = 0;
+
+    for (const s of data) {
+      let st = slots.get(s.id);
+      if (!st) { st = { ui: slotEl(s.id), task: null, samples: [], started: 0, decoded: 0, phase: 'idle' }; slots.set(s.id, st); }
+
+      const nt = Array.isArray(s.next_token) ? (s.next_token[0] || {}) : (s.next_token || {});
+      const decoded = nt.n_decoded || 0, remain = nt.n_remain || 0;
+      const processing = !!s.is_processing;
+
+      // A request ended (went idle, or the slot moved straight on to another task).
+      if (st.task !== null && (!processing || s.id_task !== st.task)) {
+        const secs = (now - st.started) / 1000;
+        const avg = st.genSecs > 0 ? st.decoded / st.genSecs : 0;
+        log(`Slot ${s.id} finished: ${fmt(st.decoded)} tokens in ${secs.toFixed(1)} s` + (avg ? `, ${avg.toFixed(1)} tok/s while generating` : '') + (st.prompt ? ` (prompt ${fmt(st.prompt)} tokens)` : ''));
+        total += st.decoded; done++;
+        st.task = null; st.samples = [];
+      }
+      // A request started.
+      if (processing && st.task === null) {
+        st.task = s.id_task; st.started = now; st.decoded = 0; st.genSecs = 0; st.genStart = 0; st.samples = []; st.prompt = 0;
+        log(`Slot ${s.id} started a request`);
+      }
+      // The server only fills in the prompt size once it has read it.
+      if (processing) st.prompt = Math.max(st.prompt || 0, s.n_prompt_tokens_processed || 0);
+
+      let rate = 0;
+      if (processing) {
+        busy++;
+        if (decoded > 0 && !st.genStart) st.genStart = now;
+        if (st.genStart) st.genSecs = (now - st.genStart) / 1000;
+        st.decoded = decoded;
+        st.samples.push([now, decoded]);
+        while (st.samples.length > 2 && now - st.samples[0][0] > WINDOW_MS) st.samples.shift();
+        const [t0, n0] = st.samples[0];
+        if (now - t0 > 300 && decoded >= n0) rate = (decoded - n0) / ((now - t0) / 1000);
+        sum += rate;
+
+        const ui = st.ui;
+        if (decoded > 0) {
+          ui.badge.textContent = 'generating'; ui.badge.className = 'badge gen'; ui.bar.className = 'bar';
+          const cap = decoded + remain;
+          ui.fill.style.width = cap > 0 ? `${Math.min(100, 100 * decoded / cap)}%` : '0%';
+          ui.detail.textContent = `${fmt(decoded)} of up to ${fmt(cap)} tokens · context ${fmt(s.n_ctx)} · temp ${(s.params?.temperature ?? 0).toFixed(2)}`;
+        } else {
+          ui.badge.textContent = 'reading prompt'; ui.badge.className = 'badge read'; ui.bar.className = 'bar read';
+          const p = s.n_prompt_tokens || 0, pp = s.n_prompt_tokens_processed || 0;
+          ui.fill.style.width = p > 0 ? `${Math.min(100, 100 * pp / p)}%` : '0%';
+          ui.detail.textContent = p > 0 ? `${fmt(pp)} of ${fmt(p)} prompt tokens` : 'preparing…';
+        }
+        ui.rate.textContent = rate > 0 ? `${rate.toFixed(1)} tok/s` : '';
+      } else {
+        const ui = st.ui;
+        ui.badge.textContent = 'idle'; ui.badge.className = 'badge'; ui.bar.className = 'bar';
+        ui.fill.style.width = '0%'; ui.rate.textContent = '';
+        ui.detail.innerHTML = '&nbsp;';
+      }
+    }
+
+    spark.push(sum); spark.shift();
+    peak = Math.max(peak, sum);
+    $('rate').textContent = sum.toFixed(1);
+    $('peak').textContent = peak.toFixed(1);
+    $('total').textContent = fmt(total + [...slots.values()].reduce((a, st) => a + (st.task !== null ? st.decoded : 0), 0));
+    $('done').textContent = fmt(done);
+    $('dot').className = 'dot ' + (busy ? 'busy' : 'ok');
+    $('state').textContent = busy ? `${busy} of ${data.length} slots busy` : `idle · ${data.length} slots`;
+    document.title = busy ? `${sum.toFixed(0)} tok/s · Llama` : 'Llama activity';
+    drawSpark();
+  }
+
+  function drawSpark() {
+    const max = Math.max(5, ...spark) * 1.1, w = 300, h = 64, step = w / (SPARK_POINTS - 1);
+    let d = '';
+    spark.forEach((v, i) => { d += `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${(h - 1 - (v / max) * (h - 4)).toFixed(1)}`; });
+    $('sparkLine').setAttribute('d', d);
+    $('sparkFill').setAttribute('d', `${d}L${w},${h}L0,${h}Z`);
+  }
+
+  function setOnline(up) {
+    if (online === up) return;
+    if (online !== null || !up) log(up ? 'Server is back online' : `No server answering at ${base}`);
+    online = up;
+    if (!up) {
+      $('dot').className = 'dot down';
+      $('state').textContent = 'server offline';
+      $('rate').textContent = '0.0';
+      document.title = 'Llama offline';
+    } else {
+      loadProps();
+    }
+  }
+
+  async function loadProps() {
+    try {
+      const p = await (await fetch(`${base}/props`)).json();
+      const path = p.model_path || p.model_alias || '';
+      $('model').textContent = path.split(/[\\/]/).pop();
+    } catch { /* optional */ }
+  }
+
+  async function poll() {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 2500);
+      const r = await fetch(`${base}/slots`, { signal: ctl.signal, cache: 'no-store' });
+      clearTimeout(timer);
+      if (!r.ok) throw new Error(r.status);
+      const data = await r.json();
+      setOnline(true);
+      update(data);
+    } catch {
+      setOnline(false);
+      spark.push(0); spark.shift(); drawSpark();
+    }
+    setTimeout(poll, POLL_MS);
+  }
+
+  // Exact server-side counters, when the server was started with --metrics (otherwise this stays hidden).
+  async function pollMetrics() {
+    try {
+      const r = await fetch(`${base}/metrics`, { cache: 'no-store' });
+      if (r.ok) {
+        const text = await r.text();
+        const val = name => { const m = text.match(new RegExp('^llamacpp:' + name + '\\s+([0-9.eE+]+)', 'm')); return m ? Math.round(parseFloat(m[1])) : null; };
+        const gen = val('tokens_predicted_total'), prompt = val('prompt_tokens_total');
+        if (gen !== null) {
+          $('srvGen').textContent = fmt(gen);
+          $('srvPrompt').textContent = fmt(prompt || 0);
+          $('srvWrap').hidden = false;
+        }
+      }
+    } catch { /* optional */ }
+    setTimeout(pollMetrics, 3000);
+  }
+
+  drawSpark();
+  poll();
+  pollMetrics();
+})();
+</script>
+</body>
+</html>

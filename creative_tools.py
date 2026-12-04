@@ -1,0 +1,146 @@
+"""3D-asset tools for LM-Runner's Agent mode (registered by gufo-search-bridge.py), all inside the agent workspace:
+    generate_views(prompt, folder, seed, image)   6 consistent views of one object (ComfyUI, MV-Adapter on SDXL)
+    views_to_mesh(folder, name, seed)              those views -> untextured .glb mesh (ComfyUI, Hunyuan3D-2mv)
+    blender_run(folder, script)                    a guarded Blender Python script on files in that folder
+    view_image(path)                               attach a picture so a vision model can look at it
+ComfyUI is started on demand (and needs the GPU memory of one SDXL model, ~14 GB)."""
+import asyncio, subprocess, threading, time
+from pathlib import Path
+
+import blender_tools
+import comfy_tools
+
+resolve = None      # set by the bridge
+COMFY_PY = Path(r"D:\LocalAI\ComfyUI_windows_portable\python_embeded\python.exe")
+_comfy = None
+_comfy_lock = threading.Lock()
+
+
+def _ensure_comfy():
+    global _comfy
+    with _comfy_lock:
+        if comfy_tools.up():
+            return
+        if _comfy is None or _comfy.poll() is not None:
+            Path(r"D:\LocalAI\logs").mkdir(parents=True, exist_ok=True)
+            with open(r"D:\LocalAI\logs\comfyui.log", "ab") as log:
+                _comfy = subprocess.Popen([str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build", "--disable-auto-launch",
+                                           "--listen", "127.0.0.1", "--port", "8188"], cwd=str(COMFY_PY.parent.parent),
+                                          stdout=log, stderr=log, creationflags=0x08000000)
+        for _ in range(120):
+            if comfy_tools.up():
+                return
+            time.sleep(2)
+        raise RuntimeError("ComfyUI did not start (see logs\\comfyui.log)")
+
+
+async def generate_views(prompt: str, folder: str, seed: int = 42, image: str = "") -> str:
+    out = resolve(folder)
+    img = resolve(image) if image else None
+    if img is not None and not img.is_file():
+        return f"No such image: {image}"
+    def work():
+        _ensure_comfy()
+        return comfy_tools.multiview(prompt, out, seed=int(seed), image=str(img) if img else None)
+    files, secs = await asyncio.to_thread(work)
+    rel = [f.relative_to(resolve('.')).as_posix() for f in files]
+    return (f"Generated {len(files)} views in {secs:.0f} s: {', '.join(rel)} (front, front_right 45, right 90, back 180, left 270, "
+            "front_left 315 degrees). Look at one with view_image before building the mesh.")
+
+
+async def views_to_mesh(folder: str, name: str = "model.glb", seed: int = 42, quality: str = "standard") -> str:
+    d = resolve(folder)
+    missing = [v for v in ("front", "left", "back", "right") if not (d / f"{v}.png").is_file()]
+    if missing:
+        return f"Missing views in {folder}: {', '.join(missing)} (run generate_views first)."
+    if not name.lower().endswith(".glb"):
+        name += ".glb"
+    def work():
+        _ensure_comfy()
+        return comfy_tools.views_to_mesh(d, d / name, seed=int(seed), octree=384 if str(quality).lower() == "high" else 256)
+    glb, prevs, secs = await asyncio.to_thread(work)
+    return (f"Built {folder}/{name} ({glb.stat().st_size // 1024} KB, untextured, very dense: decimate it in Blender) in {secs:.0f} s. "
+            f"Clay preview: {', '.join(folder + '/' + p.name for p in prevs)}. In Blender: import_glb('{name}').")
+
+
+async def blender_run(folder: str, script: str) -> str:
+    return await asyncio.to_thread(blender_tools.run_script, script, folder, resolve, 600)
+
+
+async def view_image(path: str) -> str:
+    """One image, or several (comma-separated paths): several become one labelled contact sheet, so they can be
+    compared side by side at a legible size."""
+    paths = [x.strip() for x in str(path).split(",") if x.strip()]
+    files = []
+    for x in paths:
+        p = resolve(x)
+        if not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            return f"No such image: {x}"
+        files.append(p)
+    if len(files) == 1:
+        return f"IMAGE_ATTACHMENT:{files[0]}"      # the agent loop replaces this with the picture itself
+    from PIL import Image, ImageDraw, ImageFont
+    cols = 3 if len(files) > 4 else 2
+    rows = -(-len(files) // cols)
+    tile = 512
+    sheet = Image.new("RGB", (cols * tile, rows * (tile + 34)), "white")
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("arial.ttf", 22)
+    except Exception:
+        font = ImageFont.load_default()
+    for k, f in enumerate(files):
+        im = Image.open(f).convert("RGB"); im.thumbnail((tile, tile))
+        x, y = (k % cols) * tile, (k // cols) * (tile + 34)
+        sheet.paste(im, (x + (tile - im.width) // 2, y + 34))
+        draw.text((x + 8, y + 6), f.name, fill="black", font=font)
+    out = files[0].parent / f"_sheet_{int(time.time())}.png"
+    sheet.save(out)
+    return f"IMAGE_ATTACHMENT:{out}"
+
+
+async def segment_parts(folder: str, parts: str, object_name: str = "") -> str:
+    """Find the named parts (comma-separated, e.g. 'lid, handle, spout') in the 6 views with the ComfyUI part segmenter."""
+    d = resolve(folder)
+    if not (d / "front.png").is_file():
+        return f"No views in {folder} (run generate_views first)."
+    names = [p.strip() for p in str(parts).split(",") if p.strip()]
+    def work():
+        _ensure_comfy()
+        return comfy_tools.segment_parts(d, names, object_name=object_name)
+    found, sheet, secs = await asyncio.to_thread(work)
+    rel = sheet.relative_to(resolve('.')).as_posix()
+    lines = "; ".join(f"{v}: {', '.join(f) or 'none'}" for v, f in found.items())
+    return (f"Segmented {len(found)} views in {secs:.0f} s. Found - {lines}. Label maps saved as <view>_labels.png; overlay sheet {rel} "
+            f"(grey = rest of the object, then in order: red, blue, yellow, green, purple = {', '.join(names)}). Check it with view_image, "
+            "then in Blender: project_views_labels(obj, '.') and split_parts(obj).")
+
+
+TOOLS = {"generate_views": generate_views, "views_to_mesh": views_to_mesh, "blender_run": blender_run, "view_image": view_image,
+         "segment_parts": segment_parts}
+ALLOWED = {"generate_views": {"prompt", "folder", "seed", "image"}, "views_to_mesh": {"folder", "name", "seed", "quality"},
+           "blender_run": {"folder", "script"}, "view_image": {"path"}, "segment_parts": {"folder", "parts", "object_name"}}
+
+BLENDER_HELP = ("Blender scripts run headless, starting from an EMPTY scene each time (load your work with open_blend). Only bpy, bmesh, "
+                "mathutils, math and random may be imported; files only through these helpers (names relative to the folder): "
+                "clear_scene(), open_blend(name), save_blend(name), import_glb(name) -> list of objects, "
+                "clean_mesh(obj, faces=60000) (tested cleanup for generated meshes: smooth away faceting, decimate, smooth shading, stand on "
+                "the ground at the origin; use it right after import_glb), export_glb(name, selected_only=False), "
+                "export_glb(name, vertex_colors=True) to keep project_views_texture colours in the .glb, "
+                "load_image(name), mesh_stats(obj), render_views(prefix, target=None, views=('front','right','back','left','top'), size=768, "
+                "engine='EEVEE' (materials/colours) or 'CLAY' (grey, cavity shading and outlines: best for judging shape)) -> png names, "
+                "each framed tightly on the object (other views: front_right, front_left, back_right, back_left, bottom), project_views_texture(obj, views_folder='.') (colours the mesh from the "
+                "generated views). Parts: after segment_parts, project_views_labels(obj, '.') labels every vertex with its part (and a "
+                "'PartColor' colour attribute to check), then split_parts(obj) -> {'body': obj, 'lid': obj, 'handle': obj, ...} as separate "
+                "objects; mesh_report([objs]) prints every number you need in one call (size, bounds, open edge loops with their "
+                "centres and sizes, width at 12 heights): use it instead of writing your own measuring scripts, once, then act. "
+                "The cut edges are OPEN, so close each part (bmesh.ops.holes_fill(bm, edges=bm.edges, sides=0) then a SOLIDIFY "
+                "modifier for thin shells). Holes and pins: a hole is a BOOLEAN modifier (operation 'DIFFERENCE') with a cylinder from "
+                "bpy.ops.mesh.primitive_cylinder_add(radius=, depth=, location=, rotation=) as the cutter (apply it with "
+                "bpy.ops.object.modifier_apply, then delete the cutter); a pin is a slightly thinner cylinder left in that hole. "
+                "No bpy.ops.wm/render/import/export/image operators, no .filepath, no os/open/eval. "
+                "Blender tips: Z is up (height = Z) after import_glb. Stay in OBJECT mode: in EDIT mode the mesh's vertices, polygons and "
+                "color attributes read as EMPTY, so never switch modes to set colours or materials. Easy flat colours: make one material per "
+                "part (mat = bpy.data.materials.new('Red'); mat.diffuse_color = (r, g, b, 1)), append them to obj.data.materials, then set "
+                "each polygon's material_index from its centre (obj.matrix_world @ poly.center) height or position; EEVEE and glTF use "
+                "diffuse_color only if the material has no node tree, so for EEVEE set the Principled BSDF 'Base Color' input too.")

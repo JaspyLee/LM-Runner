@@ -1,0 +1,180 @@
+"""ComfyUI helpers for LM-Runner: run fixed, known-good workflows through a local ComfyUI (127.0.0.1:8188) and save the
+results into the agent workspace. Only these workflows are exposed; the agent picks parameters, never raw graphs.
+    multiview(prompt, out_dir, seed, steps, image=None)  6 views of one object (MV-Adapter on SDXL): front, front-right,
+                                                         right, back, left, front-left (azimuth 0, 45, 90, 180, 270, 315)
+Usable from the bridge (agent tools) and from the command line:  python comfy_tools.py "<prompt>" <out_dir>"""
+import json, shutil, sys, time, urllib.request
+from pathlib import Path
+
+COMFY = "http://127.0.0.1:8188"
+COMFY_DIR = Path(r"D:\LocalAI\ComfyUI_windows_portable\ComfyUI")
+VIEW_NAMES = ["front", "front_right", "right", "back", "left", "front_left"]
+NEGATIVE = "watermark, text, ugly, deformed, noisy, blurry, low contrast, cropped, multiple objects, shadow, background clutter"
+
+
+def up():
+    try:
+        urllib.request.urlopen(COMFY + "/system_stats", timeout=3)
+        return True
+    except Exception:
+        return False
+
+
+def _post(path, obj):
+    req = urllib.request.Request(COMFY + path, json.dumps(obj).encode(), {"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=60))
+
+
+def _run(wf, timeout=1800):
+    pid = _post("/prompt", {"prompt": wf, "client_id": "lmrunner"})["prompt_id"]
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        h = json.load(urllib.request.urlopen(f"{COMFY}/history/{pid}", timeout=30))
+        if pid in h and h[pid].get("status", {}).get("completed") is not None:
+            st = h[pid]["status"]
+            if st.get("status_str") != "success":
+                msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
+                raise RuntimeError("ComfyUI error: " + (msgs[0][1].get("exception_message", "")[:300] if msgs else str(st)[:300]))
+            return [i for n in h[pid]["outputs"].values() for i in n.get("images", [])], time.time() - t0
+        time.sleep(0.5)
+    raise TimeoutError("ComfyUI did not finish in time")
+
+
+def multiview(prompt, out_dir, seed=42, steps=30, image=None):
+    """6 consistent views of one object on a white background, saved as <out_dir>/<view>.png. With image (a path to a
+    front view), MV-Adapter image-to-multiview is used instead of text-to-multiview."""
+    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    t2mv = image is None
+    wf = {
+        "1": {"class_type": "LdmPipelineLoader", "inputs": {"ckpt_name": "sd_xl_base_1.0.safetensors",
+                                                             "pipeline_name": "MVAdapterT2MVSDXLPipeline" if t2mv else "MVAdapterI2MVSDXLPipeline"}},
+        "2": {"class_type": "LdmVaeLoader", "inputs": {"vae_name": "sdxl_vae_fp16_fix.safetensors", "upcast_fp32": False}},
+        "3": {"class_type": "DiffusersMVSchedulerLoader", "inputs": {"pipeline": ["1", 0], "scheduler_name": "DDIM", "shift_snr": True,
+                                                                      "shift_mode": "interpolated", "shift_scale": 8.0}},
+        "4": {"class_type": "DiffusersMVModelMakeup", "inputs": {"pipeline": ["1", 0], "scheduler": ["3", 0], "autoencoder": ["2", 0],
+                                                                  "load_mvadapter": True, "adapter_path": "huanngzh/mv-adapter",
+                                                                  "adapter_name": "mvadapter_t2mv_sdxl.safetensors" if t2mv else "mvadapter_i2mv_sdxl.safetensors",
+                                                                  "num_views": 6, "enable_vae_slicing": False, "enable_vae_tiling": False}},      # newer diffusers dropped pipeline-level slicing
+        "5": {"class_type": "DiffusersMVSampler", "inputs": {"pipeline": ["4", 0], "num_views": 6,
+                                                              "prompt": f"{prompt}, single object, centered, plain white background, high quality",
+                                                              "negative_prompt": NEGATIVE, "width": 768, "height": 768, "steps": int(steps),
+                                                              "cfg": 7.0 if t2mv else 3.0, "seed": int(seed)}},
+        "6": {"class_type": "SaveImage", "inputs": {"images": ["5", 0], "filename_prefix": "lmrunner_mv"}},
+    }
+    if not t2mv:      # the reference image goes through ComfyUI's input folder
+        name = f"lmrunner_ref_{int(time.time())}.png"
+        shutil.copy(image, COMFY_DIR / "input" / name)
+        wf["7"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        wf["5"]["inputs"]["reference_image"] = ["7", 0]
+    imgs, secs = _run(wf)
+    saved = []
+    for k, i in enumerate(imgs[:6]):
+        src = COMFY_DIR / "output" / i.get("subfolder", "") / i["filename"]
+        dst = out / f"{VIEW_NAMES[k]}.png"
+        shutil.copy(src, dst); saved.append(dst)
+    return saved, secs
+
+
+def _whiten(src, dst):
+    """Make the plain backdrop white (flood fill from the corners, tolerant of the soft grey MV-Adapter backdrop)."""
+    from PIL import Image, ImageDraw
+    im = Image.open(src).convert("RGB")
+    w, h = im.size
+    for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        ImageDraw.floodfill(im, xy, (255, 255, 255), thresh=28)
+    im.save(dst)
+
+
+def _upload(path, name):
+    shutil.copy(path, COMFY_DIR / "input" / name)
+    return name
+
+
+def views_to_mesh(view_dir, out_glb, seed=42, steps=30, swap_sides=True, previews=True, octree=256):
+    """Hunyuan3D-2mv: 4 views (front, left, back, right) -> mesh (.glb, untextured). Tested: MV-Adapter's 90-degree view
+    ('right.png') is Hunyuan's 'left' input and its 270-degree view is Hunyuan's 'right', so swap_sides=True is the
+    correct default (False gives a worse back and sides). Also saves clay previews
+    (front and side) next to the .glb when previews is True. Returns (glb path, preview paths, seconds)."""
+    vd, out = Path(view_dir), Path(out_glb)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    stamp = int(time.time())
+    names = {}
+    for view in ("front", "left", "back", "right"):
+        src = vd / f"{view}.png"
+        tmp = COMFY_DIR / "input" / f"lmr_{stamp}_{view}.png"
+        _whiten(src, tmp)
+        names[view] = tmp.name
+    if swap_sides:
+        names["left"], names["right"] = names["right"], names["left"]
+    wf = {"ck": {"class_type": "ImageOnlyCheckpointLoader", "inputs": {"ckpt_name": "hunyuan3d-dit-v2-mv_fp16.safetensors"}}}
+    for view in ("front", "left", "back", "right"):
+        wf[f"img_{view}"] = {"class_type": "LoadImage", "inputs": {"image": names[view]}}
+        wf[f"enc_{view}"] = {"class_type": "CLIPVisionEncode", "inputs": {"clip_vision": ["ck", 1], "image": [f"img_{view}", 0], "crop": "none"}}
+    wf.update({
+        "cond": {"class_type": "Hunyuan3Dv2ConditioningMultiView", "inputs": {v: [f"enc_{v}", 0] for v in ("front", "left", "back", "right")}},
+        "lat": {"class_type": "EmptyLatentHunyuan3Dv2", "inputs": {"resolution": 3072, "batch_size": 1}},
+        "ms": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["ck", 0], "shift": 1.0}},
+        "ks": {"class_type": "KSampler", "inputs": {"model": ["ms", 0], "positive": ["cond", 0], "negative": ["cond", 1], "latent_image": ["lat", 0],
+                                                    "seed": int(seed), "steps": int(steps), "cfg": 7.5, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
+        "dec": {"class_type": "VAEDecodeHunyuan3D", "inputs": {"samples": ["ks", 0], "vae": ["ck", 2], "num_chunks": 8000, "octree_resolution": int(octree)}},
+        "mesh": {"class_type": "VoxelToMesh", "inputs": {"voxel": ["dec", 0], "algorithm": "surface net", "threshold": 0.6}},
+        "save": {"class_type": "SaveGLB", "inputs": {"mesh": ["mesh", 0], "filename_prefix": f"lmrunner/mesh_{stamp}"}},
+    })
+    if previews:
+        wf["r_front"] = {"class_type": "RenderMesh", "inputs": {"mesh": ["mesh", 0], "mode": "solid", "width": 512, "height": 512, "background": "#ffffff"}}
+        wf["s_front"] = {"class_type": "SaveImage", "inputs": {"images": ["r_front", 0], "filename_prefix": f"lmrunner/prev_front_{stamp}"}}
+    imgs, secs = _run(wf)
+    glbs = sorted((COMFY_DIR / "output" / "lmrunner").glob(f"mesh_{stamp}*.glb"))
+    if not glbs:
+        raise RuntimeError("no .glb was written")
+    shutil.copy(glbs[-1], out)
+    prevs = []
+    for i in imgs:
+        tag = "front" if "prev_front" in i["filename"] else "side"
+        dst = out.with_name(out.stem + f"_preview_{tag}.png")
+        shutil.copy(COMFY_DIR / "output" / i.get("subfolder", "") / i["filename"], dst); prevs.append(dst)
+    return out, prevs, secs
+
+
+def segment_parts(view_dir, parts, box_threshold=0.25, object_name=""):
+    """Part segmenter (LocalAI-PartSeg node: Grounding DINO finds each named part, SAM 2.1 cuts it out) on the 6 views.
+    Writes <view>_labels.png (0 background, 1 rest of the object, 2.. the parts in the order given) + <view>_labels.json,
+    and a coloured overlay sheet parts_sheet.png. Returns ({view: [found parts]}, sheet path, seconds)."""
+    from PIL import Image
+    vd = Path(view_dir); stamp = int(time.time())
+    wf, found, t0 = {}, {}, time.time()
+    for view in VIEW_NAMES:
+        if not (vd / f"{view}.png").exists():
+            continue
+        name = _upload(vd / f"{view}.png", f"lmr_seg_{stamp}_{view}.png")
+        wf[f"img_{view}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        wf[f"seg_{view}"] = {"class_type": "LocalAIPartSegment", "inputs": {"images": [f"img_{view}", 0], "parts": ", ".join(parts),
+                                                                             "filename_prefix": f"lmrunner/seg_{stamp}_{view}", "box_threshold": float(box_threshold), "object_name": object_name}}
+    _run(wf)
+    tiles = []
+    for view in VIEW_NAMES:
+        src = COMFY_DIR / "output" / "lmrunner" / f"seg_{stamp}_{view}_0_labels.png"
+        if not src.exists():
+            continue
+        shutil.copy(src, vd / f"{view}_labels.png")
+        shutil.copy(src.with_suffix(".json"), vd / f"{view}_labels.json")
+        found[view] = [f["part"] for f in json.load(open(src.with_suffix(".json")))["found"]]
+        lab = Image.open(src); pal = [40, 40, 40, 200, 200, 200, 230, 60, 60, 60, 170, 230, 250, 200, 40, 120, 210, 90, 200, 90, 220, 255, 140, 60]
+        lab.putpalette(pal + [0] * (768 - len(pal)))
+        tiles.append(Image.blend(Image.open(vd / f"{view}.png").convert("RGB").resize((384, 384)), lab.convert("RGB").resize((384, 384)), 0.6))
+    sheet = Image.new("RGB", (384 * 3, 384 * 2), "white")
+    for i, t in enumerate(tiles):
+        sheet.paste(t, ((i % 3) * 384, (i // 3) * 384))
+    sheet.save(vd / "parts_sheet.png")
+    return found, vd / "parts_sheet.png", time.time() - t0
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "mesh":
+    for swap in (False, True):
+        g, p, s = views_to_mesh(sys.argv[2], Path(sys.argv[2]) / f"mesh_{'swapped' if swap else 'plain'}.glb", swap_sides=swap)
+        print(f"{g.name}: {g.stat().st_size // 1024} KB in {s:.0f} s; previews {[x.name for x in p]}", flush=True)
+    sys.exit(0)
+
+if __name__ == "__main__":
+    files, secs = multiview(sys.argv[1], sys.argv[2], seed=int(sys.argv[3]) if len(sys.argv) > 3 else 42)
+    print(f"{len(files)} views in {secs:.0f} s:", ", ".join(f.name for f in files))

@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="LM-Runner — Local Large Language Model Runner">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070512"/>
+      <stop offset="50%" stop-color="#110926"/>
+      <stop offset="100%" stop-color="#080c1c"/>
+    </linearGradient>
+    <radialGradient id="glowPurple" cx="78%" cy="18%" r="55%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#6d28d9" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="18%" cy="85%" r="52%">
+      <stop offset="0%" stop-color="#19e6ff" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#19e6ff" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="badgeBg" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#221646"/>
+      <stop offset="100%" stop-color="#090c1a"/>
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19e6ff"/>
+      <stop offset="48%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#ff2bd6"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e9d5ff"/>
+      <stop offset="45%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#19e6ff"/>
+    </linearGradient>
+    <pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse">
+      <path d="M 34 0 L 0 0 0 34" fill="none" stroke="#a855f7" stroke-opacity="0.11" stroke-width="1"/>
+    </pattern>
+    <filter id="neon" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Base + grid + ambient neon glows -->
+  <rect width="1200" height="320" rx="22" fill="url(#bgGrad)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#grid)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#glowPurple)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#glowCyan)"/>
+  <rect x="1.5" y="1.5" width="1197" height="317" rx="20.5" fill="none" stroke="url(#ringGrad)" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Subtle cyber horizon accent line -->
+  <line x1="280" y1="226" x2="1120" y2="226" stroke="url(#ringGrad)" stroke-opacity="0.32" stroke-width="1.5"/>
+
+  <!-- L3M Emblem (left) -->
+  <g transform="translate(86, 70)">
+    <circle cx="90" cy="90" r="78" fill="url(#badgeBg)" stroke="url(#ringGrad)" stroke-width="5.5" filter="url(#neon)"/>
+    <g transform="translate(16,16) scale(1.48)">
+      <path fill="#19e6ff" d="M18 26h10v39h18v9H18zM53 26h9l5.5 23L73 26h9v48h-8.5V43l-4.5 18h-3l-4.5-18v31H53z"/>
+      <text x="40.5" y="46" text-anchor="middle" dominant-baseline="central" font-size="25" font-weight="800" fill="#d88cff" filter="url(#neon)" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">3</text>
+    </g>
+  </g>
+
+  <!-- Title & subtitle -->
+  <g font-family="Segoe UI, -apple-system, BlinkMacSystemFont, system-ui, sans-serif">
+    <text x="284" y="144" font-size="58" font-weight="800" letter-spacing="2" fill="url(#titleGrad)">LM-RUNNER</text>
+    <text x="286" y="184" font-size="21" font-weight="500" fill="#c4b5fd" letter-spacing="0.4">
+      Local · Large · Language — Modular Local AI Chat, Bridge &amp; Tray Orchestrator
+    </text>
+    <text x="286" y="212" font-size="14.5" fill="#94a3b8" letter-spacing="0.3">
+      Single-GPU Multi-Backend Switcher · Dynamic VRAM Profiles · Remote PWA Auth · Live2D Mascot Slot
+    </text>
+  </g>
+
+  <!-- Tech pills -->
+  <g transform="translate(284, 246)" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, system-ui, sans-serif" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="136" height="30" rx="15" fill="#1e113a" stroke="#a855f7" stroke-opacity="0.65"/>
+    <text x="68" y="20" text-anchor="middle" fill="#e9d5ff">MODULAR RUNNERS</text>
+
+    <rect x="148" y="0" width="130" height="30" rx="15" fill="#0d1c2e" stroke="#19e6ff" stroke-opacity="0.65"/>
+    <text x="213" y="20" text-anchor="middle" fill="#a5f3fc">LOCAL-FIRST UI</text>
+
+    <rect x="290" y="0" width="142" height="30" rx="15" fill="#241033" stroke="#e879f9" stroke-opacity="0.65"/>
+    <text x="361" y="20" text-anchor="middle" fill="#f5d0fe">GPU + NPU READY</text>
+
+    <rect x="444" y="0" width="144" height="30" rx="15" fill="#131936" stroke="#818cf8" stroke-opacity="0.65"/>
+    <text x="516" y="20" text-anchor="middle" fill="#c7d2fe">LIVE2D MASCOT API</text>
+
+    <rect x="600" y="0" width="128" height="30" rx="15" fill="#1a1230" stroke="#c084fc" stroke-opacity="0.65"/>
+    <text x="664" y="20" text-anchor="middle" fill="#ddd6fe">TAILSCALE PWA</text>
+  </g>
+</svg>

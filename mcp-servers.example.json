@@ -1,0 +1,12 @@
+﻿{
+  "mcpServers": {
+    "brave-search": {
+      "command": "python",
+      "args": ["brave-search-mcp.py"]
+    },
+    "desktop": {
+      "command": "python",
+      "args": ["desktop-mcp.py"]
+    }
+  }
+}

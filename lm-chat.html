@@ -666,13 +666,23 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
     </div>
     <div id="acPeek" class="dim" style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden></div>
     <div class="row" style="margin-top:6px">
-      <div><label for="acPolicy">Safety policy</label>
-        <select id="acPolicy">
-          <option value="safe" selected>Safe Auto-Code (recommended — tests/lint/build auto-run; destructive/network blocked)</option>
-          <option value="strict">Strict (only safe read/test tools + your verify command)</option>
-          <option value="unrestricted">Unrestricted (local PC only — still blocks OS-destructive commands)</option>
+      <div><label for="acMode">Agent paradigm</label>
+        <select id="acMode">
+          <option value="solo" selected>Solo Agent (fastest single runner)</option>
+          <option value="angel-devil">😇😈 Angel / Devil Dual-Agent (bold Devil builds · aligned Angel audits)</option>
         </select>
       </div>
+      <div><label for="acPolicy">Safety policy</label>
+        <select id="acPolicy">
+          <option value="safe" selected>Safe Auto-Code (recommended)</option>
+          <option value="strict">Strict (verify cmd only)</option>
+          <option value="unrestricted">Unrestricted (local only)</option>
+        </select>
+      </div>
+    </div>
+    <div id="acAdBox" class="pcard" style="margin-top:8px;margin-bottom:4px" hidden>
+      <div><b id="acAdTitle">😇 Angel ⇄ 😈 Devil Pairing</b><div id="acAdMeta">Auto-detecting live aligned &amp; abliterated runners…</div></div>
+      <span id="acAdBadge" class="badge">Auto</span>
     </div>
     <label for="acTask">Task or continuous backlog (1 line = single task; multiple lines = sequential backlog queue)</label>
     <textarea id="acTask" rows="4" placeholder="Fix failing tests in test_app.py&#10;Add CSV export endpoint with unit tests&#10;Update README with usage examples"></textarea>
@@ -1972,24 +1982,33 @@ async function refreshCoderJobs() {
       const opts = [...new Set([...(j.recent_dirs || []), ...(j.workspace_dirs || [])])];
       dl.innerHTML = opts.map(p => `<option value="${esc(p)}"></option>`).join('');
     }
+    const ad = j.angel_devil || {};
+    if (ad.angel && ad.devil) {
+      $('acAdMeta').textContent = '😇 Angel: ' + ad.angel.model + ' (temp 0.15)  ⇄  😈 Devil: ' + ad.devil.model + ' (temp 0.65)';
+      $('acAdBadge').textContent = ad.dual_models ? '2 Live Models' : 'Dual-Persona (1 Model)';
+      $('acAdBadge').className = 'badge ' + (ad.dual_models ? 'great' : 'caution');
+    }
     const box = $('acJobs'); box.textContent = '';
     const jobs = j.jobs || [];
     if (!jobs.length) { box.innerHTML = '<div class="dim">No autonomous runs yet. Enter a folder + task(s) above and click Start, or use <code>lm-coder.cmd</code> from any terminal.</div>'; return; }
     for (const job of jobs) {
       const card = document.createElement('div'); card.className = 'hub-card';
       const st = job.stats || {};
-      const evLines = (job.events || []).slice(-6).map(e => {
+      const evLines = (job.events || []).slice(-8).map(e => {
         if (e.type === 'plan') return '📋 Plan: ' + (e.summary || '') + ' (' + (e.milestones || []).length + ' milestone(s))';
-        if (e.type === 'milestone_start') return '▶ Milestone ' + (e.index + 1) + '/' + e.total + ': ' + e.title;
-        if (e.type === 'tool') return (e.bad ? '⚠ ' : '🔧 ') + '[' + e.round + '] ' + e.name + ': ' + String(e.preview || '').split('\n')[0].slice(0, 90);
+        if (e.type === 'milestone_start') return '▶ Milestone ' + (e.index + 1) + '/' + e.total + ': ' + e.title + (e.mode === 'angel-devil' ? ' [😇/😈]' : '');
+        if (e.type === 'tool') return (e.role === 'devil' ? '😈 ' : e.role === 'angel' ? '😇 ' : '') + (e.bad ? '⚠ ' : '🔧 ') + '[' + e.round + '] ' + e.name + ': ' + String(e.preview || '').split('\n')[0].slice(0, 85);
+        if (e.type === 'angel_audit') return '😇 Angel Audit [' + String(e.verdict || '').toUpperCase() + ' · risk=' + (e.risk_level || 'low') + ']: ' + String(e.angel_notes || '').slice(0, 110);
+        if (e.type === 'angel_veto') return '🛡️ Angel VETO — rolled back Devil draft & rebuilding safely';
         if (e.type === 'verify') return (e.ok ? '✅ ' : '❌ ') + 'Verify: ' + String(e.output || '').split('\n')[0].slice(0, 90);
         if (e.type === 'milestone_done') return '✅ Done: ' + e.title + (e.files && e.files.length ? ' (' + e.files.join(', ') + ')' : '');
         if (e.type === 'milestone_failed') return '↩ Rolled back: ' + e.title;
-        if (e.type === 'done') return (e.ok ? '🎉 PASS' : '❌ FAIL') + ' · turns=' + (e.stats && e.stats.turns || 0) + ' · KV=' + (e.stats && e.stats.cache_hit_pct || 0) + '%';
+        if (e.type === 'done') return (e.ok ? '🎉 PASS' : '❌ FAIL') + ' · turns=' + (e.stats && e.stats.turns || 0) + ' · KV=' + (e.stats && e.stats.cache_hit_pct || 0) + '%' + (e.stats && e.stats.angel_audits ? ' · audits=' + e.stats.angel_audits : '');
         return e.text || e.type;
       }).join('\n');
       const badgeCls = job.status === 'done' ? 'great' : job.status === 'running' ? 'caution' : 'warn';
-      card.innerHTML = `<div class="top"><b>${esc(job.task.slice(0, 72))}</b><span class="badge ${badgeCls}">${esc(job.status)}</span></div>` +
+      const modeTag = job.mode === 'angel-devil' ? ' <span class="badge">😇😈</span>' : '';
+      card.innerHTML = `<div class="top"><b>${esc(job.task.slice(0, 68))}</b><span>${modeTag} <span class="badge ${badgeCls}">${esc(job.status)}</span></span></div>` +
         `<div class="meta2">${esc(job.dir)}${st.turns ? ` · ${st.turns} turns · KV ${st.cache_hit_pct || 0}% · ${st.elapsed_s || 0}s` : ''}${job.error ? ' · ' + esc(job.error) : ''}</div>` +
         (evLines ? `<pre class="x-pre" style="max-height:130px;font-size:11px;margin-top:6px">${esc(evLines)}</pre>` : '');
       if (job.status === 'running') {
@@ -2005,7 +2024,7 @@ async function startCoderRun() {
   const raw = $('acTask').value.trim();
   if (!raw) { $('acMsg').textContent = 'Enter a task or backlog items first.'; return; }
   const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
-  const payload = { dir: $('acDir').value.trim() || '.', verify: $('acVerify').value.trim(), model: 'auto', policy: ($('acPolicy') && $('acPolicy').value) || 'safe' };
+  const payload = { dir: $('acDir').value.trim() || '.', verify: $('acVerify').value.trim(), model: 'auto', policy: ($('acPolicy') && $('acPolicy').value) || 'safe', mode: ($('acMode') && $('acMode').value) || 'solo' };
   if (lines.length > 1) payload.backlog = lines.join('\n'); else payload.task = lines[0];
   $('acStart').disabled = true; $('acMsg').textContent = 'Starting…';
   try {
@@ -2157,6 +2176,7 @@ $('tabAgents').onclick = () => dlgTab('agents');
 $('tabProf').onclick = () => dlgTab('prof');
 $('acStart').onclick = startCoderRun;
 $('acBrowse').onclick = browseCoderDir;
+$('acMode').onchange = () => { $('acAdBox').hidden = $('acMode').value !== 'angel-devil'; };
 $('acDir').addEventListener('change', peekCoderDir);
 $('acRefresh').onclick = refreshCoderJobs;
 $('acClose').onclick = () => { clearInterval(coderPollTimer); $('dlg').close(); };

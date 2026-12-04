@@ -304,7 +304,9 @@ _CODER_LOCK = threading.Lock()
 _CODER_JOBS: dict[str, dict] = {}
 
 
-def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], verify_cmd: str, model: str, policy: str = "safe") -> dict:
+def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], verify_cmd: str, model: str,
+                     policy: str = "safe", mode: str = "solo", angel_url: str = "", angel_model: str = "",
+                     devil_url: str = "", devil_model: str = "", devil_temp: float = 0.65) -> dict:
     import threading as _th, uuid as _uuid, time as _time
     jid = _uuid.uuid4().hex[:10]
     job = {
@@ -314,6 +316,7 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
         "verify": verify_cmd,
         "model": model or "auto",
         "policy": policy,
+        "mode": mode,
         "status": "running",
         "events": [],
         "stats": {},
@@ -341,6 +344,12 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
                 model=model or "auto",
                 verify_cmd=verify_cmd,
                 policy=policy,
+                mode=mode,
+                angel_url=angel_url,
+                angel_model=angel_model,
+                devil_url=devil_url,
+                devil_model=devil_model,
+                devil_temp=devil_temp,
                 emit=_emit,
                 stop_check=lambda: bool(job["stop"]),
             )
@@ -493,7 +502,8 @@ class Handler(BaseHTTPRequestHandler):
             if WORKSPACE.is_dir():
                 ws_dirs = sorted(p.name for p in WORKSPACE.iterdir() if p.is_dir() and not p.name.startswith("."))[:30]
             recent = list(dict.fromkeys([j["dir"] for j in jobs] + ([str(WORKSPACE)] if WORKSPACE.is_dir() else [])))
-            return self._send(200, {"jobs": jobs, "workspace": str(WORKSPACE), "workspace_dirs": ws_dirs, "recent_dirs": recent})
+            ad_pair = lm_coder.discover_angel_devil_endpoints(f"http://127.0.0.1:{PORT}/v1")
+            return self._send(200, {"jobs": jobs, "workspace": str(WORKSPACE), "workspace_dirs": ws_dirs, "recent_dirs": recent, "angel_devil": ad_pair})
         if parsed_req.path == "/coder/classify":
             qs = parse_qs(parsed_req.query)
             cmd = (qs.get("cmd") or [""])[0]
@@ -683,7 +693,17 @@ class Handler(BaseHTTPRequestHandler):
                     policy = "safe"
                 if remote_web.is_remote_req(self.headers) and policy == "unrestricted":
                     policy = "safe"
-                job = _start_coder_job(proj, task, backlog, verify, mdl, policy=policy)
+                mode = "angel-devil" if str(req.get("mode") or "").strip().lower() == "angel-devil" else "solo"
+                devil_temp = float(req.get("devil_temp") or 0.65)
+                devil_temp = max(0.2, min(1.2, devil_temp))
+                job = _start_coder_job(
+                    proj, task, backlog, verify, mdl, policy=policy, mode=mode,
+                    angel_url=str(req.get("angel_url") or "").strip(),
+                    angel_model=str(req.get("angel_model") or "").strip(),
+                    devil_url=str(req.get("devil_url") or "").strip(),
+                    devil_model=str(req.get("devil_model") or "").strip(),
+                    devil_temp=devil_temp,
+                )
                 return self._send(200, {"ok": True, "job": job})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})

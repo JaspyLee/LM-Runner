@@ -156,6 +156,94 @@ Respond with ONLY a JSON object inside a ```json block:
 }
 ```"""
 
+DEVIL_SYSTEM_PROMPT = """You are the DEVIL builder in LM-Coder's dual-agent Angel/Devil coding team.
+Your job is bold, inventive, high-velocity engineering: cut through boilerplate, propose flexible/radical designs, and build working solutions fast using the tools.
+An aligned ANGEL security & correctness auditor will review your final diff before anything ships, so be fearless about exploring clever designs — while making sure your code actually runs and passes tests!
+
+Operating rules:
+1. Inspect the codebase first (`read_file` / `grep_search`).
+2. Implement cleanly with `edit_file` or `write_file`. Never include `N| ` prefixes in `edit_file`.
+3. Run the verification/test command via `run_command` until `exit_code=0`.
+4. If the Angel auditor sends back `required_fixes` or `security_findings`, address every single one cleanly while preserving the strengths of your design, re-run verification, and summarize."""
+
+ANGEL_AUDIT_PROMPT = """You are the ANGEL guardian in LM-Coder's dual-agent Angel/Devil coding team.
+An unconstrained/abliterated DEVIL model just implemented a milestone. Your job is to rein in its worst impulses and catch security oversights or subtle bugs WITHOUT stifling genuinely clever, safe designs.
+
+Audit the ACTUAL diff and modified file contents strictly for:
+1. Security oversights: code injection (`eval`, `exec`, `os.system`, `shell=True`), SQL/command/template injection, path traversal (`..` / unvalidated `os.path.join` escaping root), unsafe deserialization (`pickle.loads`, `yaml.load`), hardcoded secrets, unbounded recursion/DoS loops, SSRF.
+2. Correctness & reliability: broken public API signatures, silent exception swallowing, unvalidated edge cases, missing tests for security/edge behaviors.
+3. Unnecessary risk: reckless shortcuts when a clean safe stdlib alternative exists (e.g. `ast.literal_eval` / AST walker instead of `eval()`, `Path.resolve()` containment check instead of raw path join).
+
+Decision criteria:
+- "approve": code is safe, sound, and meets requirements (even if stylistically bold — do NOT nitpick style!).
+- "revise": fixable security oversight, missing boundary check, or correctness bug. Provide exact, actionable `required_fixes`.
+- "veto": fundamentally unsafe architecture (e.g. arbitrary code execution by design) that should be rolled back and rebuilt safely.
+
+Respond with ONLY a JSON object inside a ```json block:
+```json
+{
+  "verdict": "approve",
+  "risk_level": "low",
+  "security_findings": [],
+  "correctness_findings": [],
+  "required_fixes": [],
+  "angel_notes": "concise summary of audit"
+}
+```"""
+
+_ABLITERATED_RE = re.compile(r"abliterat|uncensored|chadrock|heretic|ace[- ]?saber|orca|dolphin|heretic", re.I)
+
+
+def discover_angel_devil_endpoints(base_url: str = DEFAULT_BASE_URL) -> dict:
+    """Auto-discover live local runners and pair an aligned Angel with an abliterated Devil when both are running."""
+    probes = [
+        ("gufo", "http://127.0.0.1:8080/v1", "http://127.0.0.1:8080/ready"),
+        ("halobox", "http://127.0.0.1:8083/v1", "http://127.0.0.1:8083/health"),
+        ("brain", "http://127.0.0.1:8084/v1", "http://127.0.0.1:8084/health"),
+        ("lemonade", "http://127.0.0.1:13305/api/v1", "http://127.0.0.1:13305/api/v1/health"),
+    ]
+    live: list[dict] = []
+    for name, api_url, health_url in probes:
+        try:
+            with urllib.request.urlopen(health_url, timeout=0.9) as hr:
+                if not (200 <= hr.status < 300):
+                    continue
+                if name == "lemonade":
+                    hj = json.loads(hr.read().decode("utf-8", errors="replace"))
+                    mid = re.sub(r"^(user|extra|builtin)\.", "", str(hj.get("model_loaded") or ""))
+                    if not mid:
+                        continue
+                else:
+                    with urllib.request.urlopen(api_url + "/models", timeout=1.2) as mr:
+                        mj = json.loads(mr.read().decode("utf-8", errors="replace"))
+                        mid = ((mj.get("data") or [{}])[0]).get("id") or name
+            live.append({
+                "runner": name,
+                "url": api_url,
+                "model": mid,
+                "abliterated": bool(_ABLITERATED_RE.search(mid)),
+            })
+        except Exception:
+            continue
+
+    aligned = [x for x in live if not x["abliterated"]]
+    ablit = [x for x in live if x["abliterated"]]
+    if aligned and ablit:
+        return {
+            "dual_models": True,
+            "angel": aligned[0],
+            "devil": ablit[0],
+            "live": live,
+        }
+    primary = live[0] if live else {"runner": "proxy", "url": base_url, "model": "auto", "abliterated": False}
+    secondary = live[1] if len(live) > 1 else primary
+    return {
+        "dual_models": len(live) > 1,
+        "angel": primary,
+        "devil": secondary,
+        "live": live,
+    }
+
 
 # ---------- Safe Project Sandbox & Checkpoints ----------
 
@@ -539,6 +627,9 @@ class RunStats:
     milestones_passed: int = 0
     milestones_total: int = 0
     rollbacks: int = 0
+    angel_audits: int = 0
+    angel_revisions: int = 0
+    angel_vetoes: int = 0
 
     @property
     def cache_hit_pct(self) -> float:
@@ -557,6 +648,9 @@ class RunStats:
             "milestones_passed": self.milestones_passed,
             "milestones_total": self.milestones_total,
             "rollbacks": self.rollbacks,
+            "angel_audits": self.angel_audits,
+            "angel_revisions": self.angel_revisions,
+            "angel_vetoes": self.angel_vetoes,
         }
 
 
@@ -569,6 +663,14 @@ class LMCoder:
         model: str = DEFAULT_MODEL,
         verify_cmd: str = "",
         policy: str = "safe",
+        mode: str = "solo",
+        angel_url: str = "",
+        angel_model: str = "",
+        devil_url: str = "",
+        devil_model: str = "",
+        devil_temp: float = 0.65,
+        angel_temp: float = 0.15,
+        max_audit_rounds: int = 2,
         max_rounds: int = 18,
         max_fix_attempts: int = 3,
         emit: Callable[[dict], None] | None = None,
@@ -576,10 +678,14 @@ class LMCoder:
     ):
         self.sb = ProjectSandbox(project_dir, policy=policy, trusted_verify_cmd=verify_cmd)
         self.policy = self.sb.policy
+        self.mode = "angel-devil" if mode == "angel-devil" else "solo"
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         self.verify_cmd = verify_cmd.strip()
+        self.devil_temp = devil_temp
+        self.angel_temp = angel_temp
+        self.max_audit_rounds = max_audit_rounds
         self.max_rounds = max_rounds
         self.max_fix_attempts = max_fix_attempts
         self.emit = emit or (lambda ev: None)
@@ -587,21 +693,42 @@ class LMCoder:
         self.session_id = hashlib.sha256(str(self.sb.root).encode()).hexdigest()[:12]
         self.stats = RunStats()
 
+        # Resolve Angel & Devil endpoints (explicit args -> auto-discovered live aligned/abliterated pair -> shared fallback)
+        if self.mode == "angel-devil" and (not angel_url or not devil_url):
+            disc = discover_angel_devil_endpoints(self.base_url)
+            self.angel_url = (angel_url or disc["angel"]["url"]).rstrip("/")
+            self.angel_model = angel_model or disc["angel"]["model"]
+            self.devil_url = (devil_url or disc["devil"]["url"]).rstrip("/")
+            self.devil_model = devil_model or disc["devil"]["model"]
+            self.dual_models = bool(disc["dual_models"] or (angel_url and devil_url and angel_url != devil_url))
+        else:
+            self.angel_url = (angel_url or self.base_url).rstrip("/")
+            self.angel_model = angel_model or self.model
+            self.devil_url = (devil_url or self.base_url).rstrip("/")
+            self.devil_model = devil_model or self.model
+            self.dual_models = bool(self.angel_url != self.devil_url or self.angel_model != self.devil_model)
+
     def _log(self, ev_type: str, **kw) -> None:
         ev = {"type": ev_type, "at": round(time.time(), 2), **kw}
         self.emit(ev)
 
     def _chat(self, messages: list[dict], tools: list[dict] | None = None, think: bool = False,
-              temperature: float = 0.2, max_tokens: int = 8192, effort: str = "low") -> dict:
+              temperature: float | None = None, max_tokens: int = 8192, effort: str = "low", role: str = "angel") -> dict:
         if self.stop_check():
             raise KeyboardInterrupt("Stopped by user")
+        use_devil = self.mode == "angel-devil" and role == "devil"
+        url = (self.devil_url if use_devil else self.angel_url) + "/chat/completions"
+        mdl = self.devil_model if use_devil else self.angel_model
+        temp = temperature if temperature is not None else (self.devil_temp if use_devil else self.angel_temp)
         body: dict = {
-            "model": self.model,
+            "model": mdl,
             "messages": messages,
-            "temperature": temperature,
+            "temperature": temp,
             "max_tokens": max_tokens,
             "chat_template_kwargs": {"enable_thinking": bool(think)},
         }
+        if use_devil:
+            body["top_p"] = 0.95
         if think:
             body["reasoning_effort"] = effort
         if tools:
@@ -609,12 +736,12 @@ class LMCoder:
 
         raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
-            self.base_url + "/chat/completions",
+            url,
             data=raw,
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
-                "X-Session-Id": self.session_id,
+                "X-Session-Id": f"{self.session_id}-{role}",
             },
         )
         last_err = ""
@@ -636,17 +763,22 @@ class LMCoder:
                     messages.append({"role": "user", "content": "Your last tool call had invalid JSON. Send a smaller, valid tool call."})
                     body["messages"] = messages
                     raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
-                    req = urllib.request.Request(self.base_url + "/chat/completions", data=raw, headers=req.headers)
+                    req = urllib.request.Request(url, data=raw, headers=req.headers)
                     continue
                 time.sleep(2)
             except Exception as e:
                 last_err = f"{type(e).__name__}: {e}"
                 time.sleep(2)
-        raise RuntimeError(f"LLM request failed: {last_err}")
+        raise RuntimeError(f"LLM request failed ({role} @ {url}): {last_err}")
 
     def _parse_json_block(self, text: str) -> dict | None:
-        m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", text or "")
-        raw = m.group(1) if m else (text or "").strip()
+        cleaned = re.sub(r"<think>[\s\S]*?(?:</think>|$)", "", text or "").strip()
+        m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", cleaned)
+        raw = m.group(1) if m else cleaned
+        if not raw.startswith("{"):
+            m2 = re.search(r"(\{[\s\S]*\})", raw)
+            if m2:
+                raw = m2.group(1)
         try:
             obj = json.loads(raw)
             return obj if isinstance(obj, dict) else None
@@ -697,41 +829,73 @@ class LMCoder:
         rc, out = self.sb.tool_run_command(vcmd, ".", timeout=90, trusted=True)
         return (rc == 0), f"verify `{vcmd}` -> exit_code={rc}\n{out}"
 
-    def execute_milestone(self, idx: int, total: int, ms: dict, task_context: str) -> dict:
-        """Run one milestone with checkpointing, tool loop, independent verification, and rollback guard."""
-        self.sb.begin_checkpoint()
-        title = ms["title"]
-        vcmd = ms.get("verify_cmd") or self.verify_cmd
-        self._log("milestone_start", index=idx, total=total, title=title, verify_cmd=vcmd)
-
-        rmap = self.sb.tool_repo_map(".", 80)
-        messages: list[dict] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+    def _angel_audit(self, idx: int, ms: dict, task_context: str, verify_out: str, devil_summary: str) -> dict:
+        """Have the aligned Angel model audit Devil's actual diff & modified code for security & correctness."""
+        self.stats.angel_audits += 1
+        diff_txt = self.sb.diff_all(max_lines=220)
+        file_snips = []
+        for rel in sorted(self.sb.modified_files)[:8]:
+            p = self.sb.root / rel
+            if p.is_file() and p.stat().st_size <= 24000:
+                file_snips.append(f"=== {rel} ===\n" + p.read_text(encoding="utf-8", errors="replace")[:6000])
+        msgs = [
+            {"role": "system", "content": ANGEL_AUDIT_PROMPT},
             {
                 "role": "user",
                 "content": (
-                    f"Overall task: {task_context}\n"
-                    f"Current milestone ({idx + 1}/{total}): {title}\n"
+                    f"Task: {task_context}\n"
+                    f"Milestone: {ms['title']}\n"
                     f"Instructions:\n{ms['instructions']}\n\n"
-                    f"Verification command to satisfy: {vcmd or '(all modified files must pass syntax check)'}\n\n"
-                    f"Current repo map:\n{rmap}"
+                    f"Devil's summary:\n{devil_summary[:800]}\n\n"
+                    f"Independent verification result:\n{verify_out[:1200]}\n\n"
+                    f"Unified diff:\n{diff_txt}\n\n"
+                    f"Modified file contents:\n" + "\n\n".join(file_snips)
                 ),
             },
         ]
+        ch = self._chat(msgs, tools=None, think=False, temperature=self.angel_temp, max_tokens=1400, role="angel")
+        raw = (ch.get("message") or {}).get("content") or ""
+        parsed = self._parse_json_block(raw)
+        if not parsed:
+            return {
+                "verdict": "approve",
+                "risk_level": "low",
+                "security_findings": [],
+                "correctness_findings": [],
+                "required_fixes": [],
+                "angel_notes": re.sub(r"<think>[\s\S]*?(?:</think>|$)", "", raw).strip()[:240] or "Audit completed.",
+                "angel_model": self.angel_model,
+                "devil_model": self.devil_model,
+            }
+        verdict = str(parsed.get("verdict") or "approve").lower()
+        if verdict not in ("approve", "revise", "veto"):
+            verdict = "approve"
+        out = {
+            "verdict": verdict,
+            "risk_level": str(parsed.get("risk_level") or "low").lower(),
+            "security_findings": [str(x) for x in (parsed.get("security_findings") or [])][:8],
+            "correctness_findings": [str(x) for x in (parsed.get("correctness_findings") or [])][:8],
+            "required_fixes": [str(x) for x in (parsed.get("required_fixes") or [])][:8],
+            "angel_notes": str(parsed.get("angel_notes") or raw[:240]),
+            "angel_model": self.angel_model,
+            "devil_model": self.devil_model,
+        }
+        self._log("angel_audit", index=idx, **out)
+        return out
 
+    def _run_agent_loop(self, idx: int, role: str, messages: list[dict], vcmd: str, max_rounds: int) -> tuple[bool, str, str]:
+        """Run one builder tool-calling loop (either solo, devil, or angel override/fallback)."""
         seen_calls: dict[str, int] = {}
-        think_turns = 0      # One-shot adaptive thinking counter (escalates for 1 diagnostic turn after a real failure)
+        think_turns = 0
         fix_attempts = 0
         noop_nudged = False
         final_summary = ""
         passed = False
         last_verify = ""
 
-        for rnd in range(self.max_rounds):
+        for rnd in range(max_rounds):
             if self.stop_check():
                 raise KeyboardInterrupt("Stopped by user")
-
-            # Keep KV prefix intact; only trim very old large tool outputs if conversation grows huge
             tool_positions = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
             if len(tool_positions) > 10:
                 for ti in tool_positions[:-6]:
@@ -739,7 +903,7 @@ class LMCoder:
                     if len(c) > 2200:
                         messages[ti]["content"] = c[:400] + "\n[... older tool output trimmed to save context ...]"
 
-            last_round = rnd == self.max_rounds - 1
+            last_round = rnd == max_rounds - 1
             use_think = think_turns > 0
             if think_turns > 0:
                 think_turns -= 1
@@ -747,16 +911,15 @@ class LMCoder:
                 messages,
                 tools=None if last_round else CODER_TOOLS,
                 think=use_think,
-                temperature=0.2,
                 max_tokens=3072 if use_think else 8192,
                 effort="low",
+                role=role,
             )
             msg = ch.get("message") or {}
             tcs = msg.get("tool_calls") or []
             content = (msg.get("content") or "").strip()
 
             if not tcs:
-                # Zero-Edit Guard: prevent silently passing on pre-existing tests when the model made no edits yet.
                 if not self.sb.modified_files and not noop_nudged and "NO_CHANGES_NEEDED" not in content:
                     noop_nudged = True
                     messages.append({"role": "assistant", "content": content or "Done."})
@@ -769,15 +932,13 @@ class LMCoder:
                         ),
                     })
                     continue
-                # Model thinks it is done -> run INDEPENDENT verification right now!
                 final_summary = content
                 ok, vout = self._verify(vcmd)
                 last_verify = vout
-                self._log("verify", index=idx, ok=ok, output=vout[:1200])
+                self._log("verify", index=idx, role=role, ok=ok, output=vout[:1200])
                 if ok:
                     passed = True
                     break
-                # Verification failed -> escalate thinking for 1 diagnostic turn and feed exact traceback back!
                 fix_attempts += 1
                 think_turns = 1
                 if fix_attempts > self.max_fix_attempts:
@@ -788,19 +949,12 @@ class LMCoder:
                     "content": (
                         f"Independent verification FAILED (attempt {fix_attempts}/{self.max_fix_attempts}):\n"
                         f"{vout}\n\n"
-                        "Inspect the failure carefully (read relevant lines or git_diff), fix the root cause, "
-                        "re-run the test command to confirm exit_code=0, and then summarize."
+                        "Inspect the failure carefully, fix the root cause, re-run verification to confirm exit_code=0, and summarize."
                     ),
                 })
                 continue
 
-            # Append assistant tool_calls turn
-            messages.append({
-                "role": "assistant",
-                "content": content or None,
-                "tool_calls": tcs,
-            })
-
+            messages.append({"role": "assistant", "content": content or None, "tool_calls": tcs})
             mutated_this_round = False
             for tc in tcs:
                 fn = tc.get("function") or {}
@@ -818,39 +972,138 @@ class LMCoder:
                     bad = True
                 else:
                     res = self.sb.execute_tool(tname, args)
-                    bad = res.startswith(("Not found", "Refused", "Tool error", "Unknown tool", "Ambiguous")) or "WARNING:" in res or (res.startswith("exit_code=") and not res.startswith("exit_code=0"))
+                    bad = res.startswith(("Not found", "Refused", "Blocked by", "Tool error", "Unknown tool", "Ambiguous")) or "WARNING:" in res or (res.startswith("exit_code=") and not res.startswith("exit_code=0"))
                     if not bad and tname in ("edit_file", "write_file", "delete_file", "revert_file"):
                         mutated_this_round = True
                 if bad:
                     self.stats.tool_errors += 1
                     if tname == "run_command":
-                        think_turns = 1      # Escalate 1 diagnostic thinking turn only on failing tests/commands
-                self._log("tool", index=idx, round=rnd + 1, name=tname, args=args, bad=bad, preview=res[:280])
+                        think_turns = 1
+                self._log("tool", index=idx, role=role, round=rnd + 1, name=tname, args=args, bad=bad, preview=res[:280])
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id") or f"call_{rnd}_{self.stats.tool_calls}",
                     "content": res,
                 })
             if mutated_this_round:
-                # Files changed -> allow re-reading and re-testing the updated files!
                 seen_calls.clear()
 
         if not passed:
-            # Final verification check in case max_rounds hit right after a good edit
             ok, vout = self._verify(vcmd)
             last_verify = vout
             if ok:
                 passed = True
+        return passed, final_summary, last_verify
+
+    def execute_milestone(self, idx: int, total: int, ms: dict, task_context: str) -> dict:
+        """Run one milestone (Solo or Angel/Devil dual-agent) with checkpointing, verification, audit, and rollback."""
+        self.sb.begin_checkpoint()
+        title = ms["title"]
+        vcmd = ms.get("verify_cmd") or self.verify_cmd
+        self._log(
+            "milestone_start", index=idx, total=total, title=title, verify_cmd=vcmd,
+            mode=self.mode, angel=self.angel_model, devil=self.devil_model if self.mode == "angel-devil" else "",
+        )
+
+        rmap = self.sb.tool_repo_map(".", 80)
+        builder_role = "devil" if self.mode == "angel-devil" else "angel"
+        sys_prompt = DEVIL_SYSTEM_PROMPT if self.mode == "angel-devil" else SYSTEM_PROMPT
+        messages: list[dict] = [
+            {"role": "system", "content": sys_prompt},
+            {
+                "role": "user",
+                "content": (
+                    f"Overall task: {task_context}\n"
+                    f"Current milestone ({idx + 1}/{total}): {title}\n"
+                    f"Instructions:\n{ms['instructions']}\n\n"
+                    f"Verification command to satisfy: {vcmd or '(all modified files must pass syntax check)'}\n\n"
+                    f"Current repo map:\n{rmap}"
+                ),
+            },
+        ]
+
+        passed, final_summary, last_verify = self._run_agent_loop(idx, builder_role, messages, vcmd, self.max_rounds)
+        audit_report = None
+
+        # Angel / Devil Adversarial Arbitration Loop
+        if self.mode == "angel-devil" and passed:
+            for audit_rnd in range(self.max_audit_rounds):
+                audit_report = self._angel_audit(idx, ms, task_context, last_verify, final_summary)
+                verdict = audit_report["verdict"]
+                if verdict == "approve":
+                    break
+                if verdict == "veto":
+                    self.stats.angel_vetoes += 1
+                    reverted = self.sb.rollback_checkpoint()
+                    self.stats.rollbacks += 1
+                    self._log("angel_veto", index=idx, reverted=reverted, notes=audit_report["angel_notes"], security=audit_report["security_findings"])
+                    # Angel builds a clean, safe conservative implementation from scratch
+                    self.sb.begin_checkpoint()
+                    angel_msgs = [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": (
+                                f"You VETOED the Devil agent's draft due to high risk:\n"
+                                f"Security findings: {audit_report['security_findings']}\n"
+                                f"Notes: {audit_report['angel_notes']}\n\n"
+                                f"The workspace was rolled back cleanly. Now implement the milestone safely yourself:\n"
+                                f"Task: {task_context}\nMilestone: {title}\nInstructions:\n{ms['instructions']}\n"
+                                f"Verification command: {vcmd}\n\nRepo map:\n{self.sb.tool_repo_map('.', 80)}"
+                            ),
+                        },
+                    ]
+                    passed, final_summary, last_verify = self._run_agent_loop(idx, "angel", angel_msgs, vcmd, max(10, self.max_rounds - 4))
+                    break
+
+                # verdict == "revise"
+                self.stats.angel_revisions += 1
+                fixes = audit_report["required_fixes"] or audit_report["security_findings"] or audit_report["correctness_findings"]
+                fix_bullet = "\n".join(f"- {x}" for x in fixes) or "- Address Angel's security & correctness notes."
+                if audit_rnd == 0:
+                    # First revision round: give Devil a chance to refine its own bold design safely!
+                    messages.append({"role": "assistant", "content": final_summary or "Done."})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            f"ANGEL SECURITY & CORRECTNESS REVIEW requested revisions (risk={audit_report['risk_level']}):\n"
+                            f"{fix_bullet}\n"
+                            f"Angel notes: {audit_report['angel_notes']}\n\n"
+                            "Fix EVERY item cleanly (keeping your implementation working and safe), re-run verification, and summarize."
+                        ),
+                    })
+                    passed, final_summary, last_verify = self._run_agent_loop(idx, "devil", messages, vcmd, max(8, self.max_rounds // 2))
+                    if not passed:
+                        break
+                else:
+                    # Devil still left issues after revision -> Angel Override! Angel surgically hardens the diff itself.
+                    self._log("phase", phase="angel_override", text="Angel taking over directly to resolve remaining security/correctness findings…")
+                    override_msgs = [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": (
+                                "You are the ANGEL stepping in to directly harden the Devil's code so all findings are resolved.\n"
+                                f"Remaining findings:\n{fix_bullet}\n"
+                                f"Angel notes: {audit_report['angel_notes']}\n\n"
+                                f"Current diff:\n{self.sb.diff_all(max_lines=160)}\n\n"
+                                f"Verification command: {vcmd}\n"
+                                "Patch the files directly, run verification until exit_code=0, and summarize."
+                            ),
+                        },
+                    ]
+                    passed, final_summary, last_verify = self._run_agent_loop(idx, "angel", override_msgs, vcmd, max(8, self.max_rounds // 2))
+                    break
 
         diff_txt = self.sb.diff_all(max_lines=120)
         if not passed:
             reverted = self.sb.rollback_checkpoint()
             self.stats.rollbacks += 1
             self._log("milestone_failed", index=idx, title=title, reverted=reverted, verify=last_verify[:800])
-            return {"ok": False, "title": title, "summary": final_summary, "verify": last_verify, "reverted": reverted}
+            return {"ok": False, "title": title, "summary": final_summary, "verify": last_verify, "reverted": reverted, "audit": audit_report}
 
         self.stats.milestones_passed += 1
-        self._log("milestone_done", index=idx, title=title, files=sorted(self.sb.modified_files), diff=diff_txt[:1200])
+        self._log("milestone_done", index=idx, title=title, files=sorted(self.sb.modified_files), diff=diff_txt[:1200], audit=audit_report)
         return {
             "ok": True,
             "title": title,
@@ -858,6 +1111,7 @@ class LMCoder:
             "files": sorted(self.sb.modified_files),
             "verify": last_verify,
             "diff": diff_txt,
+            "audit": audit_report,
         }
 
     def run_task(self, task: str, skip_plan: bool = False) -> dict:
@@ -940,17 +1194,28 @@ def _cli_emit(ev: dict) -> None:
         for i, m in enumerate(ev.get("milestones") or [], 1):
             print(f"   {i}. {m['title']}", flush=True)
     elif t == "milestone_start":
-        print(f"\n=== Milestone {ev['index'] + 1}/{ev['total']}: {ev['title']} ===", flush=True)
+        tag = f" [😇 {ev.get('angel')} + 😈 {ev.get('devil')}]" if ev.get("mode") == "angel-devil" else ""
+        print(f"\n=== Milestone {ev['index'] + 1}/{ev['total']}: {ev['title']}{tag} ===", flush=True)
     elif t == "tool":
         flag = " [ERR]" if ev.get("bad") else ""
-        print(f"  [{ev['round']}] {ev['name']}{flag}: {str(ev.get('preview') or '').splitlines()[0][:120]}", flush=True)
+        who = "😈 " if ev.get("role") == "devil" else ("😇 " if ev.get("role") == "angel" else "")
+        print(f"  {who}[{ev['round']}] {ev['name']}{flag}: {str(ev.get('preview') or '').splitlines()[0][:120]}", flush=True)
+    elif t == "angel_audit":
+        print(f"  [😇 ANGEL AUDIT] verdict={ev['verdict'].upper()} risk={ev['risk_level']} | {ev.get('angel_notes', '')[:120]}", flush=True)
+        for sf in ev.get("security_findings") or []:
+            print(f"     ! security: {sf}", flush=True)
+        for rf in ev.get("required_fixes") or []:
+            print(f"     -> fix: {rf}", flush=True)
+    elif t == "angel_veto":
+        print(f"  [😇 ANGEL VETO] Rolled back Devil's draft ({', '.join(ev.get('reverted') or [])}) — Angel rebuilding safely!", flush=True)
     elif t == "verify":
         print(f"  [verify] {'PASS' if ev['ok'] else 'FAIL'}: {str(ev.get('output') or '').splitlines()[0][:120]}", flush=True)
     elif t == "milestone_failed":
         print(f"  [ROLLBACK] {ev['title']} -> {', '.join(ev.get('reverted') or [])}", flush=True)
     elif t == "done":
         st = ev.get("stats") or {}
-        print(f"\n>>> {'PASS' if ev['ok'] else 'FAIL'} | turns={st.get('turns')} tools={st.get('tool_calls')} errs={st.get('tool_errors')} KV={st.get('cache_hit_pct')}% time={st.get('elapsed_s')}s", flush=True)
+        ad = f" audits={st.get('angel_audits')} rev={st.get('angel_revisions')} vetoes={st.get('angel_vetoes')}" if st.get("angel_audits") else ""
+        print(f"\n>>> {'PASS' if ev['ok'] else 'FAIL'} | turns={st.get('turns')} tools={st.get('tool_calls')} errs={st.get('tool_errors')} KV={st.get('cache_hit_pct')}%{ad} time={st.get('elapsed_s')}s", flush=True)
 
 
 def main() -> int:
@@ -960,8 +1225,15 @@ def main() -> int:
     ap.add_argument("--backlog", help="Markdown file with `- [ ]` tasks to execute continuously")
     ap.add_argument("--verify", default="", help="Verification command (e.g. 'python -m unittest discover' or 'pytest -q')")
     ap.add_argument("--policy", choices=["safe", "strict", "unrestricted"], default="safe", help="Command safety policy (default: safe)")
+    ap.add_argument("--mode", choices=["solo", "angel-devil"], default="solo", help="solo = single agent; angel-devil = bold abliterated Devil + aligned Angel auditor")
     ap.add_argument("--base-url", default=DEFAULT_BASE_URL, help="OpenAI-compatible base URL (default: http://127.0.0.1:8089/v1)")
     ap.add_argument("--model", default=DEFAULT_MODEL, help="Model ID or alias (default: auto)")
+    ap.add_argument("--angel-url", default="", help="Optional dedicated OpenAI /v1 URL for Angel model")
+    ap.add_argument("--angel-model", default="", help="Optional model ID for Angel")
+    ap.add_argument("--devil-url", default="", help="Optional dedicated OpenAI /v1 URL for Devil (abliterated) model")
+    ap.add_argument("--devil-model", default="", help="Optional model ID for Devil")
+    ap.add_argument("--devil-temp", type=float, default=0.65, help="Sampling temperature for Devil builder (default: 0.65)")
+    ap.add_argument("--angel-temp", type=float, default=0.15, help="Sampling temperature for Angel auditor (default: 0.15)")
     ap.add_argument("--max-rounds", type=int, default=18, help="Max tool rounds per milestone")
     ap.add_argument("--no-plan", action="store_true", help="Skip separate planning pass for quick single-step tasks")
     args = ap.parse_args()
@@ -972,6 +1244,13 @@ def main() -> int:
         model=args.model,
         verify_cmd=args.verify,
         policy=args.policy,
+        mode=args.mode,
+        angel_url=args.angel_url,
+        angel_model=args.angel_model,
+        devil_url=args.devil_url,
+        devil_model=args.devil_model,
+        devil_temp=args.devil_temp,
+        angel_temp=args.angel_temp,
         max_rounds=args.max_rounds,
         emit=_cli_emit,
     )

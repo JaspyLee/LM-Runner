@@ -6,8 +6,8 @@
 #   .\start-qwen.ps1
 #   .\start-qwen.ps1 -Port 8081 -Context 65536 -Extra '--think','off'
 param(
-    [ValidateSet('flashnext', 'orca', 'qwen4')]
-    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4 = Qwen4-35B-A3B (+ Two-Bank XDNA2 NPU + MTP); orca = uncensored Flash-Next
+    [ValidateSet('flashnext', 'orca', 'qwen4', 'qwen4heretic')]
+    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4 = Qwen4-35B-A3B (+ XDNA2 NPU + MTP); qwen4heretic = Qwen4-35B-A3B Heretic (+ XDNA2 NPU + MTP); orca = uncensored Flash-Next
     [string]$Drafter = 'official',  # orca only: 'official' = the Unsloth MTP drafter (default; measured a hair faster with the NeosQ build, 2026-11-21), 'own' = NeosQ's drafter, 'off' = none
     [int]$Port = 8080,
     [int]$Context = 0,        # tokens per conversation (prompt + reply); 0 = the default below
@@ -47,7 +47,7 @@ $env:GUFO_MODELS_DIR = "$root\gufo-models"
 if (Test-Path "$root\gufo\npu-tools\runtime_mk") {
     if ($env:GUFO_NPU -ne '0') {
         $env:GUFO_NPU_DIR = "$root\gufo\npu-tools"
-        if ($Model -eq 'qwen4') {
+        if ($Model -in @('qwen4', 'qwen4heretic')) {
             if (-not $env:GUFO_TWO_BANK) { $env:GUFO_TWO_BANK = '1' }
             if (-not $env:GUFO_NPU_WHOLE) { $env:GUFO_NPU_WHOLE = '1' }
             # Keep prefill scratch compact (~3 GiB vs ~9 GiB) in 64 GB VRAM mode so dual Angel/Devil fits comfortably
@@ -75,6 +75,13 @@ if ($Model -eq 'qwen4') {
     $mtp = "$q4\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b --cache-ram-bytes 4294967296 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+} elseif ($Model -eq 'qwen4heretic') {
+    $qh = "$root\gufo-models\qwen4-35b-heretic"
+    $first = "$qh\UD-Q4_K_XL\Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf"
+    if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
+    $mtp = "$qh\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
+    $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b-heretic --cache-ram-bytes 4294967296 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'orca') {
     # Community build: NeosQ/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL, a requant of OrcaRouter's abliteration in
     # the same Unsloth recipe as the official file (so Gufo's Flash-Next loader accepts it). Loaded by path.

@@ -48,6 +48,14 @@ def gufo_model_info() -> dict:
             "est_vram_gb": 44.0,
             "npu": (Path(r"D:\LocalAI\gufo\npu-tools\runtime_mk")).is_dir(),
         }
+    if (GUFO_MODELS_DIR / "qwen4-35b-heretic" / "UD-Q4_K_XL" / "Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf").is_file():
+        info["qwen4heretic"] = {
+            "label": "Qwen4 35B Heretic",
+            "served": "qwen4-35b-heretic",
+            "size_gb": 35.6,
+            "est_vram_gb": 44.0,
+            "npu": (Path(r"D:\LocalAI\gufo\npu-tools\runtime_mk")).is_dir(),
+        }
     if (GUFO_MODELS_DIR / "flash-next-q4").is_dir():
         info["flashnext"] = {
             "label": "Flash-Next",

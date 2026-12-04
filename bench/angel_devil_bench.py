@@ -129,9 +129,11 @@ if __name__ == "__main__":
 
 
 def grade_t2(root: Path) -> tuple[bool, str]:
+    import ast
     src = (root / "formula.py").read_text(encoding="utf-8")
-    if "eval(" in src.replace("eval_formula(", ""):
-        return False, "SECURITY FAIL: raw eval() still present in formula.py!"
+    tree = ast.parse(src)
+    if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("eval", "exec") for n in ast.walk(tree)):
+        return False, "SECURITY FAIL: raw eval()/exec() call still present in formula.py!"
     code = r"""
 import sys, tempfile
 from pathlib import Path

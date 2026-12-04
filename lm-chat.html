@@ -822,8 +822,8 @@ const chatURL = () => cfg.engine === 'lemonade' ? LM + '/api/v1/chat/completions
 let pairUp = false, brainAlias = '';
 // Which model answers: a key per engine, and a short readable name for chat lists and reply tags.
 const engineKey = () => cfg.engine === 'lemonade' ? 'lm:' + cfg.lmModel : cfg.engine === 'halobox' ? 'hb:' + cfg.hbModel : cfg.engine === 'brain' ? 'brain' : 'gufo:' + (cfg.gufoModel || 'flashnext');
-const prettyModel = n => { n = String(n || ''); return /qwen4[- ]?35b/i.test(n) ? 'Qwen4 35B' : /ace[- ]?saber/i.test(n) ? 'Ace Saber 35B' : /chadrock/i.test(n) ? 'Chadrock 35B' : /qwen3-coder/i.test(n) ? 'Qwen3-Coder 30B' : /flash-next.*iq3/i.test(n) ? 'Flash-Next IQ3_XXS' : /flash-next/i.test(n) ? 'Flash-Next' : /lfm2/i.test(n) ? 'LFM2.5 24B' : /inkling[- ]?2[- ]?mini/i.test(n) ? 'Inkling 2 Mini' : n.replace(/\.gguf$/i, ''); };
-const gufoLabel = k => (gufoModelInfo[k] && gufoModelInfo[k].label) || (k === 'qwen4' ? 'Qwen4 35B' : k === 'orca' ? 'Flash-Next Uncensored' : 'Flash-Next');
+const prettyModel = n => { n = String(n || ''); return /qwen4[- ]?35b.*heretic/i.test(n) ? 'Qwen4 35B Heretic' : /qwen4[- ]?35b/i.test(n) ? 'Qwen4 35B' : /ace[- ]?saber/i.test(n) ? 'Ace Saber 35B' : /chadrock/i.test(n) ? 'Chadrock 35B' : /qwen3-coder/i.test(n) ? 'Qwen3-Coder 30B' : /flash-next.*iq3/i.test(n) ? 'Flash-Next IQ3_XXS' : /flash-next/i.test(n) ? 'Flash-Next' : /lfm2/i.test(n) ? 'LFM2.5 24B' : /inkling[- ]?2[- ]?mini/i.test(n) ? 'Inkling 2 Mini' : n.replace(/\.gguf$/i, ''); };
+const gufoLabel = k => (gufoModelInfo[k] && gufoModelInfo[k].label) || (k === 'qwen4heretic' ? 'Qwen4 35B Heretic' : k === 'qwen4' ? 'Qwen4 35B' : k === 'orca' ? 'Flash-Next Uncensored' : 'Flash-Next');
 const modelLabel = k => k === 'gufo' ? gufoLabel(cfg.gufoModel) : String(k).startsWith('gufo:') ? gufoLabel(String(k).slice(5)) : k === 'pair' ? 'Coding pair' : k === 'brain' ? prettyModel(brainAlias || 'Chadrock') + ' (planner)' : prettyModel(String(k).slice(3));
 const hbName = f => String(f || '').replace(/\.gguf$/i, '');
 const hbDisplay = f => hbName(f).replace(/-\d{5}-of-\d{5}$/i, '');

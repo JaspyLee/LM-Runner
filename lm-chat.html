@@ -235,8 +235,8 @@ body.live-open #mdlg { right: 540px; }
 * { box-sizing: border-box; }
 html { background-color: var(--bg); height: 100%; height: 100dvh; margin: 0; overflow: visible; overscroll-behavior: none; }
 body { background: transparent; color: var(--text); height: 100%; height: 100dvh; margin: 0; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; display: flex; overflow: visible; overscroll-behavior: none; }
-/* Standalone web app has no Safari chrome; use 100lvh so the translucent top status bar doesn't leave an empty gap at the bottom in portrait. */
-@media (display-mode: standalone) {
+/* Standalone web app has no Safari chrome; use 100lvh in portrait so the translucent top status bar doesn't leave a gap, and 100dvh in landscape so the composer never clips. */
+@media (display-mode: standalone) and (orientation: portrait) {
   html, body { height: 100%; height: 100lvh; }
 }
 #pageBg { position: fixed; left: -100px; top: -100px; width: calc(100vw + 200px); height: calc(100lvh + 260px); z-index: -1; pointer-events: none; background-color: var(--bg); }
@@ -4203,7 +4203,9 @@ function duoMeasure() {
   const shortSide = Math.min(screen.width, screen.height);
   const isCover = shortSide <= 520;
   const rightSide = !isLand || type !== 'landscape-primary';
-  if (!isPort && !((standalone || (isCover && rightSide)) && isLand)) return null;
+  // Only widen under the side rail on the narrow outer cover screen (<=520pt), never on the unfolded inner display (matches Safari & keeps sidebar/Doc/Settings clean in standalone PWA too).
+  if (!isCover) return null;
+  if (!isPort && !(rightSide && isLand)) return null;
   const shown = vv ? vv.width * vv.scale : innerWidth;
   let full = isLand ? Math.max(screen.width, screen.height) : shortSide;
   const hidden = outerHeight === innerHeight && DUO_STANDINS.some(([w, sh]) => screen.width === w && screen.height === sh);
@@ -4466,11 +4468,11 @@ newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => {
 // ---------- Doc Viewer / Editor Right Pane + Full-Page Expand + Mobile / iPhone Duo Auto-Fullscreen ----------
 let docExpanded = false, docDirty = false, docRelPath = '', docSideWasOpen = false, docMobilePeeking = false;
 let docView = store.get('gufo.docView', 'edit');
-const isConstrainedMobile = () =>
-  window.innerWidth <= 760 ||
-  document.documentElement.hasAttribute('data-duo-rail') ||
-  document.documentElement.hasAttribute('data-duo-bot') ||
-  (window.innerWidth <= 920 && window.innerHeight <= 620);
+const isConstrainedMobile = () => {
+  const isCoverDuo = Math.min(screen.width || window.innerWidth, screen.height || window.innerHeight) <= 520 &&
+    (document.documentElement.hasAttribute('data-duo-rail') || document.documentElement.hasAttribute('data-duo-bot'));
+  return window.innerWidth <= 760 || isCoverDuo || (window.innerWidth <= 920 && window.innerHeight <= 540);
+};
 
 function updateDocStats() {
   const txt = $('docEd').value;

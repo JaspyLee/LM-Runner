@@ -357,15 +357,18 @@ dialog label.radio input { width: auto; }
 #send.stop { background: var(--danger); color: #fff; }
 #hint { max-width: 820px; margin: 6px auto 0; font-size: 12px; color: var(--muted); text-align: center; }
 
-dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); padding: 20px; width: min(520px, 92vw); box-shadow: var(--shadow); }
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); padding: 20px; width: min(520px, 92vw); box-shadow: var(--shadow); box-sizing: border-box; }
 dialog::backdrop { background: rgba(0,0,0,.4); }
-dialog h3 { margin: 0 0 12px; } dialog label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
-dialog textarea, dialog input:not([type="range"]):not([type="checkbox"]):not([type="radio"]) { width: 100%; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
-dialog .row { display: flex; gap: 12px; } dialog .row > div { flex: 1; }
-dialog .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+dialog .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
+dialog .dlg-head h3 { margin: 0; }
+dialog h3 { margin: 0 0 12px; } dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+dialog textarea, dialog input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), dialog select { box-sizing: border-box; width: 100%; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
+dialog .row { display: flex; gap: 12px; } dialog .row > div { flex: 1; min-width: 0; }
+dialog .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 dialog .btns button { padding: 7px 16px; border: 1px solid var(--line); } dialog .btns .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-dialog .tabs { display: flex; gap: 6px; margin: 0 0 14px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
-dialog .tabs button { padding: 5px 12px; font-size: 13px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); }
+dialog .tabs { display: flex; gap: 6px; margin: 0 0 12px; border-bottom: 1px solid var(--line); padding-bottom: 10px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+dialog .tabs::-webkit-scrollbar { display: none; }
+dialog .tabs button { flex: none; white-space: nowrap; padding: 6px 12px; font-size: 12.5px; line-height: 1.2; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); }
 dialog .tabs button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 dialog .pane[hidden] { display: none; }
 .pcard { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 10px 12px; font-size: 13px; color: var(--muted); margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -478,10 +481,23 @@ dialog#xdlg { width: min(740px, 95vw); max-height: 88vh; overflow-y: auto; }
   #composer { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 }
 body.kbd-open #composer { padding-bottom: 2px; }
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
+  body:not(.noside) #top { gap: 4px; flex-wrap: wrap; row-gap: 6px; }
+  body:not(.noside) #top .icon { padding: 5px 7px; }
+  body:not(.noside) #chatModel { max-width: 180px; }
   body:not(.noside) #tools { gap: 4px; }
   body:not(.noside) #tools .pill { padding: 4px 8px; font-size: 12px; }
   body:not(.noside) #send { padding: 5px 12px; font-size: 13.5px; }
+  body.doc-open:not(.noside):not(.doc-mobile-full) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; margin-left: 0; box-shadow: var(--shadow); }
+}
+@media (max-width: 640px) {
+  dialog, dialog#dlg, dialog#xdlg { padding: 14px 14px 16px; width: calc(100vw - 20px); max-height: calc(100dvh - 24px); border-radius: 14px; }
+  dialog .row { flex-direction: column; gap: 2px; }
+  dialog textarea { min-height: 72px; }
+  dialog .tabs { flex-wrap: wrap; overflow-x: visible; gap: 5px; margin-bottom: 10px; padding-bottom: 8px; }
+  dialog .tabs button { padding: 5px 9px; font-size: 12px; border-radius: 8px; }
+  dialog label { margin: 8px 0 3px; font-size: 12.5px; }
+  dialog .btns { margin-top: 12px; }
 }
 /* iPhone Duo cover screen: widen viewport underneath Safari's 84pt Liquid Glass side rail (and bottom address bar) while keeping interactive controls clear */
 html[data-duo-rail] { touch-action: pan-y; overscroll-behavior-x: none; scrollbar-color: transparent transparent; -webkit-text-size-adjust: 100%; }
@@ -503,9 +519,26 @@ html[data-duo-rail] #top { padding-right: calc(10px + var(--duo-rail, 0px)); }
 html[data-duo-rail] #msgs { padding-right: calc(12px + var(--duo-rail, 0px)); }
 html[data-duo-rail] #composer { padding-right: calc(10px + var(--duo-rail, 0px)); }
 html[data-duo-bot] #composer { padding-bottom: calc(4px + var(--duo-bot, 0px)); }
+html[data-duo-bot] #side footer { padding-bottom: calc(10px + var(--duo-bot, env(safe-area-inset-bottom))); }
 html[data-duo-bot] body.kbd-open #composer { padding-bottom: 2px; }
 html[data-duo-rail] #mdlg { right: calc(10px + var(--duo-rail, 0px)); bottom: calc(12px + var(--duo-bot, 0px)); }
 html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
+html[data-duo-rail] dialog, html[data-duo-rail] dialog#dlg, html[data-duo-rail] dialog#xdlg {
+  position: fixed;
+  margin: 0;
+  left: 10px;
+  right: calc(10px + var(--duo-rail, 0px));
+  top: max(10px, env(safe-area-inset-top));
+  bottom: auto;
+  width: auto !important;
+  max-width: calc(100% - var(--duo-rail, 0px) - 20px) !important;
+  max-height: calc(var(--duo-full-h, 100dvh) - var(--duo-bot, 0px) - max(20px, env(safe-area-inset-top)) - 14px) !important;
+  padding: 14px 14px 16px;
+}
+html[data-duo-rail]:not([data-duo-land]) dialog .row { flex-direction: column; gap: 2px; }
+html[data-duo-rail] dialog .tabs { flex-wrap: wrap; overflow-x: visible; gap: 5px; }
+html[data-duo-rail] dialog .tabs button { padding: 5px 9px; font-size: 12px; border-radius: 8px; }
+html[data-duo-rail] body:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; margin-left: 0; max-width: calc(100% - var(--duo-rail, 0px) - 44px); box-shadow: var(--shadow); }
 #duoEdgeGuard { position: fixed; top: 0; right: 0; height: 1px; pointer-events: none; background: none; overflow: visible; z-index: 2147483647; }
 #duoEdgeGuard > div { position: absolute; top: 0; right: 0; width: 100%; height: 200vh; pointer-events: none; background: none; }
 #duoBotGuard { position: fixed; bottom: 0; left: 0; right: 0; height: 1px; pointer-events: none; background: none; overflow: visible; z-index: 2147483647; }
@@ -554,7 +587,9 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docMobileBack { position: fixed; top: max(10px, env(safe-area-inset-top)); right: calc(12px + var(--duo-rail, 0px)); z-index: 30; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 600 12.5px/1 system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.3); cursor: pointer; }
 #docMobileBack[hidden] { display: none; }
 /* Expanded full-page mode: Doc fills the page, pushing #main into a compact Left Live Inference Sidebar */
-body.doc-open.doc-expanded #side { margin-left: -260px; pointer-events: none; }
+body.doc-open.doc-expanded.noside #side { margin-left: -260px; pointer-events: none; }
+body.doc-open.doc-expanded:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; margin-left: 0; pointer-events: auto; box-shadow: var(--shadow); }
+body.doc-open:not(.noside):not(.doc-expanded):not(.doc-mobile-full) #docPane { width: min(520px, calc((100vw - 260px) * 0.48)); }
 body.doc-open.doc-expanded #main { width: 330px; min-width: 280px; max-width: 350px; flex: none; border-right: 1px solid var(--line); }
 body.doc-open.doc-expanded #docLiveBadge { display: flex; }
 body.doc-open.doc-expanded #top .title { font-size: 13px; }
@@ -717,7 +752,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
 <input type="file" id="file" multiple hidden>
 <input type="file" id="dir" webkitdirectory multiple hidden>
 <dialog id="dlg">
-  <h3>Settings</h3>
+  <div class="dlg-head"><h3>Settings</h3><button type="button" class="icon" id="dlgX" title="Close" aria-label="Close">✕</button></div>
   <div class="tabs" role="tablist">
     <button type="button" class="on" id="tabGen" role="tab" aria-selected="true">General</button>
     <button type="button" id="tabCoder" role="tab" aria-selected="false">Auto-Coder</button>
@@ -2259,7 +2294,7 @@ $('agent').onclick = async () => {
 };
 $('agentDir').onclick = () => fetch(BRIDGE + '/agent/open', { method: 'POST' }).catch(() => {});
 $('toggleSide').onclick = () => document.body.classList.toggle('noside');
-$('main').addEventListener('click', e => { if (innerWidth < 760 && !document.body.classList.contains('noside') && !e.target.closest('#toggleSide')) document.body.classList.add('noside'); });
+$('main').addEventListener('click', e => { const ov = innerWidth < 760 || document.documentElement.hasAttribute('data-duo-rail') || (document.body.classList.contains('doc-open') && (innerWidth <= 1120 || document.body.classList.contains('doc-expanded'))); if (ov && !document.body.classList.contains('noside') && !e.target.closest('#toggleSide')) document.body.classList.add('noside'); });
 $('signOut').onclick = async () => { try { await fetch('/auth/logout', { method: 'POST' }); } catch { } location.replace('/'); };
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isIOS) $('attachDir').hidden = true;
@@ -2597,6 +2632,7 @@ $('profSignOut').onclick = () => $('signOut').click();
 $('profClose').onclick = () => $('dlg').close();
 $('settings').onclick = () => { $('sys').value = cfg.sys; $('temp').value = cfg.temp; $('maxtok').value = cfg.maxtok; $('searchBudget').value = cfg.searchBudget || 12; $('reasonEffort').value = cfg.reasonEffort || 'medium'; $('loopGuard').checked = cfg.loopGuard !== false; $('safeAutoOpt').checked = cfg.safeAutoCode !== false; $('api').value = cfg.api; $('pwCur').value = ''; $('pwNew').value = ''; $('pwConf').value = ''; $('pwShow').checked = false; $('pwCur').type = $('pwNew').type = $('pwConf').type = 'password'; dlgTab('gen'); $('dlg').showModal(); };
 $('dlgCancel').onclick = () => $('dlg').close();
+if ($('dlgX')) $('dlgX').onclick = () => { clearInterval(hubPollTimer); clearInterval(coderPollTimer); $('dlg').close(); };
 $('dlgSave').onclick = () => { cfg.sys = $('sys').value; cfg.temp = $('temp').value; cfg.maxtok = +$('maxtok').value || 8192; cfg.searchBudget = Math.max(4, Math.min(30, +$('searchBudget').value || 12)); cfg.reasonEffort = $('reasonEffort').value || 'medium'; cfg.loopGuard = $('loopGuard').checked; cfg.safeAutoCode = $('safeAutoOpt').checked; cfg.api = ($('api').value.trim() || 'http://127.0.0.1:8080').replace(/\/+$/, ''); saveCfg(); agentShow(); $('dlg').close(); check(); };
 let switching = false, lmModels = [];
 const setCtx = n => { if (n && n !== ctxLen) { ctxLen = n; updateMeter(); if (pendingDocs.length) renderPending(); } };
@@ -4192,6 +4228,7 @@ function syncDuoRail() {
 let mFitTimer = null;
 const mRefit = () => { clearTimeout(mFitTimer); mFitTimer = setTimeout(() => { if (cfg.mascot) mascotShow(true, true); }, 120); };
 new ResizeObserver(mRefit).observe(document.body);
+if ($('main')) new ResizeObserver(mRefit).observe($('main'));
 let wasKbd = false;
 const resetPageScroll = () => {
   const vv = window.visualViewport;
@@ -4502,6 +4539,7 @@ function openDocPane(filePath = '') {
   const wasOpen = docPaneOpen;
   docPaneOpen = true;
   docMobilePeeking = false;
+  if (window.innerWidth <= 1120) document.body.classList.add('noside');
   $('docPane').hidden = false;
   $('docBtn').classList.add('on');
   document.body.classList.add('doc-open');

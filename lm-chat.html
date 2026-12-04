@@ -13,23 +13,23 @@
 <title>LM Chat</title>
 <style>
 :root {
-  --bg: #f6f5f1; --panel: #ffffff; --side: #eeece6; --line: #dedbd2; --text: #1f1e1b; --muted: #77736a;
+  --bg: #f6f5f1; --chrome-bg: #f6f5f1; --panel: #ffffff; --side: #eeece6; --line: #dedbd2; --text: #1f1e1b; --muted: #77736a;
   --accent: #2f6f5e; --accent-text: #ffffff; --user: #e7efe9; --code: #f1efe9; --danger: #a8443a;
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 6px 24px rgba(0,0,0,.06);
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #17181a; --panel: #1f2023; --side: #1b1c1f; --line: #303236; --text: #e8e6e1; --muted: #9a968d;
+  --bg: #17181a; --chrome-bg: #17181a; --panel: #1f2023; --side: #1b1c1f; --line: #303236; --text: #e8e6e1; --muted: #9a968d;
   --accent: #5fb39b; --accent-text: #0e1513; --user: #26332e; --code: #17181a; --danger: #e0786c;
   --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.35);
 } }
 :root[data-theme="dark"] {
-  --bg: #17181a; --panel: #1f2023; --side: #1b1c1f; --line: #303236; --text: #e8e6e1; --muted: #9a968d;
+  --bg: #17181a; --chrome-bg: #17181a; --panel: #1f2023; --side: #1b1c1f; --line: #303236; --text: #e8e6e1; --muted: #9a968d;
   --accent: #5fb39b; --accent-text: #0e1513; --user: #26332e; --code: #17181a; --danger: #e0786c;
   --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.35);
 }
 /* Cyberfuture: near-black glass, neon cyan with a magenta second accent, faint grid. Comes after the dark rules so it wins. */
 :root[data-theme="cyber"] {
-  --bg: #06070c; --panel: rgba(13, 16, 26, .86); --side: #080a11; --line: #1a2234; --text: #d9e6f2; --muted: #6f7d96;
+  --bg: #06070c; --chrome-bg: #060b14; --panel: rgba(13, 16, 26, .86); --side: #080a11; --line: #1a2234; --text: #d9e6f2; --muted: #6f7d96;
   --accent: #19e6ff; --accent-text: #001217; --accent2: #ff2bd6; --user: rgba(25, 230, 255, .09); --code: #04060a; --danger: #ff3d7f;
   --shadow: 0 0 0 1px rgba(25, 230, 255, .07), 0 10px 34px rgba(0, 0, 0, .6);
   color-scheme: dark;
@@ -62,7 +62,7 @@
 :root[data-theme="cyber"] * { scrollbar-color: rgba(25, 230, 255, .25) transparent; }
 /* Cyber Orange: warm P3 amber phosphor CRT luggable aesthetic — soft glowing orange bloom tuned for zero eye strain. */
 :root[data-theme="amber"] {
-  --bg: #0d0906; --panel: rgba(23, 15, 10, .90); --side: #110b07; --line: #332215; --text: #ecd7bc; --muted: #a18468;
+  --bg: #0d0906; --chrome-bg: #110b07; --panel: rgba(23, 15, 10, .90); --side: #110b07; --line: #332215; --text: #ecd7bc; --muted: #a18468;
   --accent: #e8913a; --accent-text: #160c04; --accent2: #cf6728; --user: rgba(232, 145, 58, .11); --code: #090604; --danger: #e25d4c;
   --shadow: 0 0 0 1px rgba(232, 145, 58, .10), 0 10px 34px rgba(0, 0, 0, .62);
   color-scheme: dark;
@@ -199,9 +199,9 @@ body.live-open #mdlg { right: 540px; }
 #pwaReload { display: none; }
 @media (display-mode: standalone) {
   #pwaReload { display: inline-flex; align-items: center; justify-content: center; }
-  /* Standalone iPhone Duo web app: softly feather the right edge into var(--bg) where the side status rail meets the viewport. */
+  /* Standalone iPhone Duo web app: softly feather the right edge into theme-color (--chrome-bg) where the side status rail meets the viewport. */
   #pageBg::after { content: ''; position: fixed; top: 0; right: 0; bottom: 0; width: 34px; pointer-events: none;
-    background: linear-gradient(to right, transparent, var(--bg)); }
+    background: linear-gradient(to right, transparent, var(--chrome-bg, var(--bg))); }
 }
 @media (max-width: 560px) {
   #mascot.tucked { transform: scale(calc(var(--mscale) * .78)); }
@@ -212,9 +212,9 @@ body.live-open #mdlg { right: 540px; }
   #empty h2 { font-size: 19px; }
   .chips { margin-top: 12px; gap: 6px; }
   .chips button { padding: 5px 11px; font-size: 12.5px; }
-  /* iPhone Duo outer display: softly feather the cyber-grid into var(--bg) along the right edge where Safari 27.1 draws its vertical control strip. */
+  /* iPhone Duo outer display: softly feather the cyber-grid into --chrome-bg along the right edge where Safari draws its vertical control strip. */
   #pageBg::after { content: ''; position: fixed; top: 0; right: 0; bottom: 0; width: 34px; pointer-events: none;
-    background: linear-gradient(to right, transparent, var(--bg)); }
+    background: linear-gradient(to right, transparent, var(--chrome-bg, var(--bg))); }
 }
 @media (max-width: 560px) and (max-height: 620px) {
   #empty { margin-top: 1.5vh; }
@@ -243,8 +243,10 @@ body { background: transparent; color: var(--text); height: 100%; height: 100dvh
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
 button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-#side { width: 260px; height: 100%; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; transition: margin-left .18s; }
+#side { width: 260px; height: 100%; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; transition: margin-left .18s, transform .2s ease; }
 body.noside #side { margin-left: -260px; }
+#sideClose { display: none; padding: 4px 8px; font-size: 14px; line-height: 1; }
+#sideScrim { position: fixed; inset: 0; z-index: 21; background: rgba(0, 0, 0, .58); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); opacity: 0; pointer-events: none; transition: opacity .18s ease; }
 #side header { padding: max(14px, env(safe-area-inset-top)) 14px 10px max(14px, env(safe-area-inset-left)); display: flex; align-items: center; gap: 10px; }
 .logo { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; line-height: 1; }
 .logo svg.lm-mark { width: 88%; height: 88%; display: block; overflow: visible; }
@@ -483,8 +485,11 @@ dialog#xdlg { width: min(740px, 95vw); max-height: 88vh; overflow-y: auto; }
 @media (prefers-reduced-motion: reduce) { .ldot.busy { animation: none; } }
 @media (max-width: 760px) {
   #live { position: fixed; right: 0; z-index: 6; height: 100%; box-shadow: var(--shadow); }
-  #side { position: fixed; z-index: 5; height: 100%; box-shadow: var(--shadow); }
-  body:not(.noside) #side { margin-left: 0; }
+  #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; height: 100%; max-width: calc(100vw - var(--duo-rail, 0px) - 36px); margin-left: 0 !important; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
+  body.noside #side { transform: translateX(-104%); visibility: hidden; pointer-events: none; }
+  body:not(.noside) #side { transform: translateX(0); visibility: visible; pointer-events: auto; }
+  body:not(.noside) #sideScrim { opacity: 1; pointer-events: auto; }
+  #sideClose { display: inline-flex; align-items: center; justify-content: center; }
   #top { flex-wrap: wrap; row-gap: 6px; column-gap: 4px; padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
   #top .icon { padding: 5px 7px; }
   #top .title { flex: 1 1 80px; min-width: 0; }
@@ -535,11 +540,13 @@ body.kbd-open #composer { padding-bottom: 2px; }
 @media (max-width: 1120px) {
   body:not(.noside) #top { gap: 4px; flex-wrap: wrap; row-gap: 6px; }
   body:not(.noside) #top .icon { padding: 5px 7px; }
-  body:not(.noside) #chatModel { max-width: 180px; }
+  body:not(.noside) #chatModel { min-width: 96px; max-width: 180px; }
   body:not(.noside) #tools { gap: 4px; }
   body:not(.noside) #tools .pill { padding: 4px 8px; font-size: 12px; }
   body:not(.noside) #send { padding: 5px 12px; font-size: 13.5px; }
-  body.doc-open:not(.noside):not(.doc-mobile-full) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; margin-left: 0; box-shadow: var(--shadow); }
+  body.doc-open:not(.noside):not(.doc-mobile-full) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
+  body.doc-open:not(.noside):not(.doc-mobile-full) #sideScrim { opacity: 1; pointer-events: auto; }
+  body.doc-open:not(.noside):not(.doc-mobile-full) #sideClose { display: inline-flex; align-items: center; justify-content: center; }
 }
 @media (max-width: 640px) {
   dialog, dialog#dlg, dialog#xdlg { padding: 14px 14px 16px; width: calc(100vw - 20px); max-height: calc(100dvh - 24px); border-radius: 14px; }
@@ -574,7 +581,12 @@ html[data-duo-bot] #side footer { padding-bottom: calc(10px + var(--duo-bot, env
 html[data-duo-bot] body.kbd-open #composer { padding-bottom: 2px; }
 html[data-duo-rail] #mdlg { right: calc(10px + var(--duo-rail, 0px)); bottom: calc(12px + var(--duo-bot, 0px)); }
 html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
-html[data-duo-rail] dialog, html[data-duo-rail] dialog#dlg, html[data-duo-rail] dialog#xdlg {
+html[data-duo-rail] #docPane { padding-right: var(--duo-rail, 0px); }
+html[data-duo-rail]:not([data-duo-cover]) dialog, html[data-duo-rail]:not([data-duo-cover]) dialog#dlg, html[data-duo-rail]:not([data-duo-cover]) dialog#xdlg {
+  margin-right: calc(var(--duo-rail, 0px) + 12px);
+  max-width: calc(100vw - var(--duo-rail, 0px) - 24px);
+}
+html[data-duo-cover] dialog, html[data-duo-cover] dialog#dlg, html[data-duo-cover] dialog#xdlg {
   position: fixed;
   margin: 0;
   left: 10px;
@@ -586,10 +598,14 @@ html[data-duo-rail] dialog, html[data-duo-rail] dialog#dlg, html[data-duo-rail] 
   max-height: calc(var(--duo-full-h, 100dvh) - var(--duo-bot, 0px) - max(20px, env(safe-area-inset-top)) - 14px) !important;
   padding: 14px 14px 16px;
 }
-html[data-duo-rail]:not([data-duo-land]) dialog .row { flex-direction: column; gap: 2px; }
-html[data-duo-rail] dialog .tabs { flex-wrap: wrap; overflow-x: visible; gap: 5px; }
-html[data-duo-rail] dialog .tabs button { padding: 5px 9px; font-size: 12px; border-radius: 8px; }
-html[data-duo-rail] body:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; margin-left: 0; max-width: calc(100% - var(--duo-rail, 0px) - 44px); box-shadow: var(--shadow); }
+html[data-duo-cover]:not([data-duo-land]) dialog .row { flex-direction: column; gap: 2px; }
+html[data-duo-cover] dialog .tabs { flex-wrap: wrap; overflow-x: visible; gap: 5px; }
+html[data-duo-cover] dialog .tabs button { padding: 5px 9px; font-size: 12px; border-radius: 8px; }
+html[data-duo-cover] #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0 !important; max-width: calc(100% - var(--duo-rail, 0px) - 36px); background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
+html[data-duo-cover] body.noside #side { transform: translateX(-104%); visibility: hidden; pointer-events: none; }
+html[data-duo-cover] body:not(.noside) #side { transform: translateX(0); visibility: visible; pointer-events: auto; }
+html[data-duo-cover] body:not(.noside) #sideScrim { opacity: 1; pointer-events: auto; }
+html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; justify-content: center; }
 #duoEdgeGuard { position: fixed; top: 0; right: 0; height: 1px; pointer-events: none; background: none; overflow: visible; z-index: 2147483647; }
 #duoEdgeGuard > div { position: absolute; top: 0; right: 0; width: 100%; height: 200vh; pointer-events: none; background: none; }
 #duoBotGuard { position: fixed; bottom: 0; left: 0; right: 0; height: 1px; pointer-events: none; background: none; overflow: visible; z-index: 2147483647; }
@@ -640,7 +656,9 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docMobileBack[hidden] { display: none; }
 /* Expanded full-page mode: Doc fills the page, pushing #main into a compact Left Live Inference Sidebar */
 body.doc-open.doc-expanded.noside #side { margin-left: -260px; pointer-events: none; }
-body.doc-open.doc-expanded:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 20; margin-left: 0; pointer-events: auto; box-shadow: var(--shadow); }
+body.doc-open.doc-expanded:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0; pointer-events: auto; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
+body.doc-open.doc-expanded:not(.noside) #sideScrim { opacity: 1; pointer-events: auto; }
+body.doc-open.doc-expanded:not(.noside) #sideClose { display: inline-flex; align-items: center; justify-content: center; }
 body.doc-open:not(.noside):not(.doc-expanded):not(.doc-mobile-full) #docPane { width: min(520px, calc((100vw - 260px) * 0.48)); }
 body.doc-open.doc-expanded #main { width: 330px; min-width: 280px; max-width: 350px; flex: none; border-right: 1px solid var(--line); }
 body.doc-open.doc-expanded #docLiveBadge { display: flex; }
@@ -665,7 +683,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
 <body>
 <div id="pageBg" aria-hidden="true"></div>
 <aside id="side">
-  <header><div class="logo" aria-label="L³M — Local Large Language Model"><svg class="lm-mark" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="M18 26h10v39h18v9H18zM53 26h9l5.5 23L73 26h9v48h-8.5V43l-4.5 18h-3l-4.5-18v31H53z"/><text class="l3" x="40.5" y="46" text-anchor="middle" dominant-baseline="central" font-size="25" font-weight="800" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">3</text></svg></div><h1>LM Chat</h1></header>
+  <header><div class="logo" aria-label="L³M — Local Large Language Model"><svg class="lm-mark" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="M18 26h10v39h18v9H18zM53 26h9l5.5 23L73 26h9v48h-8.5V43l-4.5 18h-3l-4.5-18v31H53z"/><text class="l3" x="40.5" y="46" text-anchor="middle" dominant-baseline="central" font-size="25" font-weight="800" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">3</text></svg></div><h1>LM Chat</h1><button type="button" class="icon" id="sideClose" title="Close chat list" aria-label="Close chat list">✕</button></header>
   <button id="newChat">+ New chat</button>
   <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
   <div id="list"></div>
@@ -682,6 +700,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
   </div>
   <footer><span class="dot" id="dot"></span><span id="status">Checking…</span></footer>
 </aside>
+<div id="sideScrim" aria-hidden="true"></div>
 <main id="main">
   <div id="top">
     <button class="icon" id="toggleSide" title="Show or hide the chat list">☰</button>
@@ -693,7 +712,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     <button class="icon" id="liveBtn" title="Live output: what every local model is doing right now">◉</button>
     <button class="icon" id="theme" title="Light / dark">◐</button>
     <button class="icon" id="settings" title="Settings">⚙</button>
-    <button class="icon" id="pwaReload" title="Reload app" aria-label="Reload app" onclick="location.reload()">↻</button>
+    <button class="icon" id="pwaReload" title="Reload app" aria-label="Reload app" onclick="location.replace(location.pathname+'?r='+Date.now())">↻</button>
     <button class="icon" id="signOut" title="Sign out" hidden>⎋</button>
   </div>
   <div id="docLiveBadge"><span>◉ Live inference</span><button type="button" class="pill" id="docPullLive" style="margin-left:auto;padding:2px 8px;font-size:11px" title="Copy latest assistant reply into the Doc Editor">→ Pull to Doc</button></div>
@@ -1945,6 +1964,7 @@ const SLASH_COMMANDS = [
   { cmd: '/init', arg: '', desc: 'Scan workspace and generate LM.md project guide' },
   { cmd: '/memory', arg: '[add k=v | forget k]', desc: 'View, save, or delete persistent project memories' },
   { cmd: '/doctor', arg: '', desc: 'Full diagnostics: runners, XDNA2 NPU, VRAM, Angel/Devil pairing' },
+  { cmd: '/layout', arg: '', desc: 'Display & viewport diagnostics (Safari vs Standalone PWA, Duo rail, sidebar mode)' },
   { cmd: '/coder', arg: '', desc: 'Open Autonomous Auto-Coder panel' },
   { cmd: '/clear', arg: '', desc: 'Start a fresh chat' },
 ];
@@ -2030,6 +2050,26 @@ async function runSlashCommand(raw) {
     $('input').value = ''; grow();
     try { await compactChat(3, 'keep'); $('hint').textContent = 'Compacted chat history cleanly.'; }
     catch (e) { appendLocalCard(raw, 'Could not compact: ' + (e.message || e)); }
+    return true;
+  }
+  if (cmd === '/layout') {
+    $('input').value = ''; grow();
+    const vv = window.visualViewport;
+    const st = matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+    const rt = document.documentElement;
+    const sideRect = $('side').getBoundingClientRect();
+    const mainRect = $('main').getBoundingClientRect();
+    const boxRect = $('box').getBoundingClientRect();
+    const md = [
+      '### 📐 Display & Layout Diagnostics',
+      `- **Mode:** \`${st ? 'standalone (Web App)' : 'browser (Safari)'}\` · **Pointer:** \`${matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine'}\``,
+      `- **UA / Platform:** \`${navigator.platform}\` · \`maxTouchPoints=${navigator.maxTouchPoints}\` · \`${navigator.userAgent.slice(0, 96)}\``,
+      `- **Screen / Inner / Outer:** \`${screen.width}×${screen.height}\` / \`${innerWidth}×${innerHeight}\` / \`${outerWidth}×${outerHeight}\``,
+      `- **VisualViewport:** \`${vv ? `${Math.round(vv.width)}×${Math.round(vv.height)} @ ${vv.scale.toFixed(2)}x` : 'n/a'}\` · **Orientation:** \`${(screen.orientation && screen.orientation.type) || 'n/a'}\``,
+      `- **Duo Rail:** \`rail=${duoRail}px\` · \`full=${duoFull}px\` · \`bot=${duoBot}px\` · \`cover=${rt.hasAttribute('data-duo-cover')}\` · \`blocked=${duoBlockedShape || 'none'}\``,
+      `- **Sidebar / Main / Box:** \`#side ${Math.round(sideRect.width)}px (${getComputedStyle($('side')).position})\` · \`#main ${Math.round(mainRect.left)}..${Math.round(mainRect.right)}\` · \`#box ${Math.round(boxRect.left)}..${Math.round(boxRect.right)} (bottom=${Math.round(boxRect.bottom)})\``,
+    ].join('\n');
+    appendLocalCard(raw, md);
     return true;
   }
   if (cmd === '/doctor') {
@@ -2348,7 +2388,10 @@ $('agent').onclick = async () => {
 };
 $('agentDir').onclick = () => fetch(BRIDGE + '/agent/open', { method: 'POST' }).catch(() => {});
 $('toggleSide').onclick = () => document.body.classList.toggle('noside');
-$('main').addEventListener('click', e => { const ov = innerWidth < 760 || document.documentElement.hasAttribute('data-duo-rail') || (document.body.classList.contains('doc-open') && (innerWidth <= 1120 || document.body.classList.contains('doc-expanded'))); if (ov && !document.body.classList.contains('noside') && !e.target.closest('#toggleSide')) document.body.classList.add('noside'); });
+if ($('sideClose')) $('sideClose').onclick = () => document.body.classList.add('noside');
+if ($('sideScrim')) $('sideScrim').onclick = () => document.body.classList.add('noside');
+$('main').addEventListener('click', e => { const ov = innerWidth <= 760 || document.documentElement.hasAttribute('data-duo-cover') || (document.body.classList.contains('doc-open') && (innerWidth <= 1120 || document.body.classList.contains('doc-expanded'))); if (ov && !document.body.classList.contains('noside') && !e.target.closest('#toggleSide')) document.body.classList.add('noside'); });
+if (location.search && /[?&]r=\d+/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch { } }
 $('signOut').onclick = async () => { try { await fetch('/auth/logout', { method: 'POST' }); } catch { } location.replace('/'); };
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isIOS) $('attachDir').hidden = true;
@@ -4184,13 +4227,18 @@ function mascotPlace(mode, sliding) {
   mascotDisplayApply(sliding);
   if (!sliding && !mSliding) mdlgTimer = setTimeout(mdlgPlace, 400);      // after her slide (0.35 s), move the Style pane clear of her
 }
-let duoRail = 0, duoFull = 0, duoBot = 0, duoFullH = 0, duoLand = false, duoBaseH = 0, duoShape = '', duoEdgeEl = null, duoBotEl = null;
+let duoRail = 0, duoFull = 0, duoBot = 0, duoFullH = 0, duoLand = false, duoBaseH = 0, duoShape = '', duoBlockedShape = '', duoScaleTimer = null, duoEdgeEl = null, duoBotEl = null;
 const DUO_ORIG_VP = 'width=device-width, initial-scale=1, viewport-fit=cover';
 const DUO_STANDINS = [[320, 568], [375, 667], [390, 844], [414, 896]];
-const duoScreenShape = () => screen.width + 'x' + screen.height + ':' + ((screen.orientation && screen.orientation.type) || (innerWidth > innerHeight ? 'L' : 'P'));
+const duoScreenShape = () => {
+  const longSide = Math.max(screen.width, screen.height) || innerWidth;
+  const splitTag = (innerWidth < longSide * 0.65 && Math.min(screen.width, screen.height) > 520) ? 'S' : 'F';
+  return screen.width + 'x' + screen.height + ':' + ((screen.orientation && screen.orientation.type) || (innerWidth > innerHeight ? 'L' : 'P')) + ':' + splitTag;
+};
 const isTextField = el => !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|reset|color|file|hidden)$/i.test(el.type || '')));
 function duoMeasure() {
-  if (!matchMedia('(pointer: coarse)').matches || !/iPhone/.test(navigator.userAgent)) return null;
+  const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!matchMedia('(pointer: coarse)').matches || !isAppleTouch) return null;
   const vv = window.visualViewport;
   if (vv && vv.scale > 1.03 && !duoRail) return null;
   const type = (screen.orientation && screen.orientation.type) || '';
@@ -4201,35 +4249,50 @@ function duoMeasure() {
   const isPort = type ? type === 'portrait-primary' : (innerWidth < h);
   const isLand = type ? type.startsWith('landscape') : (innerWidth > h);
   const shortSide = Math.min(screen.width, screen.height);
+  const longSide = Math.max(screen.width, screen.height);
   const isCover = shortSide <= 520;
   const rightSide = !isLand || type !== 'landscape-primary';
-  // Only widen under the side rail on the narrow outer cover screen (<=520pt), never on the unfolded inner display (matches Safari & keeps sidebar/Doc/Settings clean in standalone PWA too).
-  if (!isCover) return null;
-  if (!isPort && !(rightSide && isLand)) return null;
   const shown = vv ? vv.width * vv.scale : innerWidth;
-  let full = isLand ? Math.max(screen.width, screen.height) : shortSide;
-  const hidden = outerHeight === innerHeight && DUO_STANDINS.some(([w, sh]) => screen.width === w && screen.height === sh);
-  if (hidden && isPort) {
-    const idx = DUO_STANDINS.findIndex(([w]) => w === screen.width);
-    if (idx > 0 && shown < DUO_STANDINS[idx - 1][0]) full = Math.round(shown + 84);
+  if (isCover) {
+    if (!isPort && !(rightSide && isLand)) return null;
+    let full = isLand ? longSide : shortSide;
+    const hidden = outerHeight === innerHeight && DUO_STANDINS.some(([w, sh]) => screen.width === w && screen.height === sh);
+    if (hidden && isPort) {
+      const idx = DUO_STANDINS.findIndex(([w]) => w === screen.width);
+      if (idx > 0 && shown < DUO_STANDINS[idx - 1][0]) full = Math.round(shown + 84);
+    }
+    if (isPort && full > 520) return null;
+    const gap = Math.round(full - shown);
+    if (gap < 40 || gap > 120) return null;
+    const fullH = isLand ? shortSide : longSide;
+    const shownH = !kbd && vv ? Math.round(vv.height * vv.scale) : h;
+    const rawBot = (!standalone && !hidden) ? Math.round(fullH - shownH) : 0;
+    const botGap = (!kbd && rawBot >= 40 && rawBot <= 130) ? rawBot : (kbd ? duoBot : 0);
+    const vpH = botGap > 0 ? Math.round(fullH) : Math.ceil(h - 0.05);
+    return { full: Math.round(full), gap, height: vpH, botGap, land: isLand, cover: true };
   }
-  // In portrait, only apply cover-screen rail widening on the outer display (466pt), never on unfolded portrait (669pt).
-  if (isPort && full > 520) return null;
-  const gap = Math.round(full - shown);
-  if (gap < 40 || gap > 120) return null;
-  // On Safari cover screen (portrait or rotated), extend height behind the bottom address bar too so the cyber-grid and mascot reach the bottom edge.
-  const fullH = isLand ? shortSide : Math.max(screen.width, screen.height);
-  const shownH = !kbd && vv ? Math.round(vv.height * vv.scale) : h;
-  const rawBot = (!standalone && isCover && !hidden) ? Math.round(fullH - shownH) : 0;
-  const botGap = (!kbd && rawBot >= 40 && rawBot <= 130) ? rawBot : (kbd ? duoBot : 0);
-  const vpH = botGap > 0 ? Math.round(fullH) : Math.ceil(h - 0.05);
-  return { full: Math.round(full), gap, height: vpH, botGap, land: isCover && isLand };
+  // Unfolded iPhone Duo in Standalone Web App: iOS places an ~84-96pt vertical status rail on the right in both Full View and Split View right half.
+  if (!standalone) return null;
+  if (isLand) {
+    const gap = Math.round(longSide - shown);
+    if (gap >= 40 && gap <= 120) {
+      return { full: Math.round(longSide), gap, height: Math.ceil(h - 0.05), botGap: 0, land: true, cover: false };
+    }
+  }
+  const halfFull = Math.round(longSide / 2);
+  const halfGap = Math.round(halfFull - shown);
+  if (shown < longSide * 0.65 && halfGap >= 72 && halfGap <= 116) {
+    return { full: halfFull, gap: halfGap, height: Math.ceil(h - 0.05), botGap: 0, land: false, cover: false, split: true };
+  }
+  return null;
 }
 function duoRestore(vp) {
   const root = document.documentElement;
+  clearTimeout(duoScaleTimer); duoScaleTimer = null;
   duoRail = 0; duoFull = 0; duoBot = 0; duoFullH = 0; duoLand = false; duoBaseH = 0; duoShape = '';
   if (vp && vp.getAttribute('content') !== DUO_ORIG_VP) vp.setAttribute('content', DUO_ORIG_VP);
   root.removeAttribute('data-duo-rail');
+  root.removeAttribute('data-duo-cover');
   root.removeAttribute('data-duo-bot');
   root.removeAttribute('data-duo-land');
   root.style.removeProperty('--duo-rail');
@@ -4243,21 +4306,25 @@ function syncDuoRail() {
   const vp = document.querySelector('meta[name="viewport"]');
   if (!vp) return;
   const nowShape = duoScreenShape();
-  // If the display geometry changed (folded <-> unfolded or rotated), immediately restore device-width viewport so height/width never stay stuck.
+  // If the display geometry changed (folded <-> unfolded, rotated, or full <-> half split), restore cleanly first.
   if (duoRail && duoShape && nowShape !== duoShape) {
     duoRestore(vp);
     setTimeout(syncKbd, 250);
     return;
   }
+  if (duoBlockedShape && duoBlockedShape === nowShape) return;
+  if (duoBlockedShape && duoBlockedShape !== nowShape) duoBlockedShape = '';
   const vv = window.visualViewport;
   if (duoRail && vv && vv.scale > 1.03) return;
   const s = duoMeasure();
   const root = document.documentElement;
   if (s) {
     const content = `width=${s.full}, height=${s.height}, initial-scale=1, minimum-scale=1, viewport-fit=cover`;
-    if (vp.getAttribute('content') !== content) vp.setAttribute('content', content);
+    const changed = vp.getAttribute('content') !== content;
+    if (changed) vp.setAttribute('content', content);
     duoRail = s.gap; duoFull = s.full; duoBot = s.botGap; duoFullH = s.height; duoLand = s.land; duoShape = nowShape;
     root.setAttribute('data-duo-rail', 'right');
+    if (s.cover) root.setAttribute('data-duo-cover', '1'); else root.removeAttribute('data-duo-cover');
     root.style.setProperty('--duo-rail', s.gap + 'px');
     root.style.setProperty('--duo-full', s.full + 'px');
     if (s.land) root.setAttribute('data-duo-land', '1'); else root.removeAttribute('data-duo-land');
@@ -4275,6 +4342,18 @@ function syncDuoRail() {
     if (!duoEdgeEl) { duoEdgeEl = document.createElement('div'); duoEdgeEl.id = 'duoEdgeGuard'; duoEdgeEl.setAttribute('aria-hidden', 'true'); duoEdgeEl.appendChild(document.createElement('div')); root.appendChild(duoEdgeEl); }
     duoEdgeEl.style.width = (s.gap + 8) + 'px';
     if (window.scrollX) window.scrollTo(0, window.scrollY);
+    // Safety net for unfolded / Split View: if iOS zooms out (shrink-to-fit) instead of extending behind the status rail, revert immediately.
+    if (!s.cover && changed) {
+      clearTimeout(duoScaleTimer);
+      duoScaleTimer = setTimeout(() => {
+        const v2 = window.visualViewport;
+        if (duoRail && v2 && v2.scale < 0.97) {
+          duoBlockedShape = duoShape;
+          duoRestore(vp);
+          mRefit();
+        }
+      }, 180);
+    }
   } else if (duoRail) {
     duoRestore(vp);
   }
@@ -4469,8 +4548,7 @@ newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => {
 let docExpanded = false, docDirty = false, docRelPath = '', docSideWasOpen = false, docMobilePeeking = false;
 let docView = store.get('gufo.docView', 'edit');
 const isConstrainedMobile = () => {
-  const isCoverDuo = Math.min(screen.width || window.innerWidth, screen.height || window.innerHeight) <= 520 &&
-    (document.documentElement.hasAttribute('data-duo-rail') || document.documentElement.hasAttribute('data-duo-bot'));
+  const isCoverDuo = document.documentElement.hasAttribute('data-duo-cover');
   return window.innerWidth <= 760 || isCoverDuo || (window.innerWidth <= 920 && window.innerHeight <= 540);
 };
 

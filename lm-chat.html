@@ -559,6 +559,7 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
         <button class="pill" id="think" title="Let the model reason before answering">Thinking</button>
         <button class="pill" id="web" title="Let the model search the web (Brave) and read pages">Web search</button>
         <button class="pill" id="agent" title="Agent mode: the model can search the web, download files (you approve each one) and read and write files in its workspace folder">Agent</button>
+        <button class="pill" id="safeAuto" title="Safe Auto-Code: auto-approve safe test, lint, build, and read-only git commands without prompting (risky commands still ask)" hidden>⚡ Safe auto</button>
         <button class="pill" id="agentDir" title="Open the agent's workspace folder" hidden>📁</button>
         <span class="spacer"></span>
         <button class="pill" id="export" title="Save this chat as a Markdown file (.md)">↓ Save chat</button>
@@ -645,6 +646,7 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
       </div>
     </div>
     <label class="mrow" style="margin-top:8px"><input type="checkbox" id="loopGuard" checked> Guard against reasoning &amp; tool loops (offers instant Skip &amp; Answer)</label>
+    <label class="mrow" style="margin-top:6px"><input type="checkbox" id="safeAutoOpt" checked> Safe Auto-Code: auto-run safe tests/linters/git-status in Agent mode without prompting</label>
     <label for="api">Server address</label>
     <input id="api" type="text">
     <div class="btns"><button id="dlgCancel">Cancel</button><button class="primary" id="dlgSave">Save</button></div>
@@ -663,6 +665,15 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
       <div><label for="acVerify">Verify / test command</label><input id="acVerify" type="text" placeholder="e.g. python -m unittest discover -v"></div>
     </div>
     <div id="acPeek" class="dim" style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden></div>
+    <div class="row" style="margin-top:6px">
+      <div><label for="acPolicy">Safety policy</label>
+        <select id="acPolicy">
+          <option value="safe" selected>Safe Auto-Code (recommended — tests/lint/build auto-run; destructive/network blocked)</option>
+          <option value="strict">Strict (only safe read/test tools + your verify command)</option>
+          <option value="unrestricted">Unrestricted (local PC only — still blocks OS-destructive commands)</option>
+        </select>
+      </div>
+    </div>
     <label for="acTask">Task or continuous backlog (1 line = single task; multiple lines = sequential backlog queue)</label>
     <textarea id="acTask" rows="4" placeholder="Fix failing tests in test_app.py&#10;Add CSV export endpoint with unit tests&#10;Update README with usage examples"></textarea>
     <div class="pw-actions" style="margin-top:10px">
@@ -770,7 +781,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
 };
-const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, think: false, web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
+const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, think: false, web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
 // Three runners: Gufo (Flash-Next), Lemonade (llama.cpp GGUFs Gufo cannot load) and halo-box (Strix Halo llama.cpp,
 // for ROCmFP4 models such as Chadrock). Only one large model fits in GPU memory, so switching engines pauses one
 // and starts the other (the LM-Runner tray does the Gufo and halo-box sides via the search bridge).
@@ -1598,22 +1609,39 @@ async function answer() {
         (m.steps = m.steps || []).push(step); dirty = true;
         let result, diffTxt = '', editPath = '';
         const callKey = c.name + JSON.stringify(args); seen[callKey] = (seen[callKey] || 0) + 1;
+        let autoSafeApproved = false;
         if (c.name === 'brave_web_search' && ++searches > searchCap) { repeats++; step.bad = true; step.note = 'search limit (' + searchCap + ')'; result = 'Search limit reached (' + searchCap + ' searches). Use what you found: read a page with fetch_page, or answer now.'; }
         else if (seen[callKey] > 2) { repeats++; step.bad = true; step.note = 'repeated, skipped'; result = 'Skipped: you already made this exact call. Use the earlier result and answer the user now; do not repeat calls.'; }
         else if (useAgent && !AGENT_NAMES.concat(WEB_TOOLS.map(t => t.function.name)).includes(c.name)) result = 'Unknown tool: ' + c.name + '. Use one of: ' + AGENT_NAMES.concat(['brave_web_search', 'fetch_page']).join(', ') + '.';
         else if (c.name === 'blender_run' || c.name === 'run_command' || c.name === 'download_file') {
-          step.ask = true;
-          if (c.name === 'blender_run') step.note = 'Run this Blender script? ' + String(args.script || '').split('\n').filter(l => l.trim()).slice(0, 6).join(' ⏎ ').slice(0, 300);
-          else if (c.name === 'run_command') step.note = 'Run in ' + (args.cwd || '.') + '? ' + String(args.command || '').slice(0, 240);
-          dirty = true;
-          const ok = await new Promise(res => { step.answer = res; ctrl.signal.addEventListener('abort', () => res(false), { once: true }); });
-          step.ask = false; delete step.answer; dirty = true;
-          if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-          if (!ok) { step.bad = true; step.note = 'declined'; result = 'The user declined this ' + c.name + ' action. Do not retry it unchanged; explain or ask how to proceed.'; }
-          else step.note = '';
+          let needsAsk = true, safetyReason = '';
+          if (c.name === 'run_command' && cfg.safeAutoCode !== false && !isRemote) {
+            try {
+              const cv = await (await fetch(BRIDGE + '/coder/classify?cmd=' + encodeURIComponent(String(args.command || '')), { signal: ctrl.signal })).json();
+              if (cv && cv.tier === 'safe') {
+                needsAsk = false; autoSafeApproved = true;
+                step.icon = '⚡'; step.note = 'auto-safe (' + (cv.reason || 'allowed') + ')';
+              } else if (cv && cv.reason) {
+                safetyReason = cv.reason;
+              }
+            } catch { }
+          }
+          if (needsAsk) {
+            step.ask = true;
+            if (c.name === 'blender_run') step.note = 'Run this Blender script? ' + String(args.script || '').split('\n').filter(l => l.trim()).slice(0, 6).join(' ⏎ ').slice(0, 300);
+            else if (c.name === 'run_command') step.note = (safetyReason ? '[' + safetyReason + '] ' : '') + 'Run in ' + (args.cwd || '.') + '? ' + String(args.command || '').slice(0, 240);
+            dirty = true;
+            const ok = await new Promise(res => { step.answer = res; ctrl.signal.addEventListener('abort', () => res(false), { once: true }); });
+            step.ask = false; delete step.answer; dirty = true;
+            if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+            if (!ok) { step.bad = true; step.note = 'declined'; result = 'The user declined this ' + c.name + ' action. Do not retry it unchanged; explain or ask how to proceed.'; }
+            else step.note = '';
+          }
         }
         if (result === undefined) try {
-          const tr = await fetch(BRIDGE + '/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: c.name, arguments: args }), signal: ctrl.signal });
+          const tBody = { name: c.name, arguments: args };
+          if (autoSafeApproved) tBody.auto_safe = true;
+          const tr = await fetch(BRIDGE + '/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tBody), signal: ctrl.signal });
           const tj = await tr.json();
           result = tj.result || ('Tool error: ' + (tj.error || tr.status));
           if (tj.diff) { diffTxt = tj.diff; editPath = tj.path || args.path || ''; }
@@ -1812,7 +1840,14 @@ $('web').onclick = async () => {
 };
 // Agent mode: web search plus file tools in the agent's workspace folder (and downloads you approve).
 async function agentInfo() { try { const j = await (await fetch(BRIDGE + '/agent', { signal: AbortSignal.timeout(1500) })).json(); if (j.workspace) agentDir = j.workspace; return true; } catch { return false; } }
-function agentShow() { $('agent').classList.toggle('on', !!cfg.agent); $('agentDir').hidden = !cfg.agent || isRemote; $('agentDir').title = 'Open the agent\'s workspace folder (' + agentDir + ')'; }
+function agentShow() {
+  $('agent').classList.toggle('on', !!cfg.agent);
+  $('agentDir').hidden = !cfg.agent || isRemote;
+  $('agentDir').title = 'Open the agent\'s workspace folder (' + agentDir + ')';
+  $('safeAuto').hidden = !cfg.agent || isRemote;
+  $('safeAuto').classList.toggle('on', cfg.safeAutoCode !== false);
+}
+$('safeAuto').onclick = () => { cfg.safeAutoCode = !(cfg.safeAutoCode !== false); saveCfg(); agentShow(); };
 $('agent').onclick = async () => {
   cfg.agent = !cfg.agent; saveCfg();
   if (cfg.agent && !(await agentInfo())) { cfg.agent = false; saveCfg(); alert('Agent mode needs the search bridge, which starts with LM-Runner. Restart LM-Runner (right-click the G icon, Exit, then start it again) and try again.'); }
@@ -1970,7 +2005,7 @@ async function startCoderRun() {
   const raw = $('acTask').value.trim();
   if (!raw) { $('acMsg').textContent = 'Enter a task or backlog items first.'; return; }
   const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
-  const payload = { dir: $('acDir').value.trim() || '.', verify: $('acVerify').value.trim(), model: 'auto' };
+  const payload = { dir: $('acDir').value.trim() || '.', verify: $('acVerify').value.trim(), model: 'auto', policy: ($('acPolicy') && $('acPolicy').value) || 'safe' };
   if (lines.length > 1) payload.backlog = lines.join('\n'); else payload.task = lines[0];
   $('acStart').disabled = true; $('acMsg').textContent = 'Starting…';
   try {
@@ -2143,9 +2178,9 @@ $('pwSave').onclick = () => updateWebPasscode(false);
 $('pwGen').onclick = () => updateWebPasscode(true);
 $('profSignOut').onclick = () => $('signOut').click();
 $('profClose').onclick = () => $('dlg').close();
-$('settings').onclick = () => { $('sys').value = cfg.sys; $('temp').value = cfg.temp; $('maxtok').value = cfg.maxtok; $('searchBudget').value = cfg.searchBudget || 12; $('reasonEffort').value = cfg.reasonEffort || 'medium'; $('loopGuard').checked = cfg.loopGuard !== false; $('api').value = cfg.api; $('pwCur').value = ''; $('pwNew').value = ''; $('pwConf').value = ''; $('pwShow').checked = false; $('pwCur').type = $('pwNew').type = $('pwConf').type = 'password'; dlgTab('gen'); $('dlg').showModal(); };
+$('settings').onclick = () => { $('sys').value = cfg.sys; $('temp').value = cfg.temp; $('maxtok').value = cfg.maxtok; $('searchBudget').value = cfg.searchBudget || 12; $('reasonEffort').value = cfg.reasonEffort || 'medium'; $('loopGuard').checked = cfg.loopGuard !== false; $('safeAutoOpt').checked = cfg.safeAutoCode !== false; $('api').value = cfg.api; $('pwCur').value = ''; $('pwNew').value = ''; $('pwConf').value = ''; $('pwShow').checked = false; $('pwCur').type = $('pwNew').type = $('pwConf').type = 'password'; dlgTab('gen'); $('dlg').showModal(); };
 $('dlgCancel').onclick = () => $('dlg').close();
-$('dlgSave').onclick = () => { cfg.sys = $('sys').value; cfg.temp = $('temp').value; cfg.maxtok = +$('maxtok').value || 8192; cfg.searchBudget = Math.max(4, Math.min(30, +$('searchBudget').value || 12)); cfg.reasonEffort = $('reasonEffort').value || 'medium'; cfg.loopGuard = $('loopGuard').checked; cfg.api = ($('api').value.trim() || 'http://127.0.0.1:8080').replace(/\/+$/, ''); saveCfg(); $('dlg').close(); check(); };
+$('dlgSave').onclick = () => { cfg.sys = $('sys').value; cfg.temp = $('temp').value; cfg.maxtok = +$('maxtok').value || 8192; cfg.searchBudget = Math.max(4, Math.min(30, +$('searchBudget').value || 12)); cfg.reasonEffort = $('reasonEffort').value || 'medium'; cfg.loopGuard = $('loopGuard').checked; cfg.safeAutoCode = $('safeAutoOpt').checked; cfg.api = ($('api').value.trim() || 'http://127.0.0.1:8080').replace(/\/+$/, ''); saveCfg(); agentShow(); $('dlg').close(); check(); };
 let switching = false, lmModels = [];
 const setCtx = n => { if (n && n !== ctxLen) { ctxLen = n; updateMeter(); if (pendingDocs.length) renderPending(); } };
 const say = (text, ok) => { $('dot').className = 'dot ' + (ok === true ? 'ok' : ok === false ? 'bad' : ''); $('status').textContent = text; };

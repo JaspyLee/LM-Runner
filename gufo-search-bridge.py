@@ -292,6 +292,7 @@ import remote_web
 import runner_registry
 import agent_proxy
 import workspace_git
+import safety_policy
 import lm_coder
 remote_web.ensure_auth()
 runner_registry.sync_proxy_targets(remote_web.PROXY_TARGETS)
@@ -303,7 +304,7 @@ _CODER_LOCK = threading.Lock()
 _CODER_JOBS: dict[str, dict] = {}
 
 
-def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], verify_cmd: str, model: str) -> dict:
+def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], verify_cmd: str, model: str, policy: str = "safe") -> dict:
     import threading as _th, uuid as _uuid, time as _time
     jid = _uuid.uuid4().hex[:10]
     job = {
@@ -312,6 +313,7 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
         "task": task or f"Backlog ({len(backlog_lines)} items)",
         "verify": verify_cmd,
         "model": model or "auto",
+        "policy": policy,
         "status": "running",
         "events": [],
         "stats": {},
@@ -338,6 +340,7 @@ def _start_coder_job(project_dir: Path, task: str, backlog_lines: list[str], ver
                 base_url=f"http://127.0.0.1:{PORT}/v1",
                 model=model or "auto",
                 verify_cmd=verify_cmd,
+                policy=policy,
                 emit=_emit,
                 stop_check=lambda: bool(job["stop"]),
             )
@@ -491,6 +494,10 @@ class Handler(BaseHTTPRequestHandler):
                 ws_dirs = sorted(p.name for p in WORKSPACE.iterdir() if p.is_dir() and not p.name.startswith("."))[:30]
             recent = list(dict.fromkeys([j["dir"] for j in jobs] + ([str(WORKSPACE)] if WORKSPACE.is_dir() else [])))
             return self._send(200, {"jobs": jobs, "workspace": str(WORKSPACE), "workspace_dirs": ws_dirs, "recent_dirs": recent})
+        if parsed_req.path == "/coder/classify":
+            qs = parse_qs(parsed_req.query)
+            cmd = (qs.get("cmd") or [""])[0]
+            return self._send(200, safety_policy.classify_command(cmd))
         if parsed_req.path == "/coder/peek":
             qs = parse_qs(parsed_req.query)
             raw_dir = (qs.get("dir") or ["."])[0].strip()
@@ -671,7 +678,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "Provide a task or at least one backlog item."})
                 verify = str(req.get("verify") or "").strip()
                 mdl = str(req.get("model") or "auto").strip()
-                job = _start_coder_job(proj, task, backlog, verify, mdl)
+                policy = str(req.get("policy") or "safe").strip().lower()
+                if policy not in ("safe", "strict", "unrestricted"):
+                    policy = "safe"
+                if remote_web.is_remote_req(self.headers) and policy == "unrestricted":
+                    policy = "safe"
+                job = _start_coder_job(proj, task, backlog, verify, mdl, policy=policy)
                 return self._send(200, {"ok": True, "job": job})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
@@ -815,6 +827,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "bad request"})
         if remote_web.is_remote_req(self.headers) and name in ("blender_run", "run_command"):
             return self._send(200, {"result": f"Refused: {name} can only be approved and run on the local PC."})
+        if name == "run_command" and req.get("auto_safe"):
+            verdict = safety_policy.classify_command(str(args.get("command") or ""))
+            if verdict["tier"] != "safe":
+                return self._send(200, {"result": f"Refused: command not eligible for Safe Auto-Code ({verdict['reason']})."})
         try:
             if agent_code.garbled(args):      # the server's tool-call parser cut the call up: do not apply it
                 result = ("Rejected: the arguments contain tool-call markup (</parameter>, <tool_call>), so the call was garbled. "

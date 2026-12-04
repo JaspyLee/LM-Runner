@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import safety_policy
+
 DEFAULT_BASE_URL = os.environ.get("OPENAI_BASE_URL", "http://127.0.0.1:8089/v1").rstrip("/")
 DEFAULT_API_KEY = os.environ.get("OPENAI_API_KEY", "lm-runner")
 DEFAULT_MODEL = os.environ.get("LM_CODER_MODEL", "auto")
@@ -158,8 +160,10 @@ Respond with ONLY a JSON object inside a ```json block:
 # ---------- Safe Project Sandbox & Checkpoints ----------
 
 class ProjectSandbox:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, policy: str = "safe", trusted_verify_cmd: str = ""):
         self.root = root.resolve()
+        self.policy = policy if policy in ("safe", "strict", "unrestricted") else "safe"
+        self.trusted_verify_cmd = (trusted_verify_cmd or "").strip()
         self.state_dir = self.root / ".lm-coder"
         self.snap_dir = self.state_dir / "snapshots"
         self.modified_files: set[str] = set()
@@ -447,10 +451,20 @@ class ProjectSandbox:
         p.unlink()
         return f"Deleted {self.rel(p)}."
 
-    def tool_run_command(self, command: str, cwd: str = ".", timeout: int = 60) -> tuple[int, str]:
+    def tool_run_command(self, command: str, cwd: str = ".", timeout: int = 60, trusted: bool = False) -> tuple[int, str]:
         cmd = (command or "").strip()
         if not cmd:
             return 1, "Refused: empty command."
+        if not trusted:
+            verdict = safety_policy.classify_command(cmd)
+            if verdict["tier"] == "deny":
+                return 1, f"Blocked by safety policy ({verdict['reason']}). Stay within project files and standard test/lint commands."
+            if self.policy == "strict":
+                if cmd != self.trusted_verify_cmd and verdict["tier"] != "safe":
+                    return 1, f"Blocked by strict policy ({verdict['reason']}). Only safe read/test commands or the configured verify command are permitted."
+            elif self.policy == "safe":
+                if cmd != self.trusted_verify_cmd and verdict["tier"] != "safe":
+                    return 1, f"Blocked by Safe Auto-Code policy ({verdict['reason']}). Use edit_file/write_file for file changes and standard test/lint/git-status commands."
         workdir = self.resolve(cwd)
         if not workdir.is_dir():
             return 1, f"Refused: {cwd} is not a directory."
@@ -554,12 +568,14 @@ class LMCoder:
         api_key: str = DEFAULT_API_KEY,
         model: str = DEFAULT_MODEL,
         verify_cmd: str = "",
+        policy: str = "safe",
         max_rounds: int = 18,
         max_fix_attempts: int = 3,
         emit: Callable[[dict], None] | None = None,
         stop_check: Callable[[], bool] | None = None,
     ):
-        self.sb = ProjectSandbox(project_dir)
+        self.sb = ProjectSandbox(project_dir, policy=policy, trusted_verify_cmd=verify_cmd)
+        self.policy = self.sb.policy
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
@@ -678,7 +694,7 @@ class LMCoder:
         vcmd = (cmd or self.verify_cmd).strip()
         if not vcmd:
             return True, "Static syntax checks passed (no test command configured)."
-        rc, out = self.sb.tool_run_command(vcmd, ".", timeout=90)
+        rc, out = self.sb.tool_run_command(vcmd, ".", timeout=90, trusted=True)
         return (rc == 0), f"verify `{vcmd}` -> exit_code={rc}\n{out}"
 
     def execute_milestone(self, idx: int, total: int, ms: dict, task_context: str) -> dict:
@@ -943,6 +959,7 @@ def main() -> int:
     ap.add_argument("--task", help="Single coding task to execute autonomously")
     ap.add_argument("--backlog", help="Markdown file with `- [ ]` tasks to execute continuously")
     ap.add_argument("--verify", default="", help="Verification command (e.g. 'python -m unittest discover' or 'pytest -q')")
+    ap.add_argument("--policy", choices=["safe", "strict", "unrestricted"], default="safe", help="Command safety policy (default: safe)")
     ap.add_argument("--base-url", default=DEFAULT_BASE_URL, help="OpenAI-compatible base URL (default: http://127.0.0.1:8089/v1)")
     ap.add_argument("--model", default=DEFAULT_MODEL, help="Model ID or alias (default: auto)")
     ap.add_argument("--max-rounds", type=int, default=18, help="Max tool rounds per milestone")
@@ -954,6 +971,7 @@ def main() -> int:
         base_url=args.base_url,
         model=args.model,
         verify_cmd=args.verify,
+        policy=args.policy,
         max_rounds=args.max_rounds,
         emit=_cli_emit,
     )

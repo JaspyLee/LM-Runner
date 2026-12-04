@@ -854,6 +854,7 @@ class LMCoder:
         for i, ms in enumerate(milestones):
             res = self.execute_milestone(i, len(milestones), ms, task)
             results.append(res)
+            self.stats.elapsed_s = time.time() - t0
             self._save_state(task, milestones, results)
             if not res["ok"]:
                 all_ok = False

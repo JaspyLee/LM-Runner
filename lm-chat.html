@@ -652,9 +652,17 @@ html[data-duo-rail] #live { right: var(--duo-rail, 0px); }
   <div class="pane" id="paneCoder" hidden>
     <p class="dim">Run <b>LM-Coder</b> continuously &amp; hands-off against your active local model (Qwen4 + NPU). Plans milestones, checkpoints files, runs your verify command, self-corrects failures, and rolls back automatically if a milestone breaks.</p>
     <div class="row">
-      <div><label for="acDir">Project folder (relative to workspace or local path)</label><input id="acDir" type="text" value="." placeholder="e.g. my-app or D:\Projects\my-app"></div>
+      <div>
+        <label for="acDir">Project folder (relative to workspace or local path)</label>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input id="acDir" type="text" list="acDirList" value="." placeholder="e.g. my-app or D:\Projects\my-app" style="flex:1;min-width:0">
+          <button type="button" id="acBrowse" title="Browse for a local project folder" style="padding:7px 11px;border:1px solid var(--line);white-space:nowrap;flex:none">📁 Browse…</button>
+        </div>
+        <datalist id="acDirList"></datalist>
+      </div>
       <div><label for="acVerify">Verify / test command</label><input id="acVerify" type="text" placeholder="e.g. python -m unittest discover -v"></div>
     </div>
+    <div id="acPeek" class="dim" style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden></div>
     <label for="acTask">Task or continuous backlog (1 line = single task; multiple lines = sequential backlog queue)</label>
     <textarea id="acTask" rows="4" placeholder="Fix failing tests in test_app.py&#10;Add CSV export endpoint with unit tests&#10;Update README with usage examples"></textarea>
     <div class="pw-actions" style="margin-top:10px">
@@ -1917,13 +1925,18 @@ function dlgTab(which) {
   clearInterval(hubPollTimer); hubPollTimer = null;
   clearInterval(coderPollTimer); coderPollTimer = null;
   if (which === 'prof') loadProfileAuth();
-  if (which === 'coder') { refreshCoderJobs(); coderPollTimer = setInterval(refreshCoderJobs, 2000); }
+  if (which === 'coder') { $('acBrowse').hidden = isRemote; refreshCoderJobs(); peekCoderDir(); coderPollTimer = setInterval(refreshCoderJobs, 2000); }
   if (which === 'hub') { refreshHubJobs(); hubPollTimer = setInterval(refreshHubJobs, 2500); }
   if (which === 'agents') loadAgentsPanel();
 }
 async function refreshCoderJobs() {
   try {
     const j = await (await fetch(BRIDGE + '/coder/status', { signal: AbortSignal.timeout(4000) })).json();
+    const dl = $('acDirList');
+    if (dl) {
+      const opts = [...new Set([...(j.recent_dirs || []), ...(j.workspace_dirs || [])])];
+      dl.innerHTML = opts.map(p => `<option value="${esc(p)}"></option>`).join('');
+    }
     const box = $('acJobs'); box.textContent = '';
     const jobs = j.jobs || [];
     if (!jobs.length) { box.innerHTML = '<div class="dim">No autonomous runs yet. Enter a folder + task(s) above and click Start, or use <code>lm-coder.cmd</code> from any terminal.</div>'; return; }
@@ -2075,12 +2088,41 @@ async function saveProxyPrefs() {
     });
   } catch { }
 }
+async function peekCoderDir() {
+  const dir = $('acDir').value.trim() || '.';
+  const pk = $('acPeek'); pk.hidden = true; pk.textContent = '';
+  try {
+    const j = await (await fetch(BRIDGE + '/coder/peek?dir=' + encodeURIComponent(dir), { signal: AbortSignal.timeout(3000) })).json();
+    if (j.error) return;
+    if (j.suggested_verify && !$('acVerify').value.trim()) $('acVerify').value = j.suggested_verify;
+    if (j.pending_backlog && j.pending_backlog.length) {
+      pk.hidden = false;
+      const sp = document.createElement('span');
+      sp.textContent = 'Found ' + j.pending_backlog.length + ' pending item(s) in .lm-coder/backlog.md';
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'pill'; btn.textContent = 'Load backlog';
+      btn.onclick = () => { $('acTask').value = j.pending_backlog.join('\n'); };
+      pk.append(sp, btn);
+    }
+  } catch { }
+}
+async function browseCoderDir() {
+  const btn = $('acBrowse'); btn.disabled = true; btn.textContent = '…';
+  try {
+    const r = await fetch(BRIDGE + '/coder/pick-dir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initial: $('acDir').value.trim() }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok && j.path) { $('acDir').value = j.path; $('acVerify').value = ''; peekCoderDir(); }
+    else if (j.error) $('acMsg').textContent = j.error;
+  } catch { $('acMsg').textContent = 'Folder picker unavailable (restart LM-Runner tray once to load new bridge routes).'; }
+  finally { btn.disabled = false; btn.textContent = '📁 Browse…'; }
+}
 $('tabGen').onclick = () => dlgTab('gen');
 $('tabCoder').onclick = () => dlgTab('coder');
 $('tabHub').onclick = () => dlgTab('hub');
 $('tabAgents').onclick = () => dlgTab('agents');
 $('tabProf').onclick = () => dlgTab('prof');
 $('acStart').onclick = startCoderRun;
+$('acBrowse').onclick = browseCoderDir;
+$('acDir').addEventListener('change', peekCoderDir);
 $('acRefresh').onclick = refreshCoderJobs;
 $('acClose').onclick = () => { clearInterval(coderPollTimer); $('dlg').close(); };
 $('hubGo').onclick = searchHub;

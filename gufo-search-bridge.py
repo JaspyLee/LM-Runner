@@ -485,7 +485,41 @@ class Handler(BaseHTTPRequestHandler):
                     {k: v for k, v in j.items() if k != "stop"}
                     for j in sorted(_CODER_JOBS.values(), key=lambda x: x["started_at"], reverse=True)[:10]
                 ]
-            return self._send(200, {"jobs": jobs, "workspace": str(WORKSPACE)})
+            ws_dirs = []
+            if WORKSPACE.is_dir():
+                ws_dirs = sorted(p.name for p in WORKSPACE.iterdir() if p.is_dir() and not p.name.startswith("."))[:30]
+            recent = list(dict.fromkeys([j["dir"] for j in jobs] + ([str(WORKSPACE)] if WORKSPACE.is_dir() else [])))
+            return self._send(200, {"jobs": jobs, "workspace": str(WORKSPACE), "workspace_dirs": ws_dirs, "recent_dirs": recent})
+        if parsed_req.path == "/coder/peek":
+            qs = parse_qs(parsed_req.query)
+            raw_dir = (qs.get("dir") or ["."])[0].strip()
+            try:
+                if remote_web.is_remote_req(self.headers):
+                    proj = _ws_path(raw_dir)
+                else:
+                    p = Path(raw_dir)
+                    proj = p.resolve() if p.is_absolute() else _ws_path(raw_dir)
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
+            exists = proj.is_dir()
+            pending = []
+            bl = proj / ".lm-coder" / "backlog.md"
+            if bl.is_file():
+                for ln in bl.read_text(encoding="utf-8", errors="replace").splitlines():
+                    m = re.match(r"^\s*-\s*\[\s\]\s+(.+)$", ln)
+                    if m:
+                        pending.append(m.group(1).strip())
+            suggested = ""
+            if exists:
+                if (proj / "package.json").is_file():
+                    suggested = "npm test"
+                elif (proj / "Cargo.toml").is_file():
+                    suggested = "cargo test"
+                elif (proj / "go.mod").is_file():
+                    suggested = "go test ./..."
+                elif any(proj.glob("tests/test_*.py")) or any(proj.glob("test_*.py")):
+                    suggested = "python -m unittest discover -v"
+            return self._send(200, {"path": str(proj), "exists": exists, "pending_backlog": pending, "suggested_verify": suggested})
         if self.path.startswith("/mascot/"):
             return self._static()
         if self.path.startswith("/ws-image?path="):
@@ -640,6 +674,37 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "job": job})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if self.path == "/coder/pick-dir":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Native folder picker is only available on the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 2000 else b"{}")
+                init_dir = str(req.get("initial") or "").strip()
+                if init_dir and not Path(init_dir).is_dir():
+                    init_dir = str(WORKSPACE) if WORKSPACE.is_dir() else str(Path(__file__).resolve().parent)
+                if not init_dir:
+                    init_dir = str(WORKSPACE) if WORKSPACE.is_dir() else "D:\\"
+                import subprocess as _sp
+                ps = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
+                    "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                    "$d.Description = 'Select project folder for LM-Coder'; "
+                    "$d.ShowNewFolderButton = $true; "
+                    f"$d.SelectedPath = '{init_dir.replace(chr(39), chr(39)*2)}'; "
+                    "if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }; $f.Dispose()"
+                )
+                r = _sp.run(
+                    ["powershell.exe", "-NoProfile", "-STA", "-Command", ps],
+                    capture_output=True, text=True, timeout=180, creationflags=0x08000000,
+                )
+                chosen = (r.stdout or "").strip()
+                if chosen:
+                    return self._send(200, {"ok": True, "path": chosen})
+                return self._send(200, {"ok": False, "cancelled": True})
             except Exception as e:
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
         if self.path == "/coder/stop":

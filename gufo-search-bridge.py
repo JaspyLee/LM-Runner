@@ -713,6 +713,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/vram":
             return self._send(200, vram_status())
+        if self.path == "/flux/status":
+            try:
+                import comfy_tools
+                return self._send(200, comfy_tools.flux_models())
+            except Exception as e:
+                return self._send(500, {"ready": False, "error": str(e)})
         if self.path == "/gpu":
             # GPU memory in use, so LM Chat can switch engines as soon as the old model has really let go.
             return self._send(200, {"dedicated_gb": gpu_dedicated_gb()})
@@ -930,6 +936,52 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except Exception as e:
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/generate":
+            try:
+                import base64, time, urllib.parse, comfy_tools, creative_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 30_000_000:
+                    return self._send(413, {"error": "FLUX request payload too large"})
+                req = json.loads(self.rfile.read(n))
+                prompt = str(req.get("prompt") or "").strip()
+                if not prompt:
+                    return self._send(400, {"error": "Provide a prompt"})
+                w = int(req.get("width") or 1024)
+                h = int(req.get("height") or 1024)
+                steps = req.get("steps")
+                steps = int(steps) if steps not in (None, "", 0) else None
+                seed = req.get("seed")
+                seed = int(seed) if seed not in (None, "") else None
+                refs = []
+                ref_dir = _ws_path("flux/_refs")
+                ref_dir.mkdir(parents=True, exist_ok=True)
+                stamp = int(time.time() * 1000)
+                for idx, raw_ref in enumerate((req.get("images") or [])[:4]):
+                    s = str(raw_ref or "").strip()
+                    if s.startswith("data:image/"):
+                        hdr, b64 = s.split(",", 1)
+                        ext = ".png" if "png" in hdr else (".webp" if "webp" in hdr else ".jpg")
+                        rp = ref_dir / f"ref_{stamp}_{idx}{ext}"
+                        rp.write_bytes(base64.b64decode(b64))
+                        refs.append(str(rp))
+                    elif s:
+                        rp = _ws_path(s)
+                        if rp.is_file():
+                            refs.append(str(rp))
+                if req.get("image"):
+                    rp = _ws_path(str(req.get("image")))
+                    if rp.is_file():
+                        refs.append(str(rp))
+                out = _ws_path(f"flux/flux_{stamp}.png")
+                creative_tools._ensure_comfy()
+                saved, secs, meta = comfy_tools.flux_generate(prompt, out, width=w, height=h, steps=steps, seed=seed, images=refs or None)
+                rel = saved.relative_to(_ws_path(".")).as_posix()
+                return self._send(200, {
+                    "ok": True, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                    "prompt": prompt, **meta,
+                })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/workspace/checkpoints/restore":
             try:
                 n = int(self.headers.get("Content-Length") or 0)

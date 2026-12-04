@@ -169,6 +169,105 @@ def segment_parts(view_dir, parts, box_threshold=0.25, object_name=""):
     return found, vd / "parts_sheet.png", time.time() - t0
 
 
+FLUX_PRESETS = [
+    ("FLUX.2 Klein 9B FP8", "flux-2-klein-9b-fp8.safetensors", "qwen_3_8b_fp8mixed.safetensors", 4, 1.0),
+    ("FLUX.2 Klein 9B", "flux-2-klein-9b.safetensors", "qwen_3_8b.safetensors", 4, 1.0),
+    ("FLUX.2 Klein 4B", "flux-2-klein-4b.safetensors", "qwen_3_4b.safetensors", 4, 1.0),
+    ("FLUX.2 Klein 4B Base", "flux-2-klein-base-4b.safetensors", "qwen_3_4b.safetensors", 20, 5.0),
+]
+
+
+def flux_models():
+    """Detect installed FLUX.2 Klein stack in ComfyUI/models (prefers 9B if present, else 4B)."""
+    dm = COMFY_DIR / "models" / "diffusion_models"
+    te = COMFY_DIR / "models" / "text_encoders"
+    vd = COMFY_DIR / "models" / "vae"
+    vae = next((n for n in ("flux2-vae.safetensors", "full_encoder_small_decoder.safetensors") if (vd / n).is_file()), None)
+    wf_dir = COMFY_DIR / "user" / "default" / "workflows"
+    workflows = sorted(p.name for p in wf_dir.glob("*FLUX*.json")) if wf_dir.is_dir() else []
+    for label, unet, clip, def_steps, def_cfg in FLUX_PRESETS:
+        if (dm / unet).is_file() and (te / clip).is_file() and vae:
+            return {
+                "ready": True, "variant": label, "unet": unet, "clip": clip, "vae": vae,
+                "default_steps": def_steps, "default_cfg": def_cfg,
+                "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "missing": [],
+            }
+    missing = []
+    if not any((dm / u).is_file() for _, u, _, _, _ in FLUX_PRESETS):
+        missing.append("diffusion_models/flux-2-klein-4b.safetensors")
+    if not any((te / c).is_file() for _, _, c, _, _ in FLUX_PRESETS):
+        missing.append("text_encoders/qwen_3_4b.safetensors")
+    if not vae:
+        missing.append("vae/flux2-vae.safetensors")
+    return {
+        "ready": False, "variant": "", "unet": None, "clip": None, "vae": vae,
+        "default_steps": 4, "default_cfg": 1.0,
+        "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "missing": missing,
+    }
+
+
+def flux_generate(prompt, out_path, width=1024, height=1024, steps=None, cfg=None, seed=None, image=None, images=None):
+    """Run FLUX.2 Klein Text-to-Image (or Reference Image Edit when image/images are given) via ComfyUI API.
+    Returns (Path, seconds, meta_dict)."""
+    import random
+    info = flux_models()
+    if not info["ready"]:
+        raise RuntimeError("FLUX.2 Klein models not ready. Missing: " + ", ".join(info["missing"]))
+    w = max(512, min(1536, int(round(int(width) / 16) * 16)))
+    h = max(512, min(1536, int(round(int(height) / 16) * 16)))
+    st = max(1, min(50, int(steps if steps is not None else info["default_steps"])))
+    c = float(cfg if cfg is not None else info["default_cfg"])
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    stamp = int(time.time() * 1000)
+
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": str(prompt), "clip": ["2", 0]}},
+        "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
+        "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
+        "7": {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}},
+        "9": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "10": {"class_type": "Flux2Scheduler", "inputs": {"steps": st, "width": w, "height": h}},
+    }
+
+    pos_ref, neg_ref = ["4", 0], ["5", 0]
+    refs = []
+    if image:
+        refs.append(image)
+    for im in (images or []):
+        if im:
+            refs.append(im)
+    for idx, ref_path in enumerate(refs[:4]):
+        ref_name = _upload(ref_path, f"lmr_flux_ref_{stamp}_{idx}{Path(ref_path).suffix or '.png'}")
+        lid, sid, eid, pid_n, nid_n = f"ref_load_{idx}", f"ref_scale_{idx}", f"ref_enc_{idx}", f"ref_pos_{idx}", f"ref_neg_{idx}"
+        wf[lid] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+        wf[sid] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": [lid, 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 1}}
+        wf[eid] = {"class_type": "VAEEncode", "inputs": {"pixels": [sid, 0], "vae": ["3", 0]}}
+        wf[pid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": pos_ref, "latent": [eid, 0]}}
+        wf[nid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": neg_ref, "latent": [eid, 0]}}
+        pos_ref, neg_ref = [pid_n, 0], [nid_n, 0]
+
+    wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": ["1", 0], "positive": pos_ref, "negative": neg_ref, "cfg": c}}
+    wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
+    wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+    wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": f"lmrunner/flux_{stamp}"}}
+
+    imgs, secs = _run(wf, timeout=600)
+    if not imgs:
+        raise RuntimeError("FLUX workflow completed without producing an image")
+    src = COMFY_DIR / "output" / imgs[0].get("subfolder", "") / imgs[0]["filename"]
+    shutil.copy(src, out)
+    meta = {
+        "variant": info["variant"], "unet": info["unet"], "clip": info["clip"], "vae": info["vae"],
+        "width": w, "height": h, "steps": st, "cfg": c, "seed": sd, "refs": len(refs[:4]), "secs": round(secs, 2),
+    }
+    return out, secs, meta
+
+
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "mesh":
     for swap in (False, True):
         g, p, s = views_to_mesh(sys.argv[2], Path(sys.argv[2]) / f"mesh_{'swapped' if swap else 'plain'}.glb", swap_sides=swap)

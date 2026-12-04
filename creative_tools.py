@@ -24,7 +24,8 @@ def _ensure_comfy():
         if _comfy is None or _comfy.poll() is not None:
             Path(r"D:\LocalAI\logs").mkdir(parents=True, exist_ok=True)
             with open(r"D:\LocalAI\logs\comfyui.log", "ab") as log:
-                _comfy = subprocess.Popen([str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build", "--disable-auto-launch",
+                _comfy = subprocess.Popen([str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
+                                           "--enable-dynamic-vram", "--disable-auto-launch",
                                            "--listen", "127.0.0.1", "--port", "8188"], cwd=str(COMFY_PY.parent.parent),
                                           stdout=log, stderr=log, creationflags=0x08000000)
         for _ in range(120):
@@ -116,9 +117,31 @@ async def segment_parts(folder: str, parts: str, object_name: str = "") -> str:
             "then in Blender: project_views_labels(obj, '.') and split_parts(obj).")
 
 
-TOOLS = {"generate_views": generate_views, "views_to_mesh": views_to_mesh, "blender_run": blender_run, "view_image": view_image,
-         "segment_parts": segment_parts}
-ALLOWED = {"generate_views": {"prompt", "folder", "seed", "image"}, "views_to_mesh": {"folder", "name", "seed", "quality"},
+async def generate_image(prompt: str, path: str = "", width: int = 1024, height: int = 1024, steps: int = 4, seed: int = -1, image: str = "") -> str:
+    """Generate or edit an image with FLUX.2 Klein via ComfyUI into the workspace."""
+    rel_target = str(path or "").strip() or f"flux/flux_{int(time.time())}.png"
+    if not rel_target.lower().endswith(".png"):
+        rel_target += ".png"
+    out = resolve(rel_target)
+    ref = resolve(image) if image else None
+    if ref is not None and not ref.is_file():
+        return f"No such reference image: {image}"
+    def work():
+        _ensure_comfy()
+        return comfy_tools.flux_generate(prompt, out, width=int(width), height=int(height),
+                                         steps=int(steps) if steps else None,
+                                         seed=int(seed) if int(seed) >= 0 else None,
+                                         image=str(ref) if ref else None)
+    saved, secs, meta = await asyncio.to_thread(work)
+    rel = saved.relative_to(resolve('.')).as_posix()
+    return (f"Generated {rel} with {meta['variant']} ({meta['width']}x{meta['height']}, {meta['steps']} steps, "
+            f"seed {meta['seed']}) in {secs:.1f} s. [FLUX_IMAGE:{rel}]")
+
+
+TOOLS = {"generate_image": generate_image, "generate_views": generate_views, "views_to_mesh": views_to_mesh,
+         "blender_run": blender_run, "view_image": view_image, "segment_parts": segment_parts}
+ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image"},
+           "generate_views": {"prompt", "folder", "seed", "image"}, "views_to_mesh": {"folder", "name", "seed", "quality"},
            "blender_run": {"folder", "script"}, "view_image": {"path"}, "segment_parts": {"folder", "parts", "object_name"}}
 
 BLENDER_HELP = ("Blender scripts run headless, starting from an EMPTY scene each time (load your work with open_blend). Only bpy, bmesh, "

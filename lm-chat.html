@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="LM Chat">
 <meta name="theme-color" content="#060b14">
-<script>try{var _c=JSON.parse(localStorage.getItem('gufo.cfg')||'{}'),_t=_c.theme||(!_c.cyberIntro?'cyber':''),_tc=document.querySelector('meta[name="theme-color"]');if(_t)document.documentElement.dataset.theme=_t;if(_tc)_tc.content=_t==='cyber'?'#060b14':_t==='dark'?'#17181a':_t==='light'?'#f6f5f1':(matchMedia('(prefers-color-scheme: dark)').matches?'#17181a':'#f6f5f1');}catch{}</script>
+<script>try{var _c=JSON.parse(localStorage.getItem('gufo.cfg')||'{}'),_t=_c.theme||(!_c.cyberIntro?'cyber':''),_tc=document.querySelector('meta[name="theme-color"]');if(_t)document.documentElement.dataset.theme=_t;if(_tc)_tc.content=_t==='amber'?'#110b07':_t==='cyber'?'#060b14':_t==='dark'?'#17181a':_t==='light'?'#f6f5f1':(matchMedia('(prefers-color-scheme: dark)').matches?'#17181a':'#f6f5f1');}catch{}</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>LM Chat</title>
@@ -60,10 +60,49 @@
 :root[data-theme="cyber"] pre, :root[data-theme="cyber"] code { font-family: "Cascadia Code", Consolas, monospace; }
 :root[data-theme="cyber"] ::selection { background: rgba(255, 43, 214, .35); }
 :root[data-theme="cyber"] * { scrollbar-color: rgba(25, 230, 255, .25) transparent; }
+/* Cyber Orange: warm P3 amber phosphor CRT luggable aesthetic — soft glowing orange bloom tuned for zero eye strain. */
+:root[data-theme="amber"] {
+  --bg: #0d0906; --panel: rgba(23, 15, 10, .90); --side: #110b07; --line: #332215; --text: #ecd7bc; --muted: #a18468;
+  --accent: #e8913a; --accent-text: #160c04; --accent2: #cf6728; --user: rgba(232, 145, 58, .11); --code: #090604; --danger: #e25d4c;
+  --shadow: 0 0 0 1px rgba(232, 145, 58, .10), 0 10px 34px rgba(0, 0, 0, .62);
+  color-scheme: dark;
+}
+:root[data-theme="amber"], :root[data-theme="amber"] #pageBg {
+  background-color: #0e0906;
+  background-image:
+    radial-gradient(920px 540px at 84% -6%, rgba(232, 145, 58, .095), transparent 62%),
+    radial-gradient(840px 500px at -6% 106%, rgba(207, 103, 40, .085), transparent 60%),
+    repeating-linear-gradient(0deg, rgba(232, 145, 58, .018) 0px, rgba(232, 145, 58, .018) 1px, transparent 1px, transparent 3px),
+    linear-gradient(rgba(232, 145, 58, .032) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(232, 145, 58, .032) 1px, transparent 1px);
+  background-size: auto, auto, 100% 3px, 34px 34px, 34px 34px;
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 0;
+  background-attachment: fixed;
+}
+:root[data-theme="amber"] body { letter-spacing: .012em; }
+:root[data-theme="amber"] #side, :root[data-theme="amber"] #live { background: rgba(17, 11, 7, .93); border-color: rgba(232, 145, 58, .16); box-shadow: inset -1px 0 18px rgba(232, 145, 58, .05); }
+:root[data-theme="amber"] #top { border-color: rgba(232, 145, 58, .15); }
+:root[data-theme="amber"] #top .title, :root[data-theme="amber"] #side h1 { text-transform: uppercase; letter-spacing: .14em; font-size: 13px; text-shadow: 0 0 10px rgba(232, 145, 58, .28); }
+:root[data-theme="amber"] .logo { background: transparent; color: var(--accent); border: 1px solid var(--accent); box-shadow: 0 0 14px rgba(232, 145, 58, .38), inset 0 0 9px rgba(232, 145, 58, .22); }
+:root[data-theme="amber"] #empty h2 { background: linear-gradient(90deg, #f3b060, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 12px rgba(232, 145, 58, .22)); }
+:root[data-theme="amber"] #box { border-color: rgba(232, 145, 58, .24); background: #140d08; box-shadow: 0 0 22px rgba(232, 145, 58, .07), var(--shadow); }
+:root[data-theme="amber"] #box:focus-within { border-color: rgba(232, 145, 58, .55); box-shadow: 0 0 0 1px rgba(232, 145, 58, .25), 0 0 26px rgba(232, 145, 58, .14); }
+:root[data-theme="amber"] #send:not(.stop) { background: linear-gradient(90deg, #ef9f48, var(--accent2)); color: #160c04; box-shadow: 0 0 14px rgba(232, 145, 58, .30); }
+:root[data-theme="amber"] .msg.user .bubble { border: 1px solid rgba(232, 145, 58, .24); box-shadow: 0 0 14px rgba(232, 145, 58, .06); }
+:root[data-theme="amber"] .msg.bot .body h1, :root[data-theme="amber"] .msg.bot .body h2, :root[data-theme="amber"] .msg.bot .body h3 { color: #f3c892; text-shadow: 0 0 10px rgba(232, 145, 58, .20); }
+:root[data-theme="amber"] .pill.on { box-shadow: 0 0 12px rgba(232, 145, 58, .34); }
+:root[data-theme="amber"] .conv.on { box-shadow: inset 2px 0 0 var(--accent), inset 10px 0 16px -10px var(--accent); }
+:root[data-theme="amber"] .codeblock { border-color: rgba(232, 145, 58, .20); box-shadow: 0 0 16px rgba(232, 145, 58, .05); }
+:root[data-theme="amber"] dialog { background: #150e09; border-color: rgba(232, 145, 58, .24); box-shadow: 0 0 28px rgba(232, 145, 58, .10), 0 14px 40px rgba(0, 0, 0, .65); }
+:root[data-theme="amber"] pre, :root[data-theme="amber"] code { font-family: "Cascadia Code", Consolas, monospace; color: #f0cfa4; }
+:root[data-theme="amber"] ::selection { background: rgba(232, 145, 58, .32); }
+:root[data-theme="amber"] * { scrollbar-color: rgba(232, 145, 58, .28) transparent; }
 /* Mascot: bottom-right corner, drawn by Live2D in a small capped-frame-rate canvas */
 #mascot { position: fixed; right: 10px; bottom: 0; width: 220px; height: 300px; z-index: 4; pointer-events: none; --mscale: 1; transform: scale(var(--mscale)); }
 #mascot[hidden] { display: none; }
 #mascot canvas { width: 220px; height: 300px; pointer-events: auto; cursor: pointer; filter: drop-shadow(0 0 14px rgba(25, 230, 255, .18)); transition: filter .35s ease; }
+:root[data-theme="amber"] #mascot canvas { filter: drop-shadow(0 0 16px rgba(232, 145, 58, .22)) sepia(.08) saturate(1.04); }
+:root[data-theme="amber"] #mascot.behind canvas { filter: drop-shadow(0 0 12px rgba(232, 145, 58, .14)) sepia(.12) saturate(.92); }
 body.live-open #mascot { right: 310px; }
 #mascot { transition: right .35s ease, bottom .35s ease, transform .25s ease, opacity .35s ease; transform-origin: bottom right; }
 #mascot.dragging, #mascotVeil.dragging { transition: none !important; }
@@ -86,6 +125,11 @@ body.live-open #mascot { right: 310px; }
     radial-gradient(560px 440px at 94% 96%, rgba(6, 7, 12, .48), transparent 74%),
     linear-gradient(rgba(25, 230, 255, .075) 1px, transparent 1px) 0 0 / 34px 34px,
     linear-gradient(90deg, rgba(25, 230, 255, .075) 1px, transparent 1px) 0 0 / 34px 34px; }
+:root[data-theme="amber"] #gridVeil {
+  background:
+    radial-gradient(560px 440px at 94% 96%, rgba(13, 9, 6, .52), transparent 74%),
+    linear-gradient(rgba(232, 145, 58, .075) 1px, transparent 1px) 0 0 / 34px 34px,
+    linear-gradient(90deg, rgba(232, 145, 58, .075) 1px, transparent 1px) 0 0 / 34px 34px; }
 body.mascot-behind:not(.mascot-off) #gridVeil { opacity: 1; }
 #mascotVeil { position: fixed; right: 0; bottom: 0; width: min(540px, 68vw); height: calc(330px * var(--mscale, 1)); max-height: 70vh; z-index: 4; pointer-events: none; opacity: 0;
   transition: opacity .35s ease, right .35s ease, height .25s ease;
@@ -99,6 +143,11 @@ body.mascot-behind:not(.mascot-off) #gridVeil { opacity: 1; }
     radial-gradient(320px 175px at 78% 100%, rgba(25, 230, 255, .16), transparent 72%),
     radial-gradient(260px 145px at 54% 100%, rgba(255, 43, 214, .11), transparent 74%),
     linear-gradient(to top, rgba(6, 7, 12, .98) 0%, rgba(6, 7, 12, .84) 38%, rgba(7, 10, 19, .54) 68%, rgba(8, 12, 24, .20) 88%, transparent 100%); }
+:root[data-theme="amber"] #mascotVeil {
+  background:
+    radial-gradient(320px 175px at 78% 100%, rgba(232, 145, 58, .17), transparent 72%),
+    radial-gradient(260px 145px at 54% 100%, rgba(207, 103, 40, .12), transparent 74%),
+    linear-gradient(to top, rgba(13, 9, 6, .98) 0%, rgba(13, 9, 6, .84) 38%, rgba(18, 12, 8, .54) 68%, rgba(22, 14, 9, .20) 88%, transparent 100%); }
 body.live-open #mascotVeil { right: 300px; }
 body.mascot-behind #mascotVeil, body.mascot-tucked #mascotVeil { z-index: 1; }
 body.mascot-fade:not(.mascot-off) #mascotVeil { opacity: 1; }
@@ -108,6 +157,7 @@ body.mhover #scroll { cursor: pointer; }
 #mdlg { position: fixed; right: 240px; bottom: 16px; left: auto; top: auto; margin: 0; width: 330px; max-height: min(80vh, 640px); overflow-y: auto; z-index: 7;
   background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 10px 14px 14px; }
 :root[data-theme="cyber"] #mdlg { background: #0c0f18; border-color: rgba(25, 230, 255, .22); }
+:root[data-theme="amber"] #mdlg { background: #150e09; border-color: rgba(232, 145, 58, .24); }
 body.live-open #mdlg { right: 540px; }
 #mdlg header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
 #mdlg h4 { margin: 10px 0 5px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); font-weight: 600; }
@@ -200,6 +250,7 @@ body.noside #side { margin-left: -260px; }
 .logo svg.lm-mark { width: 88%; height: 88%; display: block; overflow: visible; }
 .logo svg.lm-mark .l3 { fill: currentColor; }
 :root[data-theme="cyber"] .logo svg.lm-mark .l3 { fill: #d88cff; filter: drop-shadow(0 0 3px rgba(192, 132, 252, .85)); }
+:root[data-theme="amber"] .logo svg.lm-mark .l3 { fill: #f6bf74; filter: drop-shadow(0 0 4px rgba(232, 145, 58, .65)); }
 #side h1 { font-size: 16px; margin: 0; flex: 1; }
 #newChat { margin: 0 12px 10px; padding: 9px 12px; background: var(--panel); border: 1px solid var(--line); text-align: left; font-weight: 600; }
 #newChat:hover { border-color: var(--accent); }
@@ -563,6 +614,7 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docPane { width: min(560px, 46vw); min-width: 320px; flex: none; height: 100%; background: var(--side); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; position: relative; z-index: 8; box-shadow: -8px 0 28px rgba(0,0,0,.18); transition: width .22s ease, flex .22s ease; }
 #docPane[hidden] { display: none; }
 :root[data-theme="cyber"] #docPane { background: rgba(8, 10, 17, .95); backdrop-filter: blur(18px); border-left-color: rgba(25, 230, 255, .22); }
+:root[data-theme="amber"] #docPane { background: rgba(16, 10, 6, .95); backdrop-filter: blur(18px); border-left-color: rgba(232, 145, 58, .22); box-shadow: -8px 0 30px rgba(232, 145, 58, .08); }
 #docResize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 10; }
 #docResize:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 #docPane header { display: flex; align-items: center; gap: 6px; padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px 12px; border-bottom: 1px solid var(--line); flex: none; }
@@ -2261,14 +2313,16 @@ function applyTheme() {
   const tc = document.querySelector('meta[name="theme-color"]');
   if (tc) {
     const t = cfg.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    tc.content = t === 'cyber' ? '#060b14' : t === 'dark' ? '#17181a' : '#f6f5f1';
+    tc.content = t === 'amber' ? '#110b07' : t === 'cyber' ? '#060b14' : t === 'dark' ? '#17181a' : '#f6f5f1';
   }
+  const names = { light: 'Light', dark: 'Dark', cyber: 'Cyberfuture', amber: 'Cyber Orange (CRT)' };
+  const active = cfg.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  $('theme').title = 'Theme: ' + (names[active] || active) + ' (click for next)';
 }
-// The theme button cycles light -> dark -> cyberfuture.
+// The theme button cycles light -> dark -> cyberfuture -> cyber orange (CRT).
 $('theme').onclick = () => {
   const now = cfg.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  cfg.theme = { light: 'dark', dark: 'cyber', cyber: 'light' }[now] || 'light'; applyTheme(); saveCfg();
-  $('theme').title = 'Theme: ' + { light: 'light', dark: 'dark', cyber: 'cyberfuture' }[cfg.theme] + ' (click for the next)';
+  cfg.theme = { light: 'dark', dark: 'cyber', cyber: 'amber', amber: 'light' }[now] || 'light'; applyTheme(); saveCfg();
 };
 if (!cfg.cyberIntro) { cfg.cyberIntro = true; cfg.theme = 'cyber'; saveCfg(); }      // new theme: shown once by default
 $('think').onclick = () => { cfg.think = !cfg.think; $('think').classList.toggle('on', cfg.think); saveCfg(); };

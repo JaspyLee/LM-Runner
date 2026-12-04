@@ -206,8 +206,24 @@ def flux_models():
     }
 
 
-def flux_generate(prompt, out_path, width=1024, height=1024, steps=None, cfg=None, seed=None, image=None, images=None):
-    """Run FLUX.2 Klein Text-to-Image (or Reference Image Edit when image/images are given) via ComfyUI API.
+def flux_generate(
+    prompt,
+    out_path,
+    width=1024,
+    height=1024,
+    steps=None,
+    cfg=None,
+    seed=None,
+    image=None,
+    images=None,
+    best_of=1,
+    expected_text="",
+    strict=False,
+    max_retries=2,
+    ref_method="index_timestep_zero",
+):
+    """Run FLUX.2 Klein Text-to-Image or Reference Image Edit via ComfyUI API, with optional LocalAIConsistencyFilter
+    Best-of-N ranking, OCR label verification, reference lock, and strict auto-reroll.
     Returns (Path, seconds, meta_dict)."""
     import random
     info = flux_models()
@@ -217,55 +233,118 @@ def flux_generate(prompt, out_path, width=1024, height=1024, steps=None, cfg=Non
     h = max(512, min(1536, int(round(int(height) / 16) * 16)))
     st = max(1, min(50, int(steps if steps is not None else info["default_steps"])))
     c = float(cfg if cfg is not None else info["default_cfg"])
-    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    batch = max(1, min(4, int(best_of or 1)))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    stamp = int(time.time() * 1000)
-
-    wf = {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}},
-        "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
-        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": str(prompt), "clip": ["2", 0]}},
-        "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
-        "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
-        "7": {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}},
-        "9": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
-        "10": {"class_type": "Flux2Scheduler", "inputs": {"steps": st, "width": w, "height": h}},
-    }
-
-    pos_ref, neg_ref = ["4", 0], ["5", 0]
     refs = []
     if image:
         refs.append(image)
     for im in (images or []):
         if im:
             refs.append(im)
-    for idx, ref_path in enumerate(refs[:4]):
-        ref_name = _upload(ref_path, f"lmr_flux_ref_{stamp}_{idx}{Path(ref_path).suffix or '.png'}")
-        lid, sid, eid, pid_n, nid_n = f"ref_load_{idx}", f"ref_scale_{idx}", f"ref_enc_{idx}", f"ref_pos_{idx}", f"ref_neg_{idx}"
-        wf[lid] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
-        wf[sid] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": [lid, 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 1}}
-        wf[eid] = {"class_type": "VAEEncode", "inputs": {"pixels": [sid, 0], "vae": ["3", 0]}}
-        wf[pid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": pos_ref, "latent": [eid, 0]}}
-        wf[nid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": neg_ref, "latent": [eid, 0]}}
-        pos_ref, neg_ref = [pid_n, 0], [nid_n, 0]
+    refs = refs[:4]
+    use_filter = (batch > 1) or bool((expected_text or "").strip()) or bool(strict) or ('"' in str(prompt))
 
-    wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": ["1", 0], "positive": pos_ref, "negative": neg_ref, "cfg": c}}
-    wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
-    wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
-    wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": f"lmrunner/flux_{stamp}"}}
+    attempts = (1 + max(0, int(max_retries))) if strict else 1
+    base_seed = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    best_overall = None
+    total_secs = 0.0
 
-    imgs, secs = _run(wf, timeout=600)
-    if not imgs:
-        raise RuntimeError("FLUX workflow completed without producing an image")
-    src = COMFY_DIR / "output" / imgs[0].get("subfolder", "") / imgs[0]["filename"]
-    shutil.copy(src, out)
+    for attempt in range(attempts):
+        sd = base_seed if attempt == 0 else random.randint(1, 2**48 - 1)
+        stamp = int(time.time() * 1000)
+        wf = {
+            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
+            "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}},
+            "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"text": str(prompt), "clip": ["2", 0]}},
+            "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
+            "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": w, "height": h, "batch_size": batch}},
+            "7": {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}},
+            "9": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+            "10": {"class_type": "Flux2Scheduler", "inputs": {"steps": st, "width": w, "height": h}},
+        }
+
+        pos_ref, neg_ref = ["4", 0], ["5", 0]
+        first_ref_load = None
+        for idx, ref_path in enumerate(refs):
+            ref_name = _upload(ref_path, f"lmr_flux_ref_{stamp}_{idx}{Path(ref_path).suffix or '.png'}")
+            lid, sid, eid, pid_n, nid_n = f"ref_load_{idx}", f"ref_scale_{idx}", f"ref_enc_{idx}", f"ref_pos_{idx}", f"ref_neg_{idx}"
+            if first_ref_load is None:
+                first_ref_load = lid
+            wf[lid] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+            wf[sid] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": [lid, 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 1}}
+            wf[eid] = {"class_type": "VAEEncode", "inputs": {"pixels": [sid, 0], "vae": ["3", 0]}}
+            wf[pid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": pos_ref, "latent": [eid, 0]}}
+            wf[nid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": neg_ref, "latent": [eid, 0]}}
+            pos_ref, neg_ref = [pid_n, 0], [nid_n, 0]
+
+        if refs and ref_method:
+            wf["ref_m_pos"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": pos_ref, "reference_latents_method": ref_method}}
+            wf["ref_m_neg"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": neg_ref, "reference_latents_method": ref_method}}
+            pos_ref, neg_ref = ["ref_m_pos", 0], ["ref_m_neg", 0]
+
+        wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": ["1", 0], "positive": pos_ref, "negative": neg_ref, "cfg": c}}
+        wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
+        wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+
+        rep_prefix = f"lmrunner/flux_{stamp}"
+        if use_filter:
+            f_inputs = {
+                "images": ["12", 0],
+                "prompt": str(prompt),
+                "expected_text": str(expected_text or ""),
+                "min_image_score": 0.55,
+                "min_text_score": 0.45,
+                "min_ocr_score": 0.60,
+                "image_weight": 0.35,
+                "text_weight": 0.25,
+                "ocr_weight": 0.25,
+                "geometry_weight": 0.15,
+                "save_report_prefix": rep_prefix,
+            }
+            if first_ref_load is not None:
+                f_inputs["reference_image"] = [first_ref_load, 0]
+            wf["21"] = {"class_type": "LocalAIConsistencyFilter", "inputs": f_inputs}
+            wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["21", 0], "filename_prefix": f"{rep_prefix}_best"}}
+            wf["22"] = {"class_type": "SaveImage", "inputs": {"images": ["21", 1], "filename_prefix": f"{rep_prefix}_grid"}}
+        else:
+            wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": rep_prefix}}
+
+        imgs, secs = _run(wf, timeout=600)
+        total_secs += secs
+        if not imgs:
+            raise RuntimeError("FLUX workflow completed without producing an image")
+
+        best_info = next((i for i in imgs if "_best" in i["filename"]), imgs[0])
+        grid_info = next((i for i in imgs if "_grid" in i["filename"]), None)
+        best_src = COMFY_DIR / "output" / best_info.get("subfolder", "") / best_info["filename"]
+        grid_src = (COMFY_DIR / "output" / grid_info.get("subfolder", "") / grid_info["filename"]) if grid_info else None
+        rep_path = COMFY_DIR / "output" / f"{rep_prefix}_report.json"
+        rep_data = json.loads(rep_path.read_text(encoding="utf-8")) if rep_path.is_file() else None
+
+        score = float((rep_data or {}).get("winner", {}).get("total", 1.0))
+        passed = bool((rep_data or {}).get("passed", True))
+        if best_overall is None or (passed and not best_overall["passed"]) or (passed == best_overall["passed"] and score > best_overall["score"]):
+            best_overall = {"best_src": best_src, "grid_src": grid_src, "rep": rep_data, "seed": sd, "score": score, "passed": passed, "attempts": attempt + 1}
+        if passed:
+            break
+
+    shutil.copy(best_overall["best_src"], out)
+    grid_out = None
+    if best_overall["grid_src"] and best_overall["grid_src"].is_file():
+        grid_out = out.with_name(out.stem + "_grid.png")
+        shutil.copy(best_overall["grid_src"], grid_out)
+
     meta = {
         "variant": info["variant"], "unet": info["unet"], "clip": info["clip"], "vae": info["vae"],
-        "width": w, "height": h, "steps": st, "cfg": c, "seed": sd, "refs": len(refs[:4]), "secs": round(secs, 2),
+        "width": w, "height": h, "steps": st, "cfg": c, "seed": best_overall["seed"],
+        "refs": len(refs), "best_of": batch, "attempts": best_overall["attempts"],
+        "secs": round(total_secs, 2),
+        "grid_path": str(grid_out) if grid_out else None,
+        "consistency": best_overall["rep"],
     }
-    return out, secs, meta
+    return out, total_secs, meta
 
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "mesh":

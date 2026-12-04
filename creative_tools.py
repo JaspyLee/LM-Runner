@@ -117,8 +117,19 @@ async def segment_parts(folder: str, parts: str, object_name: str = "") -> str:
             "then in Blender: project_views_labels(obj, '.') and split_parts(obj).")
 
 
-async def generate_image(prompt: str, path: str = "", width: int = 1024, height: int = 1024, steps: int = 4, seed: int = -1, image: str = "") -> str:
-    """Generate or edit an image with FLUX.2 Klein via ComfyUI into the workspace."""
+async def generate_image(
+    prompt: str,
+    path: str = "",
+    width: int = 1024,
+    height: int = 1024,
+    steps: int = 4,
+    seed: int = -1,
+    image: str = "",
+    best_of: int = 1,
+    expected_text: str = "",
+    strict: bool = False,
+) -> str:
+    """Generate or edit an image with FLUX.2 Klein via ComfyUI into the workspace, with optional Best-of-N & OCR consistency filter."""
     rel_target = str(path or "").strip() or f"flux/flux_{int(time.time())}.png"
     if not rel_target.lower().endswith(".png"):
         rel_target += ".png"
@@ -128,19 +139,30 @@ async def generate_image(prompt: str, path: str = "", width: int = 1024, height:
         return f"No such reference image: {image}"
     def work():
         _ensure_comfy()
-        return comfy_tools.flux_generate(prompt, out, width=int(width), height=int(height),
-                                         steps=int(steps) if steps else None,
-                                         seed=int(seed) if int(seed) >= 0 else None,
-                                         image=str(ref) if ref else None)
+        return comfy_tools.flux_generate(
+            prompt, out, width=int(width), height=int(height),
+            steps=int(steps) if steps else None,
+            seed=int(seed) if int(seed) >= 0 else None,
+            image=str(ref) if ref else None,
+            best_of=int(best_of or 1),
+            expected_text=str(expected_text or ""),
+            strict=bool(strict),
+        )
     saved, secs, meta = await asyncio.to_thread(work)
     rel = saved.relative_to(resolve('.')).as_posix()
+    cons_note = ""
+    if meta.get("consistency") and meta["consistency"].get("winner"):
+        w_rec = meta["consistency"]["winner"]
+        cons_note = (f" | Consistency: total={w_rec['total']:.2f} (img={w_rec['image_score']:.2f}, "
+                     f"txt={w_rec['text_score']:.2f}, ocr={w_rec['ocr_score']:.2f}, geo={w_rec['geometry_score']:.2f}, "
+                     f"passed={w_rec['passed']})")
     return (f"Generated {rel} with {meta['variant']} ({meta['width']}x{meta['height']}, {meta['steps']} steps, "
-            f"seed {meta['seed']}) in {secs:.1f} s. [FLUX_IMAGE:{rel}]")
+            f"seed {meta['seed']}) in {secs:.1f} s{cons_note}. [FLUX_IMAGE:{rel}]")
 
 
 TOOLS = {"generate_image": generate_image, "generate_views": generate_views, "views_to_mesh": views_to_mesh,
          "blender_run": blender_run, "view_image": view_image, "segment_parts": segment_parts}
-ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image"},
+ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image", "best_of", "expected_text", "strict"},
            "generate_views": {"prompt", "folder", "seed", "image"}, "views_to_mesh": {"folder", "name", "seed", "quality"},
            "blender_run": {"folder", "script"}, "view_image": {"path"}, "segment_parts": {"folder", "parts", "object_name"}}
 

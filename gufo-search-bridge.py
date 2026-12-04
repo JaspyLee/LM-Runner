@@ -973,11 +973,24 @@ class Handler(BaseHTTPRequestHandler):
                     if rp.is_file():
                         refs.append(str(rp))
                 out = _ws_path(f"flux/flux_{stamp}.png")
+                best_of = int(req.get("best_of") or 1)
+                expected_text = str(req.get("expected_text") or "")
+                strict = bool(req.get("strict"))
                 creative_tools._ensure_comfy()
-                saved, secs, meta = comfy_tools.flux_generate(prompt, out, width=w, height=h, steps=steps, seed=seed, images=refs or None)
+                saved, secs, meta = comfy_tools.flux_generate(
+                    prompt, out, width=w, height=h, steps=steps, seed=seed,
+                    images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict,
+                )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
+                grid_rel = None
+                if meta.get("grid_path"):
+                    gp = Path(meta["grid_path"])
+                    if gp.is_file():
+                        grid_rel = gp.relative_to(_ws_path(".")).as_posix()
                 return self._send(200, {
                     "ok": True, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                    "grid_rel": grid_rel,
+                    "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
                     "prompt": prompt, **meta,
                 })
             except Exception as e:

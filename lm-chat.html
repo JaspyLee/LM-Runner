@@ -1352,7 +1352,8 @@ function paint(el, m, live) {
       im.onclick = () => window.open(src, '_blank', 'noopener');
       const bar = document.createElement('div'); bar.className = 'fbar';
       const meta = document.createElement('span'); meta.className = 'fmeta';
-      meta.textContent = [g.variant || 'FLUX.2', g.width && g.height ? (g.width + '×' + g.height) : '', g.steps ? (g.steps + ' steps') : '', g.secs != null ? (g.secs + 's') : '', g.seed ? ('seed ' + g.seed) : ''].filter(Boolean).join(' · ');
+      const cScore = g.consistency && g.consistency.winner ? (' · score ' + Number(g.consistency.winner.total).toFixed(2) + (g.consistency.passed ? ' ✓' : ' ⚠')) : '';
+      meta.textContent = [g.variant || 'FLUX.2', g.width && g.height ? (g.width + '×' + g.height) : '', g.steps ? (g.steps + ' steps') : '', g.secs != null ? (g.secs + 's') : '', g.seed ? ('seed ' + g.seed) : ''].filter(Boolean).join(' · ') + cScore;
       const dl = document.createElement('a'); dl.href = src; dl.download = (g.rel || 'flux.png').split('/').pop(); dl.textContent = '⬇ Save';
       const refBtn = document.createElement('button'); refBtn.type = 'button'; refBtn.textContent = '✎ Edit ref'; refBtn.title = 'Attach this image to the composer to edit it with /imagine or ask a vision model';
       refBtn.onclick = async () => {
@@ -1365,6 +1366,11 @@ function paint(el, m, live) {
         } catch { }
       };
       bar.append(meta, dl, refBtn);
+      if (g.gridRel) {
+        const gSrc = BRIDGE + '/ws-image?path=' + encodeURIComponent(g.gridRel);
+        const gb = document.createElement('a'); gb.href = gSrc; gb.target = '_blank'; gb.rel = 'noopener'; gb.textContent = '📊 Grid'; gb.title = 'Open ranked Best-of-N consistency comparison grid';
+        bar.append(gb);
+      }
       if (g.prompt) {
         const reroll = document.createElement('button'); reroll.type = 'button'; reroll.textContent = '🎲 Re-roll';
         reroll.onclick = () => {
@@ -1423,8 +1429,8 @@ const AGENT_TOOLS = [
   { type: 'function', function: { name: 'check_code', description: 'Check a .js file or a folder: syntax errors, names declared twice, calls to functions defined nowhere.',
       parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
   // Creative & FLUX/ComfyUI tools (creative_tools.py in the bridge): FLUX.2 image gen/edit, 3D views & meshes, guarded Blender scripts, viewing images.
-  { type: 'function', function: { name: 'generate_image', description: 'Generate a high-quality image (or edit an existing workspace reference image) using local FLUX.2 Klein in ComfyUI (4 steps, fast). Optional image: workspace path of a reference photo to edit/restyle. Saves PNG into the workspace and displays it inline in chat.',
-      parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Detailed visual prompt or edit instruction' }, path: { type: 'string', description: 'Optional relative output path, e.g. "flux/concept.png"' }, width: { type: 'integer', description: 'Width (multiple of 16, default 1024)' }, height: { type: 'integer', description: 'Height (multiple of 16, default 1024)' }, steps: { type: 'integer', description: 'Diffusion steps (default 4 for Klein distilled)' }, seed: { type: 'integer', description: 'Optional seed (-1 for random)' }, image: { type: 'string', description: 'Optional relative workspace path of a reference image to edit' } }, required: ['prompt'] } } },
+  { type: 'function', function: { name: 'generate_image', description: 'Generate a high-quality image (or edit an existing workspace reference image) using local FLUX.2 Klein in ComfyUI (4 steps, fast) with optional Image & Text Consistency Filter (Best-of-N ranking, OCR label check, reference lock). Optional image: workspace path of a reference photo to edit/restyle.',
+      parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Detailed visual prompt or edit instruction' }, path: { type: 'string', description: 'Optional relative output path, e.g. "flux/concept.png"' }, width: { type: 'integer', description: 'Width (multiple of 16, default 1024)' }, height: { type: 'integer', description: 'Height (multiple of 16, default 1024)' }, steps: { type: 'integer', description: 'Diffusion steps (default 4 for Klein distilled)' }, seed: { type: 'integer', description: 'Optional seed (-1 for random)' }, image: { type: 'string', description: 'Optional relative workspace path of a reference image to edit' }, best_of: { type: 'integer', description: 'Generate N candidates (1-4) and pick the highest Image/Text/OCR consistency winner' }, expected_text: { type: 'string', description: 'Comma-separated exact labels/words to verify via OCR (e.g. "L3M, ESC, ENTER")' }, strict: { type: 'boolean', description: 'Auto-reroll up to 2 extra times if candidates fall below consistency thresholds' } }, required: ['prompt'] } } },
   { type: 'function', function: { name: 'generate_views', description: 'Generate 6 consistent views of ONE object (front, front_right, right, back, left, front_left) with ComfyUI into a workspace folder. Describe only the object. Optional image: a workspace picture of the object to base the views on. Takes about 1-2 minutes.',
       parameters: { type: 'object', properties: { prompt: { type: 'string' }, folder: { type: 'string' }, seed: { type: 'integer' }, image: { type: 'string' } }, required: ['prompt', 'folder'] } } },
   { type: 'function', function: { name: 'views_to_mesh', description: 'Build an untextured 3D mesh (.glb) from the views in a folder (made by generate_views). quality "standard" takes about 3 minutes; "high" (finer detail, thinner parts) about 5. The mesh is very dense: clean it in Blender with clean_mesh.',
@@ -2010,7 +2016,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 
 // ---------- composer, / slash commands & @ mentions ----------
 const SLASH_COMMANDS = [
-  { cmd: '/imagine', arg: '<prompt> [--16:9|--9:16|--4:3|--3:4|--steps=4|--seed=N]', desc: 'Generate or edit an image with local FLUX.2 Klein in ComfyUI (attach a photo to edit)' },
+  { cmd: '/imagine', arg: '<prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--strict]', desc: 'Generate or edit with FLUX.2 Klein + Image/Text Consistency Filter (attach a photo to edit)' },
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
   { cmd: '/doc', arg: '[path]', desc: 'Open the Doc Viewer / Editor pane (optionally loading a workspace file)' },
   { cmd: '/review', arg: '', desc: 'Angel Security & Correctness code review on uncommitted git diff' },
@@ -2119,7 +2125,7 @@ async function runSlashCommand(raw) {
       } catch (e) { appendLocalCard(raw, 'Could not query `/flux/status`: ' + e.message); }
       return true;
     }
-    let prompt = arg, width = 1024, height = 1024, steps = null, seed = null;
+    let prompt = arg, width = 1024, height = 1024, steps = null, seed = null, bestOf = 1, expectedText = '', strict = false;
     if (/\s--16:9\b/i.test(prompt)) { width = 1344; height = 768; prompt = prompt.replace(/\s--16:9\b/ig, ''); }
     else if (/\s--9:16\b/i.test(prompt)) { width = 768; height = 1344; prompt = prompt.replace(/\s--9:16\b/ig, ''); }
     else if (/\s--4:3\b/i.test(prompt)) { width = 1152; height = 864; prompt = prompt.replace(/\s--4:3\b/ig, ''); }
@@ -2127,25 +2133,34 @@ async function runSlashCommand(raw) {
     else if (/\s--square\b/i.test(prompt)) { width = 1024; height = 1024; prompt = prompt.replace(/\s--square\b/ig, ''); }
     const stM = /\s--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; prompt = prompt.replace(stM[0], ''); }
     const sdM = /\s--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ''); }
+    const boM = /\s--best=(\d+)\b/i.exec(prompt); if (boM) { bestOf = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ''); }
+    const txM = /\s--text=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (txM) { expectedText = (txM[1] || txM[2] || txM[3] || '').trim(); prompt = prompt.replace(txM[0], ''); }
+    if (/\s--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/\s--strict\b/ig, ''); }
     prompt = prompt.trim();
-    if (!prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--16:9|--9:16|--4:3|--3:4|--steps=4|--seed=N]`'); return true; }
+    if (!prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--strict]`'); return true; }
     if (refs.length) { pending = []; renderPending(); }
     if (!chats.includes(cur)) chats.unshift(cur);
     if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
     cur.msgs.push({ role: 'user', text: raw, images: refs });
-    const am = { role: 'assistant', text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…', modelName: 'FLUX.2 · ComfyUI' };
+    const am = { role: 'assistant', text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (bestOf > 1 ? ', Best-of-' + bestOf + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…', modelName: 'FLUX.2 · ComfyUI' };
     cur.msgs.push(am); cur.updatedAt = Date.now();
     renderAll();
     try {
       const r = await fetch(BRIDGE + '/flux/generate', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, width, height, steps, seed, images: refs }),
+        body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of: bestOf, expected_text: expectedText, strict }),
       });
       const j = await r.json();
       if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
       am.modelName = (j.variant || 'FLUX.2 Klein') + ' · ComfyUI';
-      am.text = '> ' + prompt;
-      am.genImages = [{ rel: j.rel, prompt, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant }];
+      let caption = '> ' + prompt;
+      if (j.consistency && j.consistency.winner) {
+        const w = j.consistency.winner;
+        const ocrFound = (w.detected_text || []).slice(0, 6).join(', ') || 'none';
+        caption += `\n\n**Consistency (${j.consistency.passed ? '✅ PASS' : '⚠ BEST EFFORT'} · Best-of-${j.best_of || 1}):** Total \`${w.total.toFixed(2)}\` · Image \`${w.image_score.toFixed(2)}\` · Text \`${w.text_score.toFixed(2)}\` · OCR \`${w.ocr_score.toFixed(2)}\` · Geometry \`${w.geometry_score.toFixed(2)}\` · Detected text: \`${ocrFound}\``;
+      }
+      am.text = caption;
+      am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, prompt, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant }];
       am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
     } catch (e) {
       am.text = ''; am.error = 'FLUX generation failed: ' + (e.message || e);

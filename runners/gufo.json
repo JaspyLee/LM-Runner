@@ -1,0 +1,14 @@
+{
+  "id": "gufo",
+  "name": "Gufo",
+  "description": "Strix Halo HIP/ROCm + XDNA2 NPU engine (Qwen4, Flash-Next, MTP)",
+  "enabled": true,
+  "host": "127.0.0.1",
+  "port": 8080,
+  "health_path": "/ready",
+  "api_prefix": "/v1",
+  "proxy_alias": "gufo",
+  "capabilities": ["openai", "streaming", "tools", "thinking", "mtp", "npu"],
+  "start_script": "start-qwen.ps1",
+  "models_dir": "gufo-models"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "omlx",
+  "name": "oMLX / MLX-LM",
+  "description": "Drop-in template for Apple Silicon MLX / oMLX server. Copy to runners/omlx.json and set enabled: true.",
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 8086,
+  "health_path": "/v1/models",
+  "api_prefix": "/v1",
+  "proxy_alias": "omlx",
+  "capabilities": ["openai", "streaming", "tools", "prefix_caching"],
+  "start_command": "mlx_lm.server --model <mlx-model> --host 127.0.0.1 --port 8086"
+}

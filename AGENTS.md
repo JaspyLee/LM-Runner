@@ -6,9 +6,21 @@ LM-Runner assumes **one active GPU-heavy runner at a time** (exclusive GPU owner
 
 ---
 
-## 1. The 4-File Integration Contract
+## 1. Quickest Path: Drop-In Runner Plugin (`runners/*.json`)
 
-To wire in any new runner `<name>` (e.g., `vllm`, `ollama`, `sglang`, `llamacpp`, `gufo`, `halobox`, `lemonade`, `mlx`), touch **only these four places**:
+For any OpenAI-compatible runner that you start externally (such as **vLLM**, **Ollama**, **llama-server**, or **oMLX**), you do **not** need to edit core code at all:
+
+1. Copy a starter template from `runners/templates/` (e.g., `runners/templates/vllm.json`) into `runners/<name>.json`.
+2. Set `"enabled": true`, `"host": "127.0.0.1"`, `"port"`, `"health_path"`, `"api_prefix"`, and `"proxy_alias"`.
+3. Restart `gufo-search-bridge.py`.
+
+`runner_registry.py` automatically probes your runner, registers `/proxy/<proxy_alias>/*` in `remote_web.py`, surfaces it under **Settings → Agents & Plugins**, and routes requests to it through the unified `:8089/v1` and `/v1/messages` agent proxy (`agent_proxy.py`).
+
+---
+
+## 2. Full Tray-Managed Integration (4-File Contract)
+
+When you also want LM-Runner's Windows tray orchestrator to **spawn, stop, and exclusively swap VRAM** for a new runner `<name>` (e.g., `vllm`, `ollama`, `sglang`, `llamacpp`, `gufo`, `halobox`, `lemonade`, `mlx`), wire these four places:
 
 | Step | File | Responsibility |
 | --- | --- | --- |

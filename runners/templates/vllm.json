@@ -1,0 +1,13 @@
+{
+  "id": "vllm",
+  "name": "vLLM",
+  "description": "Drop-in template for vLLM OpenAI server. Copy to runners/vllm.json and set enabled: true.",
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 8000,
+  "health_path": "/health",
+  "api_prefix": "/v1",
+  "proxy_alias": "vllm",
+  "capabilities": ["openai", "streaming", "tools", "prefix_caching", "concurrency"],
+  "start_command": "vllm serve <model> --host 127.0.0.1 --port 8000 --enable-prefix-caching --enable-auto-tool-choice"
+}

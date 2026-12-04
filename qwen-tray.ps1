@@ -27,12 +27,16 @@ $url    = "http://127.0.0.1:$Port"
 $json   = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $json.MaxJsonLength = 16MB
 
-$models    = [ordered]@{ flashnext = 'Unsloth Qwen3.8-Flash-Next UD-Q4_K_XL' }
+$models    = [ordered]@{}
+$gufoEstGb = @{ qwen4 = 44.0; flashnext = 92.0; orca = 92.0 }
+if (Test-Path "$root\gufo-models\qwen4-35b\UD-Q4_K_XL\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf") { $models['qwen4'] = 'Unsloth Qwen4-35B-A3B UD-Q4_K_XL (+ NPU)' }
+$models['flashnext'] = 'Unsloth Qwen3.8-Flash-Next UD-Q4_K_XL'
 # The uncensored build (NeosQ's Unsloth-style repack of OrcaRouter's abliteration) appears once it is downloaded.
 # Tested 2026-11-21: loads in 23 s, same speed as the official model, image input works.
 # (OrcaRouter's own Q4_K_S files did not load in Gufo 0.35.0: its Flash-Next loader accepts expert weights only as
 # Q4_K/Q5_K/Q6_K/Q5_1/Q8_0, other weights only as Q8_0/BF16/F16/F32 and the n-gram table only as IQ4_NL/Q8_0/BF16.)
 if (Test-Path "$root\gufo-models\flash-next-uncensored-ud\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00003-of-00003.gguf") { $models['orca'] = 'NeosQ Qwen3.8-Flash-Next-Uncensored UD-Q4_K_XL' }
+function Get-GufoEstGb([string]$key) { if ($key -and $gufoEstGb.ContainsKey($key)) { return [double]$gufoEstGb[$key] } else { return 92.0 } }
 # Opens an agent (opencode, coding-pair opencode, or Claude Code) on a folder the user picks.
 function Open-Agent([bool]$web, [bool]$claude = $false, [bool]$pair = $false) {
     if ($script:state -ne 'ready' -and $script:state -ne 'busy') {
@@ -345,7 +349,7 @@ function Get-HaloboxEstGb([string]$file) {
         $fs = [IO.File]::OpenRead($path); $buf = New-Object byte[] (4MB); $n = $fs.Read($buf, 0, $buf.Length); $fs.Close()
         $isSsm = ([Text.Encoding]::ASCII.GetString($buf, 0, $n)).Contains('.ssm.')
     } catch { }
-    $kv = if ($file -match '(?i)flash-next') { 9.0 } elseif ($isSsm) { 6.5 } else { [math]::Min([math]::Max(2.0, $sizeGb * 0.45), 12.0) + 1.5 }
+    $kv = if ($file -match '(?i)flash-next') { 9.0 } elseif ($isSsm -or $file -match '(?i)qwen4') { 6.5 } else { [math]::Min([math]::Max(2.0, $sizeGb * 0.45), 12.0) + 1.5 }
     return [math]::Round($sizeGb + $kv, 1)
 }
 function Stop-Halobox {
@@ -383,6 +387,7 @@ function Get-BestHaloboxMode([string]$file) {
         $hasMtp = [Text.Encoding]::ASCII.GetString($buf, 0, $n).Contains('nextn_predict_layers')
     } catch { }
     if (-not $hasMtp -and $file -match '(?i)flash-next' -and (Test-Path "$root\halobox\mtp\mtp-Qwen3.8-Flash-Next-Q4_0.gguf")) { $hasMtp = $true }
+    elseif (-not $hasMtp -and $file -match '(?i)qwen4' -and (Test-Path "$root\halobox\mtp\mtp-Qwen4-35B-A3B-Q8_0.gguf")) { $hasMtp = $true }
     if ($hasMtp) { return 'mtp' } else { return 'ngram' }
 }
 function Start-Halobox([string]$file, [string]$mode) {
@@ -419,13 +424,20 @@ function Switch-Runner([string]$to, [string]$model) {
         }
         if ($model) { Start-LemonadeLoad $model } else { Save-Runner; $tray.ShowBalloonTip(4000, 'LM-Runner', 'Lemonade has no models that fit the current VRAM allocation, or is not running.', 'Warning') }
     } else {
-        if (-not (Test-FitsVram 92.0)) {
-            $tray.ShowBalloonTip(5000, 'LM-Runner', 'Flash-Next (Gufo) needs the 96 GB VRAM allocation. Switch VRAM allocation to 96 GB first.', 'Warning')
-            return
+        $targetModel = if ($model -and $models.Contains($model)) { $model } else { $script:model }
+        $needGb = Get-GufoEstGb $targetModel
+        if (-not (Test-FitsVram $needGb)) {
+            $fitKey = @($models.Keys | Where-Object { Test-FitsVram (Get-GufoEstGb $_) }) | Select-Object -First 1
+            if (-not $model -and $fitKey) {
+                $targetModel = $fitKey
+            } else {
+                $tray.ShowBalloonTip(5000, 'LM-Runner', "$($models[$targetModel]) needs ~$([math]::Round($needGb)) GB VRAM. Switch VRAM allocation to 96 GB first.", 'Warning')
+                return
+            }
         }
         $script:runner = 'gufo'; Save-Runner
         Unload-Lemonade
-        if ($model -and $model -ne $script:model) { $script:model = $model; Set-Content -Path $modelFile -Value $script:model -Encoding ascii; Stop-Server }
+        if ($targetModel -ne $script:model) { $script:model = $targetModel; Set-Content -Path $modelFile -Value $script:model -Encoding ascii; Stop-Server }
         if (-not $script:proc -or $script:proc.HasExited) {
             Set-Tray 'loading' (New-TrayIcon 'G' $amber) 'LM-Runner: loading...' "Loading $($models[$script:model])..."
             Start-Server
@@ -435,9 +447,9 @@ function Switch-Runner([string]$to, [string]$model) {
 $miRunner.add_DropDownOpening({
     $script:vramGb = Get-VramMode
     $miRunGufo.Checked = ($script:runner -eq 'gufo'); $miRunLem.Checked = ($script:runner -eq 'lemonade'); $miRunHb.Checked = ($script:runner -eq 'halobox'); $miRunPair.Checked = ($script:runner -eq 'pair')
-    $gufoFits = Test-FitsVram 92.0
+    $gufoFits = @($models.Keys | Where-Object { Test-FitsVram (Get-GufoEstGb $_) }).Count -gt 0
     $miRunGufo.Enabled = $gufoFits
-    $miRunGufo.Text = if ($gufoFits) { 'Gufo  (Flash-Next models)' } else { 'Gufo  (Flash-Next - needs 96 GB VRAM)' }
+    $miRunGufo.Text = if ($gufoFits) { 'Gufo  (Qwen4 + NPU, Flash-Next)' } else { 'Gufo  (needs 96 GB VRAM)' }
     $hands, $brain = Get-PairModels
     $pairEst = if ($hands -and $brain) { (Get-HaloboxEstGb $hands) + (Get-HaloboxEstGb $brain) } else { 55.0 }
     $pairFits = Test-FitsVram $pairEst
@@ -462,7 +474,7 @@ $miModel.add_DropDownOpening({
             $est = Get-HaloboxEstGb $file
             $fits = Test-FitsVram $est
             $best = Get-BestHaloboxMode $file
-            $label = [IO.Path]::GetFileNameWithoutExtension($file) + " ($best)" + $(if (-not $fits) { " (~$([math]::Round($est)) GB - needs 96 GB)" } else { '' })
+            $label = ([IO.Path]::GetFileNameWithoutExtension($file) -replace '-\d{5}-of-\d{5}$', '') + " ($best)" + $(if (-not $fits) { " (~$([math]::Round($est)) GB - needs 96 GB)" } else { '' })
             $item = New-Object System.Windows.Forms.ToolStripMenuItem $label
             $item.Tag = $file; $item.Checked = ($file -eq $script:hbModel); $item.Enabled = $fits
             $item.add_Click({ param($sender, $e) Start-Halobox $sender.Tag $null })
@@ -483,16 +495,17 @@ $miModel.add_DropDownOpening({
         $miLemBackend.Checked = ($script:lmBackend -eq 'rocm')
         [void]$miModel.DropDownItems.Add($miLemBackend)
     } else {
-        $gufoFits = Test-FitsVram 92.0
         foreach ($key in $models.Keys) {
-            $label = $models[$key] + $(if (-not $gufoFits) { ' (needs 96 GB VRAM)' } else { '' })
+            $est = Get-GufoEstGb $key
+            $fits = Test-FitsVram $est
+            $label = $models[$key] + $(if (-not $fits) { " (~$([math]::Round($est)) GB - needs 96 GB)" } else { '' })
             $item = New-Object System.Windows.Forms.ToolStripMenuItem $label
-            $item.Tag = $key; $item.Checked = ($key -eq $script:model); $item.Enabled = $gufoFits
+            $item.Tag = $key; $item.Checked = ($key -eq $script:model); $item.Enabled = $fits
             $item.add_Click({ param($sender, $e) if ($sender.Tag -ne $script:model) { Switch-Runner 'gufo' $sender.Tag } })
             [void]$miModel.DropDownItems.Add($item)
         }
         [void]$miModel.DropDownItems.Add('-')
-        $miLarge.Checked = $script:large; $miLarge.Enabled = $gufoFits
+        $miLarge.Checked = $script:large; $miLarge.Enabled = (Test-FitsVram (Get-GufoEstGb $script:model))
         [void]$miModel.DropDownItems.Add($miLarge)
     }
     [void]$miModel.DropDownItems.Add($miRestart)
@@ -520,7 +533,7 @@ $miCopy.add_Click({
     if ($script:runner -eq 'pair') { $addr = 'http://127.0.0.1:8083/v1 (writer) and http://127.0.0.1:8084/v1 (planner)'; $name = 'the pair' }
     elseif ($script:runner -eq 'halobox') { $addr = 'http://127.0.0.1:8083/v1'; $name = [IO.Path]::GetFileNameWithoutExtension($script:hbModel) }
     elseif ($script:runner -eq 'lemonade') { $addr = 'http://127.0.0.1:13305/api/v1'; $name = $(if ($script:lmModel) { $script:lmModel } else { 'the loaded model' }) }
-    else { $addr = "$url/v1"; $name = 'flash-next' }
+    else { $addr = "$url/v1"; $name = if ($script:model -eq 'qwen4') { 'qwen4-35b' } else { 'flash-next' } }
     [System.Windows.Forms.Clipboard]::SetText($addr)
     $tray.ShowBalloonTip(3000, 'LM-Runner', "Copied $addr (model name: $name, any API key)", 'Info')
 })
@@ -537,7 +550,7 @@ $miRestart.add_Click({
     if ($script:runner -eq 'pair') { Start-Pair; return }
     if ($script:runner -eq 'halobox') { Start-Halobox $script:hbModel $script:hbMode; return }
     if ($script:runner -eq 'lemonade') { if ($script:lmModel) { Start-LemonadeLoad $script:lmModel }; return }
-    if (-not (Test-FitsVram 92.0)) { $tray.ShowBalloonTip(4000, 'LM-Runner', 'Flash-Next needs the 96 GB VRAM allocation.', 'Warning'); return }
+    if (-not (Test-FitsVram (Get-GufoEstGb $script:model))) { $tray.ShowBalloonTip(4000, 'LM-Runner', "$($models[$script:model]) needs the 96 GB VRAM allocation.", 'Warning'); return }
     Stop-Server
     Set-Tray 'loading' (New-TrayIcon 'G' $amber) 'LM-Runner: loading...' 'Loading...'
     Start-Server
@@ -576,16 +589,25 @@ $timer.add_Tick({
             if ($script:proc -and -not $script:proc.HasExited) { Stop-Server }
             return
         }
-        if ($want -eq 'start') {
+        if ($want -eq 'start' -or $want -match '^start\|') {
             $script:vramGb = Get-VramMode
-            if (-not (Test-FitsVram 92.0)) {
-                $tray.ShowBalloonTip(4000, 'LM-Runner', 'Flash-Next needs the 96 GB VRAM allocation.', 'Warning')
+            $reqModel = if ($want -match '^start\|(.+)$') { $Matches[1].Trim() } else { $script:model }
+            if (-not $models.Contains($reqModel)) { $reqModel = $script:model }
+            $needGb = Get-GufoEstGb $reqModel
+            if (-not (Test-FitsVram $needGb)) {
+                $tray.ShowBalloonTip(4000, 'LM-Runner', "$($models[$reqModel]) needs the 96 GB VRAM allocation.", 'Warning')
                 return
             }
             Stop-Halobox
+            Unload-Lemonade
             $script:runner = 'gufo'; Save-Runner
+            if ($reqModel -ne $script:model) {
+                $script:model = $reqModel
+                Set-Content -Path $modelFile -Value $script:model -Encoding ascii
+                Stop-Server
+            }
             if (-not $script:proc -or $script:proc.HasExited) {
-                Set-Tray 'loading' (New-TrayIcon 'G' $amber) 'LM-Runner: loading...' 'Loading...'
+                Set-Tray 'loading' (New-TrayIcon 'G' $amber) 'LM-Runner: loading...' "Loading $($models[$script:model])..."
                 Start-Server
             }
             return
@@ -730,8 +752,8 @@ if (-not (Get-Process lemond -ErrorAction SilentlyContinue)) {
 if ($script:runner -eq 'pair') { Start-Pair }
 elseif ($script:runner -eq 'halobox') { Start-Halobox $script:hbModel $script:hbMode }
 elseif ($script:runner -eq 'lemonade') { if ($script:lmModel) { Start-LemonadeLoad $script:lmModel } }
-elseif (Test-FitsVram 92.0) { Start-Server }
-else { Set-Tray 'stopped' (New-TrayIcon 'G' $amber) 'LM-Runner: 64 GB VRAM mode' '64 GB mode: Flash-Next needs 96 GB (pick another runner)' }
+elseif (Test-FitsVram (Get-GufoEstGb $script:model)) { Start-Server }
+else { Set-Tray 'stopped' (New-TrayIcon 'G' $amber) 'LM-Runner: 64 GB VRAM mode' '64 GB mode: selected Gufo model needs 96 GB (pick Qwen4 or another runner)' }
 $timer.Start()
 [System.Windows.Forms.Application]::Run()
 $mutex.ReleaseMutex()

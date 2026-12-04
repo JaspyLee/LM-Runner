@@ -1,0 +1,16 @@
+{
+  "id": "halobox",
+  "name": "halo-box",
+  "description": "Strix Halo llama.cpp Vulkan/ROCm runner (ROCmFP4, MTP, n-gram, Coding Pair)",
+  "enabled": true,
+  "host": "127.0.0.1",
+  "port": 8083,
+  "health_path": "/health",
+  "api_prefix": "/v1",
+  "proxy_alias": "hb",
+  "secondary_port": 8084,
+  "secondary_alias": "brain",
+  "capabilities": ["openai", "streaming", "tools", "thinking", "mtp", "ngram", "slot_pinning"],
+  "start_script": "start-halobox.ps1",
+  "models_dir": "halobox/models"
+}

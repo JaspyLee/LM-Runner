@@ -1,0 +1,13 @@
+{
+  "id": "llamacpp",
+  "name": "llama.cpp server",
+  "description": "Drop-in template for any standalone llama-server instance. Copy to runners/llamacpp.json and set enabled: true.",
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 8085,
+  "health_path": "/health",
+  "api_prefix": "/v1",
+  "proxy_alias": "llamacpp",
+  "capabilities": ["openai", "streaming", "tools", "thinking", "slot_pinning"],
+  "start_command": "llama-server -m <model.gguf> --host 127.0.0.1 --port 8085 --jinja -fa on --metrics"
+}

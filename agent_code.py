@@ -29,6 +29,7 @@ except ImportError:      # the checks are skipped, the tools still work
 
 resolve = None      # set by the bridge: workspace-relative path -> absolute Path (refuses anything outside)
 WORKSPACE = None
+before_edit = None  # optional snapshot callback(Path) set by the bridge for unified diff & one-click revert
 
 
 def _rel(p: Path) -> str:
@@ -193,6 +194,8 @@ async def edit_file(path: str, old: str, new: str, replace_all: bool = False) ->
         if lost:
             return (f"Refused: this edit would delete the function(s) {', '.join(lost)}. To add a new function use add_function; "
                     "to rewrite one use replace_function with its own name. Nothing was changed.")
+    if before_edit:
+        before_edit(p)
     p.write_text(after, encoding="utf-8")
     return _checked(p, f"Edited {_rel(p)} ({n if replace_all else 1} place(s)).")
 
@@ -257,6 +260,8 @@ async def replace_function(path: str, name: str, code: str, occurrence: int = 1)
         if new_p[:len(old_p)] != old_p:
             return (f"Refused: {name} takes ({', '.join(old_p)}) and other code calls it that way; yours takes ({', '.join(new_p)}). "
                     "Keep the existing parameters in order (new ones may be added at the end). Nothing was changed.")
+    if before_edit:
+        before_edit(p)
     p.write_text(src[:a] + code.strip() + src[b:], encoding="utf-8")
     return _checked(p, f"{'Replaced' if code.strip() else 'Deleted'} function {name} (definition #{occurrence} of {len(hits)}).")
 
@@ -273,6 +278,8 @@ async def add_function(path: str, code: str, before: str = "") -> str:
     clash = [n for n in _fn_names(code) if n in {x for x, _, _ in fns}]
     if clash:
         return f"Refused: {', '.join(clash)} already exist(s). Use replace_function to change an existing function. Nothing was changed."
+    if before_edit:
+        before_edit(p)
     if before:
         m = re.search(r"(?:function\s+)?(\w+)", before.strip()); before = m.group(1) if m else before
         hit = [a for n, a, _ in fns if n == before]

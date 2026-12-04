@@ -1,0 +1,16 @@
+{
+  "id": "lemonade",
+  "name": "Lemonade",
+  "description": "Embedded llama.cpp manager with Vulkan/ROCm toggle and extra GGUF discovery",
+  "enabled": true,
+  "host": "127.0.0.1",
+  "port": 13305,
+  "health_path": "/api/v1/health",
+  "api_prefix": "/api/v1",
+  "proxy_alias": "lm",
+  "slots_port": 8001,
+  "slots_alias": "lm-slots",
+  "capabilities": ["openai", "streaming", "tools", "thinking", "dynamic_load"],
+  "start_script": "start-lemonade.cmd",
+  "models_dir": "lemonade-data/extra"
+}

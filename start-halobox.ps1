@@ -24,15 +24,19 @@ $alias = [IO.Path]::GetFileNameWithoutExtension($path)
 $fs = [IO.File]::OpenRead($path); $buf = New-Object byte[] (8MB); $n = $fs.Read($buf, 0, $buf.Length); $fs.Close()
 $head = [Text.Encoding]::ASCII.GetString($buf, 0, $n)
 $isFlashNext = $alias -match '(?i)flash-next'
+$isQwen4 = $alias -match '(?i)qwen4'
 if ($isFlashNext -and -not $Draft -and $Mode -eq 'mtp') {
     $autoDraft = "$root\mtp\mtp-Qwen3.8-Flash-Next-Q4_0.gguf"
+    if (Test-Path $autoDraft) { $Draft = $autoDraft }
+} elseif ($isQwen4 -and -not $Draft -and $Mode -eq 'mtp') {
+    $autoDraft = "$root\mtp\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     if (Test-Path $autoDraft) { $Draft = $autoDraft }
 }
 if ($Mode -eq 'mtp' -and -not $Draft -and -not $head.Contains('nextn_predict_layers')) { $Mode = 'ngram' }
 if ($Mode -eq 'dflash2' -and -not $Draft) { $Mode = 'ngram' }
-# Hybrid models (attention on 1 layer in 4, like Chadrock) hold 256k in about 5 GB. Full-attention models (like
+# Hybrid models (attention on 1 layer in 4, like Chadrock & Qwen4) hold 256k in ~5-6 GB. Full-attention models (like
 # Qwen3-Coder) or Flash-Next in 64 GB mode get 128k unless -Context says otherwise.
-if (-not $PSBoundParameters.ContainsKey('Context') -and ($isFlashNext -or -not $head.Contains('.ssm.'))) { $Context = 131072 }
+if (-not $PSBoundParameters.ContainsKey('Context') -and ($isFlashNext -or (-not $isQwen4 -and -not $head.Contains('.ssm.')))) { $Context = 131072 }
 $kvType = if ($isFlashNext) { 'q8_0' } else { 'f16' }
 $a = @('-m', "`"$path`"", '--alias', $alias, '--host', '127.0.0.1', '--port', $Port, '--jinja', '-c', $Context,
        '--reasoning', 'off', '--reasoning-format', 'deepseek', '--reasoning-budget', '0', '--no-context-shift',

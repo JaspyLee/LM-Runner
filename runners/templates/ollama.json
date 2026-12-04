@@ -1,0 +1,13 @@
+{
+  "id": "ollama",
+  "name": "Ollama",
+  "description": "Drop-in template for a local Ollama daemon. Copy to runners/ollama.json and set enabled: true.",
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 11434,
+  "health_path": "/api/tags",
+  "api_prefix": "/v1",
+  "proxy_alias": "ollama",
+  "capabilities": ["openai", "streaming", "tools", "dynamic_load"],
+  "start_command": "ollama serve"
+}

@@ -32,6 +32,38 @@ HB_MODELS = Path(r"D:\LocalAI\halobox\models")
 MASCOT = Path(r"D:\LocalAI\mascot")
 HB_RUNNING = Path(r"D:\LocalAI\halobox-running.txt")   # written by start-halobox.ps1: "<alias>|<mode>"
 GUFO_EST_VRAM_GB = 92.0   # Flash-Next UD-Q4_K_XL + MTP + vision + KV (needs 96 GB VGM allocation)
+GUFO_MODELS_DIR = Path(r"D:\LocalAI\gufo-models")
+GUFO_RUNNING = Path(r"D:\LocalAI\running-model.txt")
+
+
+def gufo_model_info() -> dict:
+    """Available Gufo models, their OpenAI served IDs, display labels, and estimated VRAM (GB)."""
+    info = {}
+    if (GUFO_MODELS_DIR / "qwen4-35b" / "UD-Q4_K_XL" / "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf").is_file():
+        info["qwen4"] = {
+            "label": "Qwen4 35B",
+            "served": "qwen4-35b",
+            "size_gb": 35.6,
+            "est_vram_gb": 44.0,
+            "npu": (Path(r"D:\LocalAI\gufo\npu-tools\runtime_mk")).is_dir(),
+        }
+    if (GUFO_MODELS_DIR / "flash-next-q4").is_dir():
+        info["flashnext"] = {
+            "label": "Flash-Next",
+            "served": "flash-next",
+            "size_gb": 83.0,
+            "est_vram_gb": GUFO_EST_VRAM_GB,
+            "npu": False,
+        }
+    if (GUFO_MODELS_DIR / "flash-next-uncensored-ud" / "Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00003-of-00003.gguf").is_file():
+        info["orca"] = {
+            "label": "Flash-Next Uncensored",
+            "served": "flash-next",
+            "size_gb": 83.0,
+            "est_vram_gb": GUFO_EST_VRAM_GB,
+            "npu": False,
+        }
+    return info
 
 
 def vram_mode() -> int:
@@ -99,29 +131,20 @@ def halobox_model_info() -> dict:
     info = {}
     for name in halobox_models():
         p = HB_MODELS / name
-        m = re.match(r"^(.+)-\d{5}-of-\d{5}\.gguf$", name)
-        if m and "flash-next" in name.lower() and name.endswith("-00001-of-00002.gguf"):
-            # GSQ-RCO Flash-Next shard 2 is the 26.8 GB PLE/n-gram table, kept in System RAM via --lazy-mode on.
-            total_bytes = p.stat().st_size if p.is_file() else 0
-        elif m:
-            total_bytes = sum(s.stat().st_size for s in HB_MODELS.glob(f"{m.group(1)}-*-of-*.gguf") if s.is_file())
-        else:
-            total_bytes = p.stat().st_size if p.is_file() else 0
-        size_gb = total_bytes / 2**30
-        is_ssm = False
-        has_mtp = False
-        try:
-            with p.open("rb") as f:
-                hdr = f.read(8 * 1024 * 1024)
-                is_ssm = b".ssm." in hdr
-                has_mtp = b"nextn_predict_layers" in hdr
-        except OSError:
-            pass
-        if not has_mtp and "flash-next" in name.lower():
-            has_mtp = (HB_MODELS.parent / "mtp" / "mtp-Qwen3.8-Flash-Next-Q4_0.gguf").is_file()
-        best_mode = "mtp" if has_mtp else "ngram"
-        kv = 9.0 if "flash-next" in name.lower() else (6.5 if is_ssm else (min(max(2.0, size_gb * 0.45), 12.0) + 1.5))
-        info[name] = {"size_gb": round(size_gb, 1), "est_vram_gb": round(size_gb + kv, 1), "ssm": is_ssm, "best_mode": best_mode}
+        prof = runner_registry.profile_gguf(p, mtp_dir=HB_MODELS.parent / "mtp")
+        info[name] = {
+            "size_gb": prof["size_gb"],
+            "est_vram_gb": prof["est_vram_gb"],
+            "ssm": prof["ssm"],
+            "moe": prof["moe"],
+            "mtp": prof["mtp"],
+            "best_mode": prof["best_mode"],
+            "quant": prof["quant"],
+            "quant_tier": prof["quant_tier"],
+            "tool_calling": prof["tool_calling"],
+            "quant_note": prof["quant_note"],
+            "recommended_ctx": prof["recommended_ctx"],
+        }
     return info
 spec = importlib.util.spec_from_file_location("brave_tools", Path(__file__).with_name("brave-search-mcp.py"))
 brave = importlib.util.module_from_spec(spec)
@@ -192,6 +215,8 @@ async def write_file(path: str, content: str, append: bool = False) -> str:
     if len(data) > MAX_WRITE:
         return f"Refused: content is {_size(len(data))}; the limit is {_size(MAX_WRITE)} per write."
     p.parent.mkdir(parents=True, exist_ok=True)
+    if p.is_file():
+        workspace_git.snapshot_before_edit(p)
     with open(p, "ab" if append else "wb") as f:
         f.write(data)
     return f"{'Appended to' if append else 'Wrote'} {p.relative_to(WORKSPACE.resolve()).as_posix()} ({_size(len(data))})."
@@ -263,7 +288,27 @@ ALLOWED_ARGS.update(agent_code.ALLOWED)
 # 3D-asset tools (creative_tools.py): ComfyUI multi-view + mesh, guarded Blender scripts, image viewing for vision models.
 sys.path.insert(0, str(Path(__file__).parent))      # -I leaves this folder off the import path
 import remote_web
+import runner_registry
+import agent_proxy
+import workspace_git
 remote_web.ensure_auth()
+runner_registry.sync_proxy_targets(remote_web.PROXY_TARGETS)
+workspace_git.resolve, workspace_git.WORKSPACE = _ws_path, WORKSPACE
+agent_code.before_edit = workspace_git.snapshot_before_edit
+TOOLS.update({
+    "repo_map": workspace_git.repo_map,
+    "git_status": workspace_git.git_status,
+    "git_diff": workspace_git.git_diff,
+    "revert_file": workspace_git.revert_file,
+    "run_command": workspace_git.run_command,
+})
+ALLOWED_ARGS.update({
+    "repo_map": {"path", "max_files"},
+    "git_status": {"path"},
+    "git_diff": {"path"},
+    "revert_file": {"path"},
+    "run_command": {"command", "cwd"},
+})
 try:
     import creative_tools
     creative_tools.resolve = _ws_path
@@ -287,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, X-Session-Id, X-LM-Auto-Swap")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -329,10 +374,40 @@ class Handler(BaseHTTPRequestHandler):
             return
         if remote_web.handle_proxy(self, "GET"):
             return
+        if agent_proxy.handle_get(self):
+            return
         if self.path == "/health" and not remote_web.is_remote_req(self.headers):
             return self._send(200, {"ok": True, "key": bool(brave._api_key()), "pdf": importlib.util.find_spec("pypdf") is not None})
         if not remote_web.is_authenticated(self.headers):
             return self._send(401, {"error": "sign in required"})
+        from urllib.parse import parse_qs
+        parsed_req = urlparse(self.path)
+        if parsed_req.path == "/runners":
+            return self._send(200, {
+                "runners": runner_registry.load_runners(probe=True),
+                "templates": runner_registry.load_runner_templates(),
+                "hardware": runner_registry.hardware_profile(vram_mode(), detect_gpu_vram_gb()),
+            })
+        if parsed_req.path == "/profiles":
+            return self._send(200, runner_registry.load_profiles())
+        if parsed_req.path == "/hub/search":
+            qs = parse_qs(parsed_req.query)
+            q = (qs.get("q") or [""])[0]
+            try:
+                return self._send(200, {"results": runner_registry.hf_search(q)})
+            except Exception as e:
+                return self._send(502, {"error": f"Hugging Face search failed: {type(e).__name__}: {e}"})
+        if parsed_req.path == "/hub/repo":
+            qs = parse_qs(parsed_req.query)
+            rid = (qs.get("id") or [""])[0]
+            try:
+                return self._send(200, runner_registry.hf_repo_variants(rid, vram_mode=vram_mode()))
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(502, {"error": f"Could not inspect repo: {type(e).__name__}: {e}"})
+        if parsed_req.path == "/hub/jobs":
+            return self._send(200, {"jobs": runner_registry.list_jobs()})
         if self.path.startswith("/mascot/"):
             return self._static()
         if self.path.startswith("/ws-image?path="):
@@ -359,12 +434,31 @@ class Handler(BaseHTTPRequestHandler):
             # GPU memory in use, so LM Chat can switch engines as soon as the old model has really let go.
             return self._send(200, {"dedicated_gb": gpu_dedicated_gb()})
         if self.path == "/gufo":
+            served = None
             try:
                 urllib.request.urlopen("http://127.0.0.1:8080/ready", timeout=1.5).close()
                 ready = True
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:8080/v1/models", timeout=1.5) as mr:
+                        mj = json.loads(mr.read())
+                        if mj.get("data"):
+                            served = mj["data"][0].get("id")
+                except Exception:
+                    pass
             except Exception:
                 ready = False
-            return self._send(200, {"ready": ready, "pending": CONTROL.read_text(encoding="ascii").strip() if CONTROL.exists() else None})
+            ginfo = gufo_model_info()
+            running = GUFO_RUNNING.read_text(encoding="ascii").strip() if GUFO_RUNNING.exists() else ""
+            if running not in ginfo:
+                running = next((k for k, v in ginfo.items() if v.get("served") == served), "") or next(iter(ginfo), "flashnext")
+            return self._send(200, {
+                "ready": ready,
+                "model": running,
+                "served_model": served,
+                "models": list(ginfo.keys()),
+                "model_info": ginfo,
+                "pending": CONTROL.read_text(encoding="ascii").strip() if CONTROL.exists() else None,
+            })
         if self.path == "/halobox":
             # halo-box's model files and whether its server (port 8083) is up, for LM Chat's engine list.
             try:
@@ -405,6 +499,49 @@ class Handler(BaseHTTPRequestHandler):
             return
         if remote_web.handle_proxy(self, "POST"):
             return
+        if agent_proxy.handle_post(self):
+            return
+        if self.path == "/profiles":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                patch = json.loads(self.rfile.read(n) if 0 < n < 64000 else b"{}")
+                return self._send(200, runner_registry.save_profiles(patch))
+            except Exception as e:
+                return self._send(400, {"error": f"bad profile update: {e}"})
+        if self.path == "/hub/download":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Model downloads can only be started from the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
+                job = runner_registry.start_download(
+                    req.get("repo") or "",
+                    req.get("files") or [],
+                    req.get("sidecar_files") or [],
+                    target_runner=req.get("target_runner") or "halobox",
+                    link_all=bool(req.get("link_all", True)),
+                )
+                return self._send(200, {"ok": True, "job": job})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+        if self.path == "/hub/cancel":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 2000 else b"{}")
+                ok = runner_registry.cancel_job(str(req.get("id") or ""))
+                return self._send(200 if ok else 404, {"ok": ok})
+            except Exception:
+                return self._send(400, {"error": "bad request"})
+        if self.path == "/workspace/revert":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                msg = asyncio.run(workspace_git.revert_file(str(req.get("path") or "")))
+                return self._send(200, {"ok": not msg.startswith("Refused"), "result": msg})
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
         if self.path == "/extract":
             return self._extract()
         if self.path == "/agent/open":      # open the agent's workspace folder in Explorer (only that folder)
@@ -424,17 +561,27 @@ class Handler(BaseHTTPRequestHandler):
             VRAM_FILE.write_text(str(mode), encoding="ascii")
             return self._send(200, vram_status())
         if self.path == "/gufo":
-            # LM Chat lends the GPU to Lemonade and back: {"action": "stop" | "start"}. The LM-Runner tray
-            # picks the request up from gufo-control.txt within a second (and waits for the GPU on start).
+            # LM Chat lends the GPU to Lemonade and back: {"action": "stop" | "start", "model": "qwen4" | "flashnext" | ...}.
+            # The LM-Runner tray picks the request up from gufo-control.txt within a second (and waits for the GPU on start).
             try:
                 n = int(self.headers.get("Content-Length") or 0)
-                action = json.loads(self.rfile.read(n) if 0 < n < 1000 else b"{}").get("action")
+                req = json.loads(self.rfile.read(n) if 0 < n < 1000 else b"{}")
             except Exception:
-                action = None
+                req = {}
+            action = req.get("action")
+            gmodel = req.get("model")
             if action not in ("stop", "start"):
                 return self._send(400, {"error": "action must be stop or start"})
-            if action == "start" and not fits_vram(GUFO_EST_VRAM_GB):
-                return self._send(400, {"error": "Flash-Next needs the 96 GB VRAM allocation (currently in 64 GB mode)."})
+            if action == "start":
+                ginfo = gufo_model_info()
+                if gmodel and gmodel not in ginfo:
+                    return self._send(400, {"error": f"unknown Gufo model: {gmodel}"})
+                est_gb = ginfo[gmodel]["est_vram_gb"] if gmodel else GUFO_EST_VRAM_GB
+                label = ginfo[gmodel]["label"] if gmodel else "Flash-Next"
+                if not fits_vram(est_gb):
+                    return self._send(400, {"error": f"{label} needs ~{est_gb:.0f} GB VRAM (currently in 64 GB mode)."})
+                CONTROL.write_text(f"start|{gmodel}" if gmodel else "start", encoding="ascii")
+                return self._send(200, {"ok": True, "action": action, "model": gmodel})
             CONTROL.write_text(action, encoding="ascii")
             return self._send(200, {"ok": True, "action": action})
         if self.path == "/halobox":
@@ -482,8 +629,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "unknown tool"})
         except Exception:
             return self._send(400, {"error": "bad request"})
-        if remote_web.is_remote_req(self.headers) and name == "blender_run":
-            return self._send(200, {"result": "Refused: Blender scripts can only be approved and run on the local PC."})
+        if remote_web.is_remote_req(self.headers) and name in ("blender_run", "run_command"):
+            return self._send(200, {"result": f"Refused: {name} can only be approved and run on the local PC."})
         try:
             if agent_code.garbled(args):      # the server's tool-call parser cut the call up: do not apply it
                 result = ("Rejected: the arguments contain tool-call markup (</parameter>, <tool_call>), so the call was garbled. "
@@ -496,7 +643,17 @@ class Handler(BaseHTTPRequestHandler):
             result = f"Refused: {e}"
         except Exception as e:      # the model gets a short message, not a stack trace
             result = f"Tool call failed: {type(e).__name__}: {str(e)[:200]}"
-        self._send(200, {"result": str(result)})
+        out_payload = {"result": str(result)}
+        if name in ("write_file", "edit_file", "replace_function", "add_function") and args.get("path"):
+            try:
+                ep = _ws_path(str(args["path"]))
+                diff_txt = workspace_git.unified_diff_for(ep, max_lines=90)
+                if diff_txt:
+                    out_payload["diff"] = diff_txt
+                    out_payload["path"] = ep.relative_to(WORKSPACE.resolve()).as_posix()
+            except Exception:
+                pass
+        self._send(200, out_payload)
 
 
 def gpu_dedicated_gb():

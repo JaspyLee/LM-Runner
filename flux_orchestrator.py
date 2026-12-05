@@ -55,10 +55,12 @@ Rules:
    - "layout": New image generation from scratch OR multi-subject/crowded scene requiring explicit spatial layout.
      - IMPORTANT: `global_prompt` MUST describe the COMPLETE scene including EVERY subject, its position (left/right/center), and its exact color/material!
      - Put ONLY localized foreground subjects (1-3 distinct non-overlapping objects) in `regions` with normalized [x1, y1, x2, y2] boxes (0.0 to 1.0) and localized prompts (with exact #HEX colors). Do NOT add full-frame "background" or "tabletop" regions that cover the whole image.
-   - "masked_edit": Surgical edit on an existing active canvas (changing color/material, replacing an object, editing background or clothing). Provide a concise `target_phrase` naming ONLY the existing object to mask for Florence-2 -> SAM 2 (e.g. "red mug", "jacket", "lamp"). Never ask the user to draw a mask.
+   - "masked_edit": Surgical edit on an existing active canvas (changing color/material, replacing an object, inserting a new object, editing background or clothing). Never ask the user to draw a mask.
+     - Set `edit_mode` = "edit_existing" when modifying/recoloring/replacing an object already present in the scene, and set `target_phrase` to ONLY that existing object (e.g. "red mug", "jacket", "lamp").
+     - Set `edit_mode` = "insert_object" when ADDING a brand-new object/animal/person that does NOT yet exist on the canvas. Set `target_phrase` to the supporting surface (e.g. "grass meadow", "tabletop") AND set `insert_bbox` to the exact compact normalized [x1, y1, x2, y2] box (15%-35% width/height) where the new object should appear!
      - Set `edit_severity` = "color_material" (denoise 0.55) for color, lighting, texture, or material tweaks.
      - Set `edit_severity` = "object_replace" (denoise 0.80) for full object replacement, removal, or new object insertion.
-     - Set `hard_lock` = true whenever editing around an established character/subject whose face/identity must stay identical.
+     - Set `hard_lock` = true ONLY when locked character/subject refs (Figure 2-4) are attached OR when editing around an established person/character whose face/identity must stay identical. Set `hard_lock` = false for landscape/still-life object insertions with no character to lock.
      - Keep `geometry_lock` = "none" unless strict structural depth/edge transfer is explicitly needed.
    - "multiref": Composing or transferring subjects/props/logos across the active canvas (image 1) and locked references (image 2-4). Refer to images positionally in plain English ("the character in Figure 1", "the logo from Figure 2"). Set `hard_lock` = true to prevent identity drift.
 2. For `verify_keywords`, output 2-4 simple single visual nouns/colors that a captioner will see (e.g. ["blue", "mug", "lamp"], NEVER hex codes).
@@ -67,8 +69,10 @@ Rules:
   "template": "layout" | "masked_edit" | "multiref",
   "reasoning": "1-sentence orchestration rationale",
   "global_prompt": "detailed FLUX.2 prompt describing the desired result",
+  "edit_mode": "edit_existing" | "insert_object",
   "target_phrase": "short grounding phrase for Florence-2 -> SAM2 (required for masked_edit, else empty)",
-  "fallback_bbox": [0.0, 0.0, 1.0, 1.0],
+  "insert_bbox": [0.40, 0.35, 0.72, 0.72],
+  "fallback_bbox": [0.15, 0.15, 0.85, 0.85],
   "edit_severity": "color_material" | "object_replace" | "compose",
   "denoise": 0.55,
   "feather": 12,
@@ -117,14 +121,72 @@ def _comfy_run_full(wf: dict, timeout: int = 600) -> tuple[dict, float]:
     raise TimeoutError(f"ComfyUI job {pid} timed out after {timeout}s")
 
 
-def _stage_input(src_path: Path, prefix: str = "orch") -> str:
-    """Copy a workspace image into ComfyUI/input and return its staged filename."""
+def _fit_working_size(w: int, h: int, max_mp: float = 1.15) -> tuple[int, int]:
+    """Scale (w, h) proportionally to fit within max_mp megapixels, snapped to multiples of 16."""
+    w, h = max(64, int(w)), max(64, int(h))
+    px = w * h
+    limit = int(max_mp * 1_000_000)
+    if px > limit:
+        scale = math.sqrt(limit / px)
+        w, h = int(round(w * scale)), int(round(h * scale))
+    tw = max(512, min(1536, (w // 16) * 16))
+    th = max(512, min(1536, (h // 16) * 16))
+    return tw, th
+
+
+def _stage_input(src_path: Path, prefix: str = "orch", target_size: tuple[int, int] | None = None, is_mask: bool = False) -> str:
+    """Copy (or proportionally resize) a workspace image into ComfyUI/input and return its filename."""
     inp_dir = COMFY_DIR / "input"
     inp_dir.mkdir(parents=True, exist_ok=True)
     ext = src_path.suffix.lower() if src_path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
-    name = f"{prefix}_{int(time.time() * 1000)}_{random.randint(100, 999)}{ext}"
-    shutil.copy2(src_path, inp_dir / name)
+    name = f"{prefix}_{int(time.time() * 1000)}_{random.randint(100, 999)}{'.png' if target_size else ext}"
+    dst = inp_dir / name
+    if target_size:
+        with Image.open(src_path) as im:
+            if im.size != target_size:
+                resamp = Image.Resampling.BILINEAR if is_mask else Image.Resampling.LANCZOS
+                im = (im.convert("L") if is_mask else im.convert("RGB")).resize(target_size, resamp)
+                im.save(dst)
+                return name
+    shutil.copy2(src_path, dst)
     return name
+
+
+def _composite_highres_edit(orig_canvas: Path, edited_work: Path, mask_path: Path, out_path: Path, feather_px: int = 16) -> tuple[int, int]:
+    """Composite a working-resolution masked edit back onto a high-res (>1.35 MP) original canvas,
+    upscaling the edited patch with Real-ESRGAN 2x when scale >= 1.45 so sharpness matches seamlessly
+    while keeping 100% of untouched pixels bit-exact at original full resolution."""
+    with Image.open(orig_canvas) as o_im, Image.open(edited_work) as e_im, Image.open(mask_path) as m_im:
+        orig = o_im.convert("RGB")
+        ow, oh = orig.size
+        ew, eh = e_im.size
+        if ow <= ew + 32 and oh <= eh + 32:
+            shutil.copy2(edited_work, out_path)
+            return ew, eh
+        scale_needed = max(ow / max(1, ew), oh / max(1, eh))
+        hi_edit = None
+        if scale_needed >= 1.45:
+            try:
+                tmp_up = out_path.with_name(out_path.stem + "_esrgan_tmp.png")
+                up_p, _, _ = comfy_tools.flux_upscale(edited_work, tmp_up, scale=2, anime=False, hires=False)
+                with Image.open(up_p) as uim:
+                    hi_edit = uim.convert("RGB").resize((ow, oh), Image.Resampling.LANCZOS)
+                try:
+                    tmp_up.unlink()
+                except OSError:
+                    pass
+            except Exception:
+                hi_edit = None
+        if hi_edit is None:
+            hi_edit = e_im.convert("RGB").resize((ow, oh), Image.Resampling.LANCZOS)
+        # Smooth feathered mask in full-res space so the seam is invisible
+        m = m_im.convert("L").resize((ow, oh), Image.Resampling.BILINEAR)
+        if feather_px > 0:
+            m = m.filter(ImageFilter.GaussianBlur(radius=max(4, int(feather_px * scale_needed * 0.6))))
+        comp = Image.composite(hi_edit, orig, m)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        comp.save(out_path)
+        return ow, oh
 
 
 def _copy_comfy_image(img_meta: dict, dst_path: Path) -> Path:
@@ -369,15 +431,19 @@ def inspect_and_ground(
     expand_mask: int = 8,
     feather: int = 10,
     fallback_bbox: list[float] | None = None,
+    edit_mode: str = "edit_existing",
+    insert_bbox: list[float] | None = None,
 ) -> dict:
     """Inspect canvas with Florence-2 (`more_detailed_caption`) and optionally generate a
     clean pixel mask via Florence-2 (`caption_to_phrase_grounding`) -> SAM 2 (`Sam2Segmentation`).
+    In `insert_object` mode, intersects wide surface masks with `insert_bbox` so untouched regions stay clean.
     """
     image_path = Path(image_path)
     with Image.open(image_path) as im:
         W, H = im.size
-
-    staged = _stage_input(image_path, "insp")
+    # Grounding & Florence-2 run much faster at <=1.15 MP and map cleanly back to (W, H)
+    gw, gh = _fit_working_size(W, H, max_mp=1.15)
+    staged = _stage_input(image_path, "insp", target_size=(gw, gh) if (gw != W or gh != H) else None)
     stamp = int(time.time() * 1000)
 
     # Caption-only inspection if no target_phrase requested
@@ -418,6 +484,39 @@ def inspect_and_ground(
             "secs": secs,
         }
 
+    # Fast path for insert_object: a standing inserted subject rises above the ground horizon and
+    # needs comfortable breathing room around its full silhouette (head/antlers/limbs/shadow) so
+    # SetLatentNoiseMask never clips extremities at the box border.
+    if edit_mode == "insert_object" and out_mask_path:
+        ibox = insert_bbox if (insert_bbox and len(insert_bbox) == 4) else (fallback_bbox if (fallback_bbox and len(fallback_bbox) == 4) else [0.30, 0.28, 0.74, 0.76])
+        ix1, iy1, ix2, iy2 = _norm_or_px_box(ibox, W, H)
+        cx, cy = (ix1 + ix2) // 2, (iy1 + iy2) // 2
+        bw = max(int(W * 0.38), int((ix2 - ix1) * 1.45))
+        bh = max(int(H * 0.40), int((iy2 - iy1) * 1.38))
+        bw = min(int(W * 0.62), bw)
+        bh = min(int(H * 0.65), bh)
+        ix1, ix2 = max(0, cx - bw // 2), min(W, cx + bw // 2)
+        iy1, iy2 = max(0, cy - bh // 2), min(H, cy + bh // 2)
+        sx = W / max(1, gw)
+        loc = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(loc).rounded_rectangle([ix1, iy1, ix2, iy2], radius=max(32, min(ix2 - ix1, iy2 - iy1) // 4), fill=255)
+        loc = loc.filter(ImageFilter.GaussianBlur(radius=max(12, int(feather * sx))))
+        out_mask_path.parent.mkdir(parents=True, exist_ok=True)
+        loc.save(out_mask_path)
+        if out_overlay_path:
+            _make_mask_overlay(image_path, out_mask_path, out_overlay_path, [[ix1, iy1, ix2, iy2]])
+        return {
+            "ok": True,
+            "width": W, "height": H,
+            "caption": "",
+            "target_phrase": target_phrase,
+            "bboxes": [[ix1, iy1, ix2, iy2]],
+            "labels": [],
+            "mask_coverage": round(ImageStat.Stat(loc).mean[0] / 255.0, 4),
+            "mask_source": "insert_bbox_shape",
+            "secs": 0.1,
+        }
+
     # Ground target phrase -> SAM 2 mask!
     wf = _load_template("LM-Runner_FLUX2_Orchestrator_Inspect.json")
     wf["1"]["inputs"]["image"] = staged
@@ -442,10 +541,13 @@ def inspect_and_ground(
         # If Florence-2 found zero bboxes for the phrase, fall back cleanly to shape mask
         mask_source = f"fallback_shape ({str(e)[:80]})"
 
-    # Verify non-empty and non-whole-frame mask; if Florence-2 returned a full-frame box (>88% area)
-    # or empty mask, fall back cleanly to fallback_bbox shape mask.
+    # Verify non-empty and properly scoped mask; scale bboxes back to (W, H) if grounded at (gw, gh)
+    sx, sy = W / max(1, gw), H / max(1, gh)
+    bboxes = []
+    for b in (parsed.get("bboxes") or []):
+        if len(b) >= 4:
+            bboxes.append([b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy])
     mask_coverage = 0.0
-    bboxes = parsed.get("bboxes") or []
     bbox_too_wide = False
     if bboxes and len(bboxes[0]) >= 4:
         bx1, by1, bx2, by2 = _norm_or_px_box(bboxes[0], W, H)
@@ -455,14 +557,37 @@ def inspect_and_ground(
     if out_mask_path and out_mask_path.is_file():
         with Image.open(out_mask_path) as m_im:
             mg = m_im.convert("L")
+            if mg.size != (W, H):
+                mg = mg.resize((W, H), Image.Resampling.BILINEAR)
+                mg.save(out_mask_path)
             mask_coverage = ImageStat.Stat(mg).mean[0] / 255.0
-    if out_mask_path and (not out_mask_path.is_file() or mask_coverage < 0.002 or (bbox_too_wide and mask_coverage > 0.62)):
+
+    # In insert_object mode, a standing subject (animal/person/object) sits on the surface AND
+    # rises above the horizon/surface line, so intersecting with a flat ground SAM 2 mask would clip
+    # its upper silhouette (head/antlers/top). Use a cleanly feathered rounded insert_bbox directly!
+    if out_mask_path and edit_mode == "insert_object":
+        ibox = insert_bbox if (insert_bbox and len(insert_bbox) == 4) else (fallback_bbox if (fallback_bbox and len(fallback_bbox) == 4) else [0.32, 0.30, 0.72, 0.76])
+        ix1, iy1, ix2, iy2 = _norm_or_px_box(ibox, W, H)
+        # Keep insert_bbox compact (not full-frame) with comfortable headroom
+        if ((ix2 - ix1) * (iy2 - iy1)) / max(1, W * H) > 0.48:
+            cx, cy = (ix1 + ix2) // 2, (iy1 + iy2) // 2
+            hw, hh = int(W * 0.22), int(H * 0.25)
+            ix1, iy1, ix2, iy2 = max(0, cx - hw), max(0, cy - hh), min(W, cx + hw), min(H, cy + hh)
+        loc = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(loc).rounded_rectangle([ix1, iy1, ix2, iy2], radius=max(24, min(ix2 - ix1, iy2 - iy1) // 4), fill=255)
+        loc = loc.filter(ImageFilter.GaussianBlur(radius=max(10, int(feather * sx))))
+        out_mask_path.parent.mkdir(parents=True, exist_ok=True)
+        loc.save(out_mask_path)
+        mask_coverage = ImageStat.Stat(loc).mean[0] / 255.0
+        mask_source = "insert_bbox_shape"
+        bboxes = [[ix1, iy1, ix2, iy2]]
+    elif out_mask_path and (not out_mask_path.is_file() or mask_coverage < 0.002 or (bbox_too_wide and mask_coverage > 0.62)):
         box = fallback_bbox if (fallback_bbox and len(fallback_bbox) == 4) else [0.15, 0.15, 0.85, 0.85]
         x1, y1, x2, y2 = _norm_or_px_box(box, W, H)
         mg = Image.new("L", (W, H), 0)
         ImageDraw.Draw(mg).rectangle([x1, y1, x2, y2], fill=255)
         if feather > 0:
-            mg = mg.filter(ImageFilter.GaussianBlur(radius=max(2, int(feather))))
+            mg = mg.filter(ImageFilter.GaussianBlur(radius=max(2, int(feather * sx))))
         out_mask_path.parent.mkdir(parents=True, exist_ok=True)
         mg.save(out_mask_path)
         mask_coverage = ImageStat.Stat(mg).mean[0] / 255.0
@@ -673,7 +798,19 @@ def plan_turn_with_llm(
         plan["denoise"] = 1.0
     plan["feather"] = int(max(0, min(48, int(plan.get("feather") if plan.get("feather") is not None else 12))))
     plan["expand_mask"] = int(max(0, min(48, int(plan.get("expand_mask") if plan.get("expand_mask") is not None else 8))))
-    plan["hard_lock"] = bool(plan.get("hard_lock", bool(canvas_path or locked_refs)))
+    emode = str(plan.get("edit_mode") or "").lower()
+    if emode not in ("edit_existing", "insert_object"):
+        emode = "insert_object" if re.search(r"\b(add|insert|place|put|spawn|introduce)\b", user_request, re.I) else "edit_existing"
+    plan["edit_mode"] = emode
+    if not (isinstance(plan.get("insert_bbox"), list) and len(plan["insert_bbox"]) == 4):
+        plan["insert_bbox"] = plan.get("fallback_bbox") if (isinstance(plan.get("fallback_bbox"), list) and len(plan["fallback_bbox"]) == 4) else [0.35, 0.35, 0.72, 0.75]
+    # Smart HARD_LOCK default: engage for locked character/subject refs or portrait/character edits,
+    # NOT for inserting a new object into an empty landscape with no locked refs (where it slows sampling and fights the new object).
+    default_lock = bool(locked_refs) or (tpl == "multiref")
+    if tpl == "masked_edit" and emode == "insert_object" and not locked_refs:
+        plan["hard_lock"] = False
+    else:
+        plan["hard_lock"] = bool(plan.get("hard_lock", default_lock))
     plan["geometry_lock"] = str(plan.get("geometry_lock") or "none").lower()
     plan["regions"] = plan.get("regions") if isinstance(plan.get("regions"), list) else []
     plan["verify_keywords"] = [str(k).lower() for k in (plan.get("verify_keywords") or []) if k]
@@ -687,13 +824,17 @@ def plan_turn_with_llm(
 # ============================================================================
 
 def _attach_locked_refs(wf: dict, pos_multi_id: str, neg_multi_id: str, ref_paths: list[Path], vae_node: str, start_idx: int = 2) -> list[str]:
-    """Attach up to 3 locked reference images (latent_2..4) into Flux2KleinMultiReferenceLatent."""
+    """Attach up to 3 locked reference images (latent_2..4) into Flux2KleinMultiReferenceLatent,
+    capped at ~0.95 MP each so extra references never cause quadratic attention blowup."""
     attached = []
     for offset, rp in enumerate(ref_paths[:3]):
         slot = start_idx + offset
         if slot > 4:
             break
-        staged = _stage_input(rp, f"ref{slot}")
+        with Image.open(rp) as rim:
+            rw, rh = _fit_working_size(rim.width, rim.height, max_mp=0.95)
+            need_rz = (rw != rim.width or rh != rim.height)
+        staged = _stage_input(rp, f"ref{slot}", target_size=(rw, rh) if need_rz else None)
         lid = f"ref_load_{slot}"
         eid = f"ref_enc_{slot}"
         wf[lid] = {"class_type": "LoadImage", "inputs": {"image": staged}}
@@ -849,16 +990,15 @@ def dispatch_masked_edit(
     and dynamic denoise."""
     fm = _flux_stack()
     with Image.open(canvas_path) as cim:
-        width, height = cim.size
-    width = max(512, min(1536, (width // 16) * 16))
-    height = max(512, min(1536, (height // 16) * 16))
+        orig_w, orig_h = cim.size
+    # Normalize oversized inputs (>1.15 MP, e.g. 2496x1760) to FLUX.2's native working grid (1248x880)
+    # so VAEEncode + ReferenceLatent + Flux2Scheduler stay 100% aligned & 16x faster, then
+    # composite the feathered edited patch cleanly back onto the full-res original canvas!
+    work_w, work_h = _fit_working_size(orig_w, orig_h, max_mp=1.15)
+    resized = (work_w != orig_w or work_h != orig_h)
 
     denoise = float(denoise_override if denoise_override is not None else plan.get("denoise", 0.75))
     denoise = max(0.35, min(1.0, denoise))
-    # On FLUX.2 Klein 4B distilled, SetLatentNoiseMask preserves all unmasked pixels at every step,
-    # while SplitSigmas controls how strongly the masked region departs from the encoded latent:
-    # color_material (~0.55) -> 6-step schedule split at step 1 (starts at sigma ~0.85, clean recolor)
-    # object_replace (~0.80+) -> 6-step full schedule (step 0) inside the mask.
     total_steps = 6
     if denoise >= 0.74:
         split_step = 0
@@ -873,15 +1013,15 @@ def dispatch_masked_edit(
     wf["1"]["inputs"]["unet_name"] = fm["unet"]
     wf["2"]["inputs"]["clip_name"] = fm["clip"]
     wf["3"]["inputs"]["vae_name"] = fm["vae"]
-    wf["4"]["inputs"]["image"] = _stage_input(canvas_path, "canvas")
-    wf["5"]["inputs"]["image"] = _stage_input(mask_path, "mask")
+    wf["4"]["inputs"]["image"] = _stage_input(canvas_path, "canvas", target_size=(work_w, work_h) if resized else None)
+    wf["5"]["inputs"]["image"] = _stage_input(mask_path, "mask", target_size=(work_w, work_h), is_mask=True)
     wf["9"]["inputs"]["text"] = plan["global_prompt"]
     wf["13"]["inputs"]["strength"] = float(max(0.0, min(1.0, ref_mask_strength)))
     wf["13"]["inputs"]["feather"] = max(1, int(plan.get("feather", 12) // 6))
-    wf["14"]["inputs"]["enabled"] = bool(plan.get("hard_lock", True))
+    wf["14"]["inputs"]["enabled"] = bool(plan.get("hard_lock", False))
     wf["14"]["inputs"]["preset"] = "HARD_LOCK"
     wf["15"]["inputs"]["noise_seed"] = seed
-    wf["17"]["inputs"].update({"steps": total_steps, "width": width, "height": height})
+    wf["17"]["inputs"].update({"steps": total_steps, "width": work_w, "height": work_h})
     wf["19"]["inputs"]["cfg"] = float(fm["default_cfg"])
     wf["22"]["inputs"]["filename_prefix"] = f"lmrunner/orch_edit_{stamp}"
 
@@ -907,11 +1047,20 @@ def dispatch_masked_edit(
     imgs = (outputs.get("22") or {}).get("images") or []
     if not imgs:
         raise RuntimeError("MaskedEdit template returned no image")
-    _copy_comfy_image(imgs[0], out_path)
-    with Image.open(out_path) as im:
-        rw, rh = im.size
+    if resized:
+        work_out = out_path.with_name(out_path.stem + "_work.png")
+        _copy_comfy_image(imgs[0], work_out)
+        rw, rh = _composite_highres_edit(canvas_path, work_out, mask_path, out_path, feather_px=int(plan.get("feather", 12)))
+        try:
+            work_out.unlink()
+        except OSError:
+            pass
+    else:
+        _copy_comfy_image(imgs[0], out_path)
+        with Image.open(out_path) as im:
+            rw, rh = im.size
     return {
-        "path": str(out_path), "width": rw, "height": rh,
+        "path": str(out_path), "width": rw, "height": rh, "work_size": f"{work_w}x{work_h}",
         "seed": seed, "steps": total_steps - split_step, "denoise": round(denoise, 2), "secs": secs,
     }
 
@@ -937,8 +1086,7 @@ def dispatch_multiref(
     if canvas_path and canvas_path.is_file():
         with Image.open(canvas_path) as cim:
             width, height = cim.size
-    width = max(512, min(1536, (int(width) // 16) * 16))
-    height = max(512, min(1536, (int(height) // 16) * 16))
+    work_w, work_h = _fit_working_size(width, height, max_mp=1.15)
     steps = int(steps or max(4, fm["default_steps"]))
     seed = int(seed if seed is not None else random.randint(1, 2**31 - 1))
     stamp = int(time.time() * 1000)
@@ -947,13 +1095,16 @@ def dispatch_multiref(
     wf["1"]["inputs"]["unet_name"] = fm["unet"]
     wf["2"]["inputs"]["clip_name"] = fm["clip"]
     wf["3"]["inputs"]["vae_name"] = fm["vae"]
-    wf["4"]["inputs"]["image"] = _stage_input(primary, "mref1")
+    with Image.open(primary) as pim:
+        pw, ph = _fit_working_size(pim.width, pim.height, max_mp=1.15)
+        p_rz = (pw != pim.width or ph != pim.height)
+    wf["4"]["inputs"]["image"] = _stage_input(primary, "mref1", target_size=(pw, ph) if p_rz else None)
     wf["6"]["inputs"]["text"] = plan["global_prompt"]
     wf["10"]["inputs"]["enabled"] = bool(plan.get("hard_lock", True))
     wf["10"]["inputs"]["preset"] = "HARD_LOCK"
-    wf["11"]["inputs"].update({"width": width, "height": height})
+    wf["11"]["inputs"].update({"width": work_w, "height": work_h})
     wf["12"]["inputs"]["noise_seed"] = seed
-    wf["14"]["inputs"].update({"steps": steps, "width": width, "height": height})
+    wf["14"]["inputs"].update({"steps": steps, "width": work_w, "height": work_h})
     wf["15"]["inputs"]["cfg"] = float(fm["default_cfg"])
     wf["18"]["inputs"]["filename_prefix"] = f"lmrunner/orch_mref_{stamp}"
 
@@ -1176,6 +1327,8 @@ def orchestrate_turn(
                 expand_mask=cur_expand,
                 feather=cur_feather,
                 fallback_bbox=plan.get("fallback_bbox"),
+                edit_mode=plan.get("edit_mode", "edit_existing"),
+                insert_bbox=plan.get("insert_bbox"),
             )
             run_res = dispatch_masked_edit(
                 plan=plan,

@@ -162,9 +162,132 @@ async def generate_image(
             f"seed {meta['seed']}) in {secs:.1f} s{cons_note}. [FLUX_IMAGE:{rel}]")
 
 
-TOOLS = {"generate_image": generate_image, "generate_views": generate_views, "views_to_mesh": views_to_mesh,
+async def generate_live2d_psd(
+    prompt: str = "",
+    image: str = "",
+    folder: str = "",
+    resolution: int = 1024,
+    steps: int = 25,
+    seed: int = -1,
+    lora: str = "",
+) -> str:
+    """Generate (from prompt) or decompose (from an existing illustration) a Live2D Cubism-ready 24+ layer .psd using FLUX.2 Klein + ComfyUI-See-through."""
+    rel_dir = str(folder or "").strip() or f"live2d/char_{int(time.time())}"
+    od = resolve(rel_dir)
+    img_path = resolve(image) if str(image or "").strip() else None
+    if img_path is not None and not img_path.is_file():
+        return f"No such illustration: {image}"
+    def work():
+        _ensure_comfy()
+        return comfy_tools.live2d_character_psd(
+            prompt=str(prompt or ""),
+            image=str(img_path) if img_path else None,
+            out_dir=od,
+            resolution=int(resolution or 1024),
+            steps=int(steps or 25),
+            seed=int(seed) if int(seed) >= 0 else None,
+            lora=str(lora or ""),
+        )
+    res = await asyncio.to_thread(work)
+    root = resolve(".")
+    psd_rel = Path(res["psd_path"]).relative_to(root).as_posix()
+    sheet_rel = Path(res["sheet_path"]).relative_to(root).as_posix()
+    return (f"Built Live2D Cubism PSD {psd_rel} with {res['layer_count']} depth-sorted RGBA layers "
+            f"({', '.join(res['layers'][:10])}{'...' if len(res['layers']) > 10 else ''}) in {res['secs']:.1f} s. "
+            f"Layer sheet: {sheet_rel}. [FLUX_IMAGE:{sheet_rel}]")
+
+
+async def generate_live2d_expressions(
+    image: str,
+    expressions: str = "happy, surprised, blushing, thinking",
+    folder: str = "",
+    seed: int = -1,
+    lora: str = "",
+) -> str:
+    """Generate an identity-locked Live2D expression reference sheet from a base character illustration."""
+    base = resolve(image)
+    if not base.is_file():
+        return f"No such base character image: {image}"
+    od = resolve(folder) if str(folder or "").strip() else base.parent
+    expr_list = [e.strip() for e in str(expressions or "").split(",") if e.strip()]
+    def work():
+        _ensure_comfy()
+        return comfy_tools.live2d_expressions(
+            str(base), expressions=expr_list, out_dir=od,
+            seed=int(seed) if int(seed) >= 0 else None, lora=str(lora or ""),
+        )
+    res = await asyncio.to_thread(work)
+    rel = Path(res["sheet_path"]).relative_to(resolve(".")).as_posix()
+    return f"Generated {len(res['expressions'])} matched Live2D expressions in {res['secs']:.1f} s -> {rel}. [FLUX_IMAGE:{rel}]"
+
+
+async def restyle_mascot_outfit(
+    prompt: str,
+    name: str,
+    mascot: str = "haru",
+    color: str = "",
+    seed: int = -1,
+    lora: str = "",
+) -> str:
+    """Restyle Haru's Live2D UV texture atlas safely (zero re-rigging) and add it to LM Chat's Style pane."""
+    od = resolve("live2d/outfits")
+    def work():
+        _ensure_comfy()
+        return comfy_tools.live2d_mascot_outfit(
+            prompt=str(prompt), outfit_id=str(name), label=str(name),
+            mascot=str(mascot or "haru"), color=str(color or ""),
+            seed=int(seed) if int(seed) >= 0 else None, lora=str(lora or ""), out_dir=od,
+        )
+    res = await asyncio.to_thread(work)
+    cmp_rel = Path(res["compare_path"]).relative_to(resolve(".")).as_posix() if res.get("compare_path") else ""
+    tag = f" [FLUX_IMAGE:{cmp_rel}]" if cmp_rel else ""
+    o = res["outfit"]
+    return (f"Created Live2D mascot outfit '{o['name']}' (id={o['id']}, mascot={o['model']}, swatch={o['color']}) "
+            f"in {res['secs']:.1f} s and installed into LM Chat.{tag}")
+
+
+async def create_rigged_live2d_character(
+    prompt: str = "",
+    name: str = "",
+    tagline: str = "",
+    auto_design: bool = False,
+    resolution: int = 896,
+    steps: int = 20,
+    seed: int = -1,
+    lora: str = "",
+) -> str:
+    """Autonomous end-to-end Live2D character creation: designs concept (if auto_design or empty prompt), generates art + 24+ RGBA pieces via See-through, exports Cubism .psd, auto-rigs skeleton/eye/mouth/hair physics, and installs into LM Chat."""
+    od = resolve(f"live2d/rigged_{int(time.time())}")
+    def work():
+        _ensure_comfy()
+        return comfy_tools.live2d_create_character(
+            prompt=str(prompt or ""),
+            name=str(name or ""),
+            tagline=str(tagline or ""),
+            auto_design=bool(auto_design or not str(prompt or "").strip()),
+            resolution=int(resolution or 896),
+            steps=int(steps or 20),
+            seed=int(seed) if int(seed) >= 0 else None,
+            lora=str(lora or ""),
+            out_dir=od,
+        )
+    res = await asyncio.to_thread(work)
+    sheet_rel = Path(res["sheet_path"]).relative_to(resolve(".")).as_posix()
+    return (f"Created & auto-rigged Live2D character '{res['name']}' (id={res['id']}, {res['piece_count']} RGBA pieces, "
+            f"bones={', '.join(res['anchors'])}) in {res['secs']:.1f} s. Installed into LM Chat & Review Studio "
+            f"(/mascot/review.html). Cubism PSD: /mascot/{res['entry']['psd']}. [FLUX_IMAGE:{sheet_rel}]")
+
+
+TOOLS = {"generate_image": generate_image, "create_rigged_live2d_character": create_rigged_live2d_character,
+         "generate_live2d_psd": generate_live2d_psd,
+         "generate_live2d_expressions": generate_live2d_expressions, "restyle_mascot_outfit": restyle_mascot_outfit,
+         "generate_views": generate_views, "views_to_mesh": views_to_mesh,
          "blender_run": blender_run, "view_image": view_image, "segment_parts": segment_parts}
 ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image", "best_of", "expected_text", "strict", "lora"},
+           "create_rigged_live2d_character": {"prompt", "name", "tagline", "auto_design", "resolution", "steps", "seed", "lora"},
+           "generate_live2d_psd": {"prompt", "image", "folder", "resolution", "steps", "seed", "lora"},
+           "generate_live2d_expressions": {"image", "expressions", "folder", "seed", "lora"},
+           "restyle_mascot_outfit": {"prompt", "name", "mascot", "color", "seed", "lora"},
            "generate_views": {"prompt", "folder", "seed", "image"}, "views_to_mesh": {"folder", "name", "seed", "quality"},
            "blender_run": {"folder", "script"}, "view_image": {"path"}, "segment_parts": {"folder", "parts", "object_name"}}
 

@@ -1,5 +1,6 @@
 # Secrets, tokens, auth state & personal chat histories
 brave-api-key.txt
+civitai-key.txt
 hf-token.txt
 remote-passcode.txt
 web-auth.json
@@ -57,6 +58,8 @@ mascot/haru/
 mascot/haru-full/
 mascot/haru2/
 mascot/dl-*/
+mascot/generated/
+mascot/custom-*.json
 mascot/*.moc3
 mascot/*.png
 

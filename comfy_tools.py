@@ -367,6 +367,617 @@ def flux_generate(
     return out, total_secs, meta
 
 
+MASCOT_DIR = Path(r"D:\LocalAI\mascot")
+CUSTOM_OUTFITS_FILE = MASCOT_DIR / "custom-outfits.json"
+
+LIVE2D_EXPRESSION_PRESETS = {
+    "happy": "bright happy open-mouth smile, cheerful curved eyes, gentle rosy blush",
+    "surprised": "wide surprised sparkling eyes, raised eyebrows, small open O-shaped mouth",
+    "blushing": "shy embarrassed expression, deep pink cheek blush, slightly averted eyes, small timid smile",
+    "thinking": "thoughtful curious expression, one slightly raised eyebrow, gentle closed-mouth smirk",
+    "sad": "soft worried expression, slightly lowered eyebrows, glistening eyes, small pout",
+    "wink": "playful winking expression with one eye closed, upbeat confident smile",
+    "angry": "cute determined pout, furrowed eyebrows, puffed cheeks",
+    "sleepy": "relaxed drowsy half-closed eyes, soft peaceful smile",
+}
+
+
+def _comfy_free():
+    """Ask ComfyUI to release cached model weights from VRAM between heavy pipelines."""
+    try:
+        _post("/free", {"unload_models": True, "free_memory": True})
+    except Exception:
+        pass
+
+
+def live2d_custom_outfits():
+    """Load user-generated custom mascot outfits registered in D:\\LocalAI\\mascot\\custom-outfits.json."""
+    if not CUSTOM_OUTFITS_FILE.is_file():
+        return []
+    try:
+        data = json.loads(CUSTOM_OUTFITS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def live2d_status():
+    """Report Live2D Studio readiness: FLUX.2, See-through models, custom nodes, workflows, and custom outfits."""
+    st_dir = COMFY_DIR / "models" / "SeeThrough"
+    ld_ok = (st_dir / "seethroughv0.0.2_layerdiff3d" / "model_index.json").is_file()
+    dp_ok = (st_dir / "seethroughv0.0.1_marigold" / "model_index.json").is_file()
+    nodes_dir = COMFY_DIR / "custom_nodes"
+    seethrough_node = (nodes_dir / "ComfyUI-See-through" / "nodes.py").is_file()
+    studio_node = (nodes_dir / "LocalAI-Live2DStudio" / "__init__.py").is_file()
+    wf_dir = COMFY_DIR / "user" / "default" / "workflows"
+    workflows = sorted(p.name for p in wf_dir.glob("*Live2D*.json")) if wf_dir.is_dir() else []
+    finfo = flux_models()
+    return {
+        "ready": bool(finfo["ready"] and ld_ok and dp_ok and seethrough_node and studio_node),
+        "comfy_up": finfo["comfy_up"],
+        "flux_ready": finfo["ready"],
+        "flux_variant": finfo["variant"],
+        "seethrough_ready": bool(ld_ok and dp_ok and seethrough_node),
+        "layerdiff_local": ld_ok,
+        "marigold_local": dp_ok,
+        "studio_node_installed": studio_node,
+        "workflows": workflows,
+        "custom_outfits": live2d_custom_outfits(),
+        "custom_chars": _load_custom_chars_safe(),
+    }
+
+
+def _load_custom_chars_safe():
+    try:
+        import live2d_autorig
+        return live2d_autorig.list_custom_chars()
+    except Exception:
+        return []
+
+
+def live2d_auto_design(avoid_names=None, avoid_themes=None, theme_hint=""):
+    """Ask the local LM-Runner LLM (127.0.0.1:8080) to autonomously design a brand-new original Live2D anime character
+    (name, tagline, personality, accent hex, and detailed visual prompt) with zero human/agent intervention."""
+    import random, re
+    avoid_n = [str(x) for x in (avoid_names or []) if x]
+    avoid_t = [str(x) for x in (avoid_themes or []) if x]
+    sys_msg = (
+        "You are an anime character concept designer creating original VTuber / Live2D characters. "
+        "Return ONLY valid JSON with keys: name (single memorable first name), tagline (1 short sentence describing personality & role), "
+        "personality (one of: cheerful, calm, mischievous, curious, elegant), accent (vivid #RRGGBB hex color), "
+        "visual_prompt (rich visual description of hair style & color, eye color, outfit, accessories, color palette, cel-shaded 2D anime aesthetic; "
+        "must specify a single character facing straight forward in symmetrical standing A-pose, neutral gentle expression, full upper body visible, no props blocking the face). "
+        "Make each character strongly distinct in silhouette, hair, clothing genre, and palette."
+    )
+    usr_msg = "Invent one brand-new original anime Live2D character."
+    if theme_hint:
+        usr_msg += f" Theme direction: {theme_hint}."
+    if avoid_n:
+        usr_msg += f" Do NOT reuse these names: {', '.join(avoid_n)}."
+    if avoid_t:
+        usr_msg += f" Make the concept and palette completely different from: {'; '.join(avoid_t)}."
+
+    # Query running local LLM (Gufo/llama-server on :8080 or Lemonade on :8000)
+    for base_url in ("http://127.0.0.1:8080/v1", "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base_url + "/models", timeout=3) as mr:
+                md = json.load(mr)
+                mid = (md.get("data") or [{}])[0].get("id") or "local"
+            body = json.dumps({
+                "model": mid,
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
+                "temperature": 0.92,
+                "max_tokens": 1200,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(base_url + "/chat/completions", body, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=60) as cr:
+                msg = json.load(cr)["choices"][0]["message"]
+                txt = (msg.get("content") or "") or (msg.get("reasoning_content") or "")
+            # Strip thinking blocks if any
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            m = re.search(r"\{.*\}", txt, flags=re.S)
+            if m:
+                d = json.loads(m.group(0))
+                if d.get("name") and d.get("visual_prompt"):
+                    name = str(d["name"]).strip()[:32]
+                    slug = re.sub(r"[^a-z0-9\-]+", "-", name.lower()).strip("-") or f"char-{random.randint(100,999)}"
+                    return {
+                        "id": slug,
+                        "name": name,
+                        "tagline": str(d.get("tagline") or "").strip()[:180],
+                        "personality": str(d.get("personality") or "cheerful").strip().lower(),
+                        "accent": str(d.get("accent") or "#19e6ff").strip(),
+                        "prompt": str(d["visual_prompt"]).strip(),
+                        "designed_by": mid,
+                    }
+        except Exception:
+            continue
+
+    # Clean deterministic fallback only if no local LLM is running
+    fallbacks = [
+        ("Kira", "Cyber-archivist with glowing holographic ribbons", "curious", "#19e6ff",
+         "anime girl with twin silver-cyan braided hair, bright electric teal eyes, sleek white-and-obsidian high-collar techwear jacket with glowing cyan circuitry seams, pleated skirt"),
+        ("Sora", "Warm-hearted stargazer & celestial clockmaker", "calm", "#f5b041",
+         "anime girl with wavy midnight-indigo hair and golden star hairpins, warm amber eyes, cream ruffled blouse under a navy astronomer vest with brass pocket-watch chain"),
+        ("Mika", "Playful shrine fox inventor with autumn spirit", "mischievous", "#ff6b6b",
+         "anime girl with fluffy crimson-and-white fox ears, chestnut bob hair, emerald eyes, modern crimson-and-ivory haori cardigan with gold tassels over a dark pleated skirt"),
+    ]
+    used_low = {x.lower() for x in avoid_n}
+    pick = next((f for f in fallbacks if f[0].lower() not in used_low), fallbacks[random.randrange(len(fallbacks))])
+    return {
+        "id": pick[0].lower(), "name": pick[0], "tagline": pick[1],
+        "personality": pick[2], "accent": pick[3], "prompt": pick[4], "designed_by": "fallback",
+    }
+
+
+def live2d_create_character(
+    prompt="",
+    name="",
+    tagline="",
+    personality="cheerful",
+    accent="",
+    auto_design=False,
+    avoid_names=None,
+    avoid_themes=None,
+    theme_hint="",
+    resolution=896,
+    steps=20,
+    seed=None,
+    lora="",
+    out_dir=None,
+):
+    """Fully autonomous end-to-end Live2D character creation pipeline (ZERO manual input required):
+      1. Optional autonomous LLM concept design (when auto_design=True or prompt is empty)
+      2. FLUX.2 Klein 4B front-facing neutral A-pose anime illustration generation
+      3. ComfyUI-See-through 24+ layer occlusion-inpainted piece generation + Marigold depth ordering + L/R split
+      4. Cubism-ready .psd + labelled layer sheet export
+      5. Automatic 2D anatomical skeleton, pivot, parallax & spring-physics rigging -> playable LM Chat mascot!
+    """
+    import re
+    import live2d_autorig
+
+    t0 = time.time()
+    designed_by = "user"
+    existing_chars = live2d_autorig.list_custom_chars()
+    av_names = list(avoid_names or []) + [c.get("name", "") for c in existing_chars]
+    av_themes = list(avoid_themes or []) + [f"{c.get('name','')}: {c.get('tagline','')}" for c in existing_chars]
+
+    if auto_design or not str(prompt or "").strip():
+        concept = live2d_auto_design(avoid_names=av_names, avoid_themes=av_themes, theme_hint=theme_hint)
+        prompt = str(prompt or "").strip() or concept["prompt"]
+        name = str(name or "").strip() or concept["name"]
+        tagline = str(tagline or "").strip() or concept["tagline"]
+        personality = str(personality or "").strip() or concept["personality"]
+        accent = str(accent or "").strip() or concept["accent"]
+        designed_by = concept.get("designed_by", "llm")
+
+    if not str(name or "").strip():
+        words = [w for w in re.findall(r"[A-Za-z]+", str(prompt)) if len(w) >= 3][:2]
+        name = (" ".join(words).title() if words else f"Character {int(time.time()) % 1000}")
+
+    slug_base = re.sub(r"[^a-z0-9\-]+", "-", name.lower()).strip("-") or f"char-{int(time.time()) % 10000}"
+    existing_ids = {c.get("id") for c in existing_chars}
+    slug = slug_base
+    suffix = 2
+    while slug in existing_ids:
+        slug = f"{slug_base}-{suffix}"
+        suffix += 1
+
+    psd_res = live2d_character_psd(
+        prompt=prompt,
+        out_dir=out_dir,
+        resolution=resolution,
+        steps=steps,
+        seed=seed,
+        lora=lora,
+        cubism_naming=True,
+    )
+    rig_res = live2d_autorig.build_rig(
+        char_id=slug,
+        name=name,
+        manifest_path=psd_res["manifest_path"],
+        layers_dir=psd_res["layers_dir"],
+        psd_path=psd_res["psd_path"],
+        base_path=psd_res["base_path"],
+        sheet_path=psd_res["sheet_path"],
+        composite_path=psd_res["composite_path"],
+        prompt=prompt,
+        tagline=tagline,
+        personality=personality,
+        accent_color=accent,
+    )
+    return {
+        "id": slug,
+        "name": name,
+        "tagline": tagline,
+        "personality": personality,
+        "accent": rig_res["entry"]["accent"],
+        "designed_by": designed_by,
+        "prompt": prompt,
+        "piece_count": len(rig_res["rig"]["pieces"]),
+        "pieces": [p["name"] for p in rig_res["rig"]["pieces"]],
+        "anchors": list(rig_res["rig"]["anchors"].keys()),
+        "entry": rig_res["entry"],
+        "rig_path": rig_res["rig_path"],
+        "skeleton_path": rig_res["skeleton_path"],
+        "psd_path": rig_res["psd_path"],
+        "base_path": psd_res["base_path"],
+        "sheet_path": psd_res["sheet_path"],
+        "seed": psd_res["seed"],
+        "secs": round(time.time() - t0, 2),
+    }
+
+
+def live2d_character_psd(
+    prompt="",
+    image=None,
+    out_dir=None,
+    resolution=1024,
+    steps=25,
+    seed=None,
+    lora="",
+    cubism_naming=True,
+    group_offload=False,
+    prep_bg=True,
+):
+    """End-to-end Live2D Cubism PSD pipeline:
+    1) If prompt is given (and no image), generates a clean front-facing neutral A-pose anime character with FLUX.2 Klein 4B.
+    2) Cleans/centers backdrop (LocalAILive2DPrepBackground), decomposes into 24+ occlusion-inpainted RGBA layers with
+       ComfyUI-See-through (LayerDiff3D + Marigold anime depth + L/R splitting), and exports a Cubism-ready .psd,
+       individual RGBA PNG layers, and a labelled layer contact sheet.
+    Returns dict with paths, layer_count, layers, secs, seed."""
+    import random
+    t0 = time.time()
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**31 - 1)
+    stamp = int(time.time() * 1000)
+    od = Path(out_dir) if out_dir else (COMFY_DIR / "output" / "live2d" / f"char_{stamp}")
+    od.mkdir(parents=True, exist_ok=True)
+
+    base_img = None
+    flux_meta = None
+    if image:
+        base_img = Path(image)
+        if not base_img.is_file():
+            raise FileNotFoundError(f"Input illustration not found: {image}")
+    else:
+        p = str(prompt or "").strip()
+        if not p:
+            raise ValueError("Provide either a character prompt or an input image")
+        live2d_prompt = (
+            f"2D anime Live2D VTuber character design sheet, {p}, "
+            "single character facing straight forward in symmetrical standing A-pose, neutral gentle expression, "
+            "clean crisp cel-shaded lineart, full upper body visible, centered, plain pure solid white background, "
+            "no text, no watermark, no drop shadow"
+        )
+        base_img = od / f"base_{stamp}.png"
+        _, _, flux_meta = flux_generate(
+            live2d_prompt, base_img, width=1024, height=1024, seed=sd, lora=lora,
+        )
+        # Release FLUX.2 weights before loading See-through SDXL LayerDiff + Marigold
+        _comfy_free()
+
+    # Upload base illustration into ComfyUI input and run See-through + Cubism PSD Export
+    up_name = _upload(base_img, f"lmr_live2d_{stamp}{base_img.suffix or '.png'}")
+    res = max(512, min(1536, int(round(int(resolution) / 64) * 64)))
+    st = max(10, min(50, int(steps)))
+    export_prefix = f"live2d/char_{stamp}"
+
+    wf = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": up_name}},
+        "2": {"class_type": "SeeThrough_LoadLayerDiffModel", "inputs": {
+            "model": "seethroughv0.0.2_layerdiff3d",
+            "vae_ckpt": "", "unet_ckpt": "", "quant_mode": "none",
+            "cache_tag_embeds": True, "group_offload": bool(group_offload), "auto_download": True,
+        }},
+        "3": {"class_type": "SeeThrough_LoadDepthModel", "inputs": {
+            "model": "seethroughv0.0.1_marigold",
+            "quant_mode": "none", "cache_tag_embeds": True,
+            "group_offload": bool(group_offload), "auto_download": True,
+        }},
+    }
+    img_src = ["1", 0]
+    if prep_bg:
+        wf["4"] = {"class_type": "LocalAILive2DPrepBackground", "inputs": {
+            "image": ["1", 0], "bg_threshold": 26, "pad_ratio": 0.06, "white_bg_output": True,
+        }}
+        img_src = ["4", 0]
+
+    wf["5"] = {"class_type": "SeeThrough_GenerateLayers", "inputs": {
+        "image": img_src, "layerdiff_model": ["2", 0],
+        "seed": sd, "resolution": res, "num_inference_steps": st,
+    }}
+    wf["6"] = {"class_type": "SeeThrough_GenerateDepth", "inputs": {
+        "layers": ["5", 0], "depth_model": ["3", 0],
+        "seed": sd, "resolution_depth": min(512, res),
+    }}
+    wf["7"] = {"class_type": "SeeThrough_PostProcess", "inputs": {
+        "layers_depth": ["6", 0], "tblr_split": True, "use_lama": False,
+    }}
+    wf["8"] = {"class_type": "LocalAILive2DExportPSD", "inputs": {
+        "parts": ["7", 0], "filename_prefix": export_prefix,
+        "cubism_naming": bool(cubism_naming), "save_individual_pngs": True, "grid_cols": 6,
+    }}
+    wf["9"] = {"class_type": "SaveImage", "inputs": {"images": ["8", 0], "filename_prefix": f"{export_prefix}_sheet_prev"}}
+    wf["10"] = {"class_type": "SaveImage", "inputs": {"images": ["8", 1], "filename_prefix": f"{export_prefix}_comp_prev"}}
+
+    _run(wf, timeout=1800)
+
+    # Locate manifest produced by LocalAILive2DExportPSD
+    out_root = COMFY_DIR / "output" / "live2d"
+    manifests = sorted(out_root.glob(f"char_{stamp}_*_manifest.json"))
+    if not manifests:
+        raise RuntimeError("Live2D PSD export completed without writing a manifest")
+    manifest = json.loads(manifests[-1].read_text(encoding="utf-8"))
+
+    # Copy key deliverables (PSD, layer contact sheet, composite, base art, manifest, individual layers) into out_dir
+    psd_dst = od / f"character_{stamp}.psd"
+    sheet_dst = od / f"character_{stamp}_layers_sheet.png"
+    comp_dst = od / f"character_{stamp}_composite.png"
+    base_dst = od / f"character_{stamp}_base.png"
+    shutil.copy(manifest["psd_path"], psd_dst)
+    shutil.copy(manifest["sheet_path"], sheet_dst)
+    shutil.copy(manifest["composite_path"], comp_dst)
+    if base_img.resolve() != base_dst.resolve():
+        shutil.copy(base_img, base_dst)
+    layers_dst = od / f"character_{stamp}_layers"
+    if manifest.get("layers_dir") and Path(manifest["layers_dir"]).is_dir():
+        shutil.copytree(manifest["layers_dir"], layers_dst, dirs_exist_ok=True)
+    manifest_dst = od / f"character_{stamp}_manifest.json"
+    manifest_dst.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    return {
+        "psd_path": str(psd_dst),
+        "sheet_path": str(sheet_dst),
+        "composite_path": str(comp_dst),
+        "base_path": str(base_dst),
+        "layers_dir": str(layers_dst) if layers_dst.is_dir() else None,
+        "manifest_path": str(manifest_dst),
+        "layer_count": manifest["layer_count"],
+        "layers": [l["name"] for l in manifest["layers"]],
+        "width": manifest["width"],
+        "height": manifest["height"],
+        "seed": sd,
+        "flux_meta": flux_meta,
+        "secs": round(time.time() - t0, 2),
+    }
+
+
+def live2d_expressions(base_image, expressions=None, out_dir=None, seed=None, lora="", best_of=1):
+    """Generate an identity-locked Live2D expression reference sheet from a base character image using FLUX.2 ReferenceLatent."""
+    import math, random
+    from PIL import Image, ImageDraw, ImageFont
+
+    base = Path(base_image)
+    if not base.is_file():
+        raise FileNotFoundError(f"Base character image not found: {base_image}")
+    exprs = [e.strip() for e in (expressions or ["happy", "surprised", "blushing", "thinking"]) if e and e.strip()][:6]
+    if not exprs:
+        exprs = ["happy", "surprised", "blushing", "thinking"]
+
+    t0 = time.time()
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**31 - 1)
+    stamp = int(time.time() * 1000)
+    od = Path(out_dir) if out_dir else base.parent
+    od.mkdir(parents=True, exist_ok=True)
+
+    results = []
+    for idx, expr in enumerate(exprs):
+        desc = LIVE2D_EXPRESSION_PRESETS.get(expr.lower(), expr)
+        p = (
+            "Keep the EXACT same anime Live2D character, hairstyle, hair color, eye color, clothing, "
+            "front-facing symmetrical pose, cel-shaded art style, framing, and solid pure white background. "
+            f"Change ONLY the facial expression to: {desc}. No text, no watermark."
+        )
+        epath = od / f"expr_{stamp}_{idx}_{expr.lower().replace(' ', '_')[:20]}.png"
+        saved, secs, meta = flux_generate(
+            p, epath, width=1024, height=1024, seed=sd + idx, image=str(base), best_of=int(best_of or 1), lora=lora,
+        )
+        results.append({"expression": expr, "path": str(saved), "secs": round(secs, 2), "seed": meta["seed"]})
+
+    # Stitch labelled contact sheet (Base + Expressions)
+    tiles = [("Base (Neutral)", str(base))] + [(r["expression"].title(), r["path"]) for r in results]
+    cols = 3 if len(tiles) >= 5 else 2
+    rows = math.ceil(len(tiles) / cols)
+    tw, th, hh = 512, 512, 34
+    sheet = Image.new("RGB", (cols * tw, rows * (th + hh)), (20, 22, 28))
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("arial.ttf", 20)
+    except Exception:
+        font = ImageFont.load_default()
+    for i, (label, fpath) in enumerate(tiles):
+        r, c = divmod(i, cols)
+        ox, oy = c * tw, r * (th + hh)
+        draw.rectangle([ox + 2, oy + 2, ox + tw - 3, oy + hh - 2], fill=(32, 36, 46))
+        draw.text((ox + 12, oy + 6), label, fill=(230, 240, 255), font=font)
+        im = Image.open(fpath).convert("RGB").resize((tw - 4, th - 4), Image.Resampling.LANCZOS)
+        sheet.paste(im, (ox + 2, oy + hh + 2))
+    sheet_path = od / f"expressions_{stamp}_sheet.png"
+    sheet.save(sheet_path)
+
+    return {
+        "sheet_path": str(sheet_path),
+        "expressions": results,
+        "secs": round(time.time() - t0, 2),
+    }
+
+
+def live2d_mascot_outfit(
+    prompt,
+    outfit_id,
+    label="",
+    mascot="haru",
+    color="",
+    seed=None,
+    lora="",
+    edge_preserve=0.25,
+    include_scarf=True,
+    out_dir=None,
+):
+    """Restyle an existing LM-Runner Live2D mascot's UV texture atlas safely (zero re-rigging!) and register it in LM Chat."""
+    import random, re
+    from PIL import Image
+
+    info = flux_models()
+    if not info["ready"]:
+        raise RuntimeError("FLUX.2 Klein models not ready.")
+
+    slug = re.sub(r"[^a-z0-9\-]+", "-", str(outfit_id or "").lower()).strip("-")
+    if not slug:
+        slug = f"custom-{int(time.time())}"
+    mkey = "haru2" if str(mascot or "").lower() in ("haru2", "blouse", "dress") else "haru"
+    disp = str(label or "").strip() or slug.replace("-", " ").title()
+
+    if mkey == "haru":
+        base_atlas = MASCOT_DIR / "haru-full" / "outfits" / "office" / "texture_01.png"
+        base_tex0 = MASCOT_DIR / "haru-full" / "outfits" / "office" / "texture_00.png"
+        edit_mask = MASCOT_DIR / "haru-full" / "outfits" / "fabricmask_01.png"
+        prot_mask = MASCOT_DIR / "haru-full" / "outfits" / "hairmask_01.png"
+        dest_dir = MASCOT_DIR / "haru-full" / "outfits" / slug
+        dest_atlas = dest_dir / "texture_01.png"
+        full_id = slug
+    else:
+        base_atlas = MASCOT_DIR / "haru2" / "haru.1024" / "texture_02.png"
+        base_tex0 = None
+        edit_mask = MASCOT_DIR / "haru2" / "outfits" / "fabricmask_02.png"
+        prot_mask = None
+        dest_dir = MASCOT_DIR / "haru2" / "outfits" / slug
+        dest_atlas = dest_dir / "texture_02.png"
+        full_id = f"dress-{slug}" if not slug.startswith("dress-") else slug
+
+    if not base_atlas.is_file():
+        raise FileNotFoundError(f"Base mascot texture atlas missing: {base_atlas}")
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if base_tex0 and base_tex0.is_file():
+        shutil.copy(base_tex0, dest_dir / "texture_00.png")
+
+    t0 = time.time()
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    stamp = int(time.time() * 1000)
+
+    # Flatten base atlas onto pure white for FLUX.2 reference input (avoids dark premultiplied alpha fringes)
+    im_rgba = Image.open(base_atlas).convert("RGBA")
+    white_bg = Image.new("RGBA", im_rgba.size, (255, 255, 255, 255))
+    flat_ref = Image.alpha_composite(white_bg, im_rgba).convert("RGB")
+    ref_in = COMFY_DIR / "input" / f"lmr_atlas_ref_{stamp}.png"
+    flat_ref.save(ref_in)
+
+    style_prompt = (
+        "Live2D 2D texture atlas UV sprite sheet, keep EVERY garment piece in the EXACT same position, size, silhouette, "
+        "and proportions on a clean solid white background. Do NOT move, merge, or add pieces. "
+        f"Restyle all clothing fabric pieces into: {prompt}. Keep clean anime cel-shaded painting style."
+    )
+
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": style_prompt, "clip": ["2", 0]}},
+        "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
+        "ref_load": {"class_type": "LoadImage", "inputs": {"image": ref_in.name}},
+        "ref_scale": {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": ["ref_load", 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 1}},
+        "ref_enc": {"class_type": "VAEEncode", "inputs": {"pixels": ["ref_scale", 0], "vae": ["3", 0]}},
+        "ref_pos": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["4", 0], "latent": ["ref_enc", 0]}},
+        "ref_neg": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["5", 0], "latent": ["ref_enc", 0]}},
+        "ref_mp": {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": ["ref_pos", 0], "reference_latents_method": "index_timestep_zero"}},
+        "ref_mn": {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": ["ref_neg", 0], "reference_latents_method": "index_timestep_zero"}},
+        "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": 1024, "height": 1024, "batch_size": 1}},
+        "7": {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}},
+        "9": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "10": {"class_type": "Flux2Scheduler", "inputs": {"steps": info["default_steps"], "width": 1024, "height": 1024}},
+    }
+    model_ref = ["1", 0]
+    lora_dir = COMFY_DIR / "models" / "loras"
+    if (lora or "").strip():
+        for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
+            parts = raw_l.rsplit(":", 1)
+            lname = parts[0].strip()
+            lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+            if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
+                lname += ".safetensors"
+            if (lora_dir / lname).is_file():
+                ln = f"lora_{lidx}"
+                wf[ln] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
+                model_ref = [ln, 0]
+
+    wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": ["ref_mp", 0], "negative": ["ref_mn", 0], "cfg": info["default_cfg"]}}
+    wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
+    wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+    wf["13"] = {"class_type": "LocalAILive2DAtlasComposite", "inputs": {
+        "base_atlas": ["ref_load", 0],
+        "styled_atlas": ["12", 0],
+        "base_rgba_path": str(base_atlas),
+        "edit_mask_path": str(edit_mask) if (edit_mask and edit_mask.is_file()) else "",
+        "protect_mask_path": str(prot_mask) if (prot_mask and prot_mask.is_file()) else "",
+        "include_scarf": bool(include_scarf),
+        "edge_preserve": float(edge_preserve),
+        "save_rgba_path": str(dest_atlas),
+    }}
+    wf["14"] = {"class_type": "SaveImage", "inputs": {"images": ["13", 1], "filename_prefix": f"live2d/outfit_{stamp}_cmp"}}
+
+    imgs, _ = _run(wf, timeout=600)
+    if not dest_atlas.is_file():
+        raise RuntimeError("Atlas composite node did not write output texture")
+
+    # Auto-sample swatch hex color from edited fabric pixels if caller didn't pass one (pure PIL)
+    swatch = str(color or "").strip()
+    if not re.match(r"^#[0-9a-fA-F]{6}$", swatch):
+        out_im = Image.open(dest_atlas).convert("RGBA").resize((128, 128), Image.Resampling.BILINEAR)
+        em_im = (Image.open(edit_mask).convert("RGBA").resize((128, 128), Image.Resampling.BILINEAR)
+                 if (edit_mask and edit_mask.is_file()) else None)
+        rs, gs, bs = [], [], []
+        o_px = list(out_im.getdata())
+        e_px = list(em_im.getdata()) if em_im else None
+        for idx_p, (r, g, b, a) in enumerate(o_px):
+            if a <= 200:
+                continue
+            if e_px is not None and e_px[idx_p][0] <= 128:
+                continue
+            rs.append(r); gs.append(g); bs.append(b)
+        if rs:
+            rs.sort(); gs.sort(); bs.sort()
+            m = len(rs) // 2
+            swatch = f"#{rs[m]:02x}{gs[m]:02x}{bs[m]:02x}"
+        else:
+            swatch = "#19e6ff"
+
+    # Copy before/after comparison preview into workspace out_dir if requested
+    compare_path = None
+    if imgs:
+        cmp_src = COMFY_DIR / "output" / imgs[0].get("subfolder", "") / imgs[0]["filename"]
+        if cmp_src.is_file():
+            od = Path(out_dir) if out_dir else dest_dir
+            od.mkdir(parents=True, exist_ok=True)
+            cmp_dst = od / f"outfit_{slug}_{stamp}_compare.png"
+            shutil.copy(cmp_src, cmp_dst)
+            compare_path = str(cmp_dst)
+
+    # Register in custom-outfits.json so LM Chat shows it immediately in the Style drawer
+    entry = {
+        "id": full_id,
+        "name": disp,
+        "color": swatch,
+        "model": mkey,
+        "recolor": slug if mkey == "haru2" else None,
+        "prompt": str(prompt),
+        "created": int(time.time()),
+    }
+    existing = [x for x in live2d_custom_outfits() if x.get("id") != full_id]
+    existing.append(entry)
+    CUSTOM_OUTFITS_FILE.write_text(json.dumps(existing, indent=2), encoding="utf-8")
+
+    return {
+        "outfit": entry,
+        "atlas_path": str(dest_atlas),
+        "compare_path": compare_path,
+        "mascot": mkey,
+        "seed": sd,
+        "secs": round(time.time() - t0, 2),
+    }
+
+
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "mesh":
     for swap in (False, True):
         g, p, s = views_to_mesh(sys.argv[2], Path(sys.argv[2]) / f"mesh_{'swapped' if swap else 'plain'}.glb", swap_sides=swap)

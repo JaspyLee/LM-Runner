@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LM-Runner · Live2D Auto-Rigged Character Review Studio</title>
+<style>
+  :root {
+    --bg: #0b0f18; --panel: #131926; --panel2: #192132; --line: #27324a;
+    --fg: #e7eefb; --muted: #8ea0c0; --accent: #19e6ff; --ok: #4be39b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: radial-gradient(circle at 20% 0%, #152238 0%, var(--bg) 55%); color: var(--fg); min-height: 100vh; }
+  header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 22px; background: rgba(11,15,24,.88); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: .02em; display: flex; align-items: center; gap: 10px; }
+  header h1 span.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(25,230,255,.14); color: var(--accent); border: 1px solid rgba(25,230,255,.35); }
+  .hacts { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, a.btn { font: inherit; font-size: 12.5px; color: var(--fg); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; transition: .15s; }
+  button:hover, a.btn:hover { border-color: var(--accent); color: #fff; }
+  button.on { background: rgba(25,230,255,.16); border-color: var(--accent); color: var(--accent); }
+  button.primary { background: rgba(25,230,255,.18); border-color: var(--accent); color: #dffbff; font-weight: 600; }
+  .hint { padding: 12px 22px 0; color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; padding: 18px 22px 34px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+  .stage-wrap { position: relative; height: 420px; background: radial-gradient(circle at 50% 35%, rgba(25,230,255,.10), #0e1422 72%); display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: crosshair; }
+  .stage-wrap canvas { width: 100%; height: 100%; display: block; }
+  .chip-bar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; }
+  .chip { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(11,15,24,.75); border: 1px solid rgba(255,255,255,.14); color: #dce8ff; backdrop-filter: blur(6px); }
+  .meta { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .title-row h2 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 8px currentColor; }
+  .tagline { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 6px; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .empty { text-align: center; padding: 70px 20px; color: var(--muted); }
+  .modal { position: fixed; inset: 0; background: rgba(5,8,14,.85); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; z-index: 40; padding: 20px; }
+  .modal.open { display: flex; }
+  .modal-inner { max-width: 94vw; max-height: 92vh; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .modal-inner img { max-width: 88vw; max-height: 80vh; object-fit: contain; border-radius: 8px; background: #141822; }
+  .modal-top { display: flex; justify-content: space-between; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎭 Live2D Auto-Rigged Character Review Studio <span class="badge" id="countBadge">Loading…</span></h1>
+  <div class="hacts">
+    <button id="skelAll">🦴 Toggle Skeletons</button>
+    <button id="talkAll">🗣 Test Lip-Sync All</button>
+    <button id="refreshBtn">↻ Refresh</button>
+    <a class="btn primary" href="/lm-chat.html">← Back to LM Chat</a>
+  </div>
+</header>
+<div class="hint">Move your cursor across any character stage to test real-time <b>2.5D head-turn parallax, eye tracking &amp; spring hair physics</b>. Click any character to bounce, or use the expression, lip-sync, skeleton, and Cubism PSD controls below.</div>
+<div class="grid" id="grid"></div>
+<div class="modal" id="modal" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-inner">
+    <div class="modal-top"><strong id="modalTitle"></strong><button onclick="$('modal').classList.remove('open')">✕ Close</button></div>
+    <img id="modalImg" alt="">
+  </div>
+</div>
+<script src="/mascot/pixi.min.js"></script>
+<script src="/mascot/rig2d.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const cards = [];
+let globalSkel = false, globalTalk = false;
+
+function showImgModal(title, url) {
+  $('modalTitle').textContent = title;
+  $('modalImg').src = url;
+  $('modal').classList.add('open');
+}
+
+async function mountCard(ch) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const stageWrap = document.createElement('div');
+  stageWrap.className = 'stage-wrap';
+  const cv = document.createElement('canvas');
+  stageWrap.append(cv);
+  const chipBar = document.createElement('div');
+  chipBar.className = 'chip-bar';
+  chipBar.innerHTML = `<span class="chip">${ch.piece_count || '?'} RGBA pieces</span><span class="chip">Auto-Rigged · 2.5D Physics</span>`;
+  stageWrap.append(chipBar);
+
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.innerHTML = `
+    <div class="title-row">
+      <h2><span class="dot" style="color:${ch.accent||'#19e6ff'};background:${ch.accent||'#19e6ff'}"></span>${ch.name}</h2>
+      <span style="font-size:11.5px;color:var(--muted)">${ch.personality || 'cheerful'}</span>
+    </div>
+    <p class="tagline">${ch.tagline || 'Autonomously generated & auto-rigged by LM-Runner.'}</p>
+  `;
+
+  const ctrls = document.createElement('div');
+  ctrls.className = 'ctrls';
+  const links = document.createElement('div');
+  links.className = 'links';
+  meta.append(ctrls, links);
+  card.append(stageWrap, meta);
+  $('grid').append(card);
+
+  const W = 380, H = 420;
+  const app = new PIXI.Application({
+    view: cv, width: W, height: H, backgroundAlpha: 0, antialias: true,
+    resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
+  });
+  const model = await Rig2DModel.from('/mascot/' + ch.rig + '?t=' + Date.now());
+  model.frameToCanvas(W, H);
+  app.stage.addChild(model);
+
+  let talking = false, talkT = 0;
+  model.internalModel.on('beforeModelUpdate', () => {
+    if (talking || globalTalk) {
+      talkT += 0.24;
+      const open = 0.25 + 0.65 * Math.abs(Math.sin(talkT) * Math.cos(talkT * 0.63));
+      model.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', open);
+    }
+  });
+  app.ticker.add(() => model.update(app.ticker.deltaMS));
+
+  stageWrap.addEventListener('pointermove', e => {
+    const r = stageWrap.getBoundingClientRect();
+    const nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+    const ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
+    model.internalModel.focusController.focus(nx, ny);
+  });
+  stageWrap.addEventListener('pointerleave', () => model.internalModel.focusController.focus(0, 0));
+  stageWrap.addEventListener('click', () => model.motion('TapBody'));
+
+  const mkBtn = (label, fn) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.onclick = () => fn(b);
+    ctrls.append(b); return b;
+  };
+  mkBtn('😉 Blink', () => model.triggerBlink());
+  mkBtn('🗣 Talk', b => { talking = !talking; b.classList.toggle('on', talking); });
+  mkBtn('😊 Happy', b => { const on = model._expName !== 'happy'; model.expression(on ? 'happy' : null); syncExpBtns(b, on); });
+  mkBtn('😮 Surprised', b => { const on = model._expName !== 'surprised'; model.expression(on ? 'surprised' : null); syncExpBtns(b, on); });
+  mkBtn('🤔 Think', b => { const on = model._expName !== 'thinking'; model.expression(on ? 'thinking' : null); syncExpBtns(b, on); });
+  mkBtn('✨ Bounce', () => model.motion('TapBody'));
+  const skBtn = mkBtn('🦴 Bones', b => { const on = !model._showSkeleton; model.setSkeletonVisible(on); b.classList.toggle('on', on); });
+
+  const expBtns = Array.from(ctrls.querySelectorAll('button')).slice(2, 5);
+  function syncExpBtns(active, on) { expBtns.forEach(x => x.classList.toggle('on', on && x === active)); }
+
+  const mkView = (label, url) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.onclick = () => showImgModal(ch.name + ' · ' + label, url);
+    links.append(b);
+  };
+  if (ch.sheet) mkView('🧩 Pieces Sheet', '/mascot/' + ch.sheet);
+  if (ch.skeleton) mkView('🦴 Rig Map', '/mascot/' + ch.skeleton);
+  if (ch.base) mkView('🎨 Base Art', '/mascot/' + ch.base);
+  if (ch.psd) {
+    const a = document.createElement('a'); a.className = 'btn'; a.href = '/mascot/' + ch.psd; a.download = ch.id + '.psd'; a.textContent = '⬇ Cubism PSD';
+    links.append(a);
+  }
+  const eq = document.createElement('button'); eq.className = 'primary'; eq.textContent = '✦ Equip in LM Chat';
+  eq.onclick = () => {
+    try {
+      const cfg = JSON.parse(localStorage.getItem('lmchat_cfg') || '{}');
+      cfg.mascot = true;
+      cfg.look = Object.assign({}, cfg.look || {}, { character: ch.id });
+      localStorage.setItem('lmchat_cfg', JSON.stringify(cfg));
+      eq.textContent = '✓ Equipped! Opening Chat…';
+      setTimeout(() => { location.href = '/lm-chat.html'; }, 350);
+    } catch { location.href = '/lm-chat.html'; }
+  };
+  links.append(eq);
+
+  cards.push({ app, model, skBtn });
+}
+
+async function loadAll() {
+  for (const c of cards) { try { c.app.destroy(false); } catch { } }
+  cards.length = 0;
+  $('grid').textContent = '';
+  const r = await fetch('/mascot/custom-chars');
+  const j = await r.json();
+  const list = (j.chars || []).slice().reverse();
+  $('countBadge').textContent = list.length + ' Rigged Character' + (list.length === 1 ? '' : 's');
+  if (!list.length) {
+    $('grid').innerHTML = '<div class="empty">No runner-created rigged characters yet. Run <code>/live2d create</code> in LM Chat!</div>';
+    return;
+  }
+  for (const ch of list) await mountCard(ch);
+}
+
+$('skelAll').onclick = () => {
+  globalSkel = !globalSkel;
+  $('skelAll').classList.toggle('on', globalSkel);
+  cards.forEach(c => { c.model.setSkeletonVisible(globalSkel); c.skBtn.classList.toggle('on', globalSkel); });
+};
+$('talkAll').onclick = () => {
+  globalTalk = !globalTalk;
+  $('talkAll').classList.toggle('on', globalTalk);
+};
+$('refreshBtn').onclick = loadAll;
+loadAll();
+</script>
+</body>
+</html>

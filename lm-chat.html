@@ -1458,6 +1458,29 @@ function paint(el, m, live) {
         } catch { }
       };
       bar.append(meta, dl, refBtn);
+      if (g.psdRel) {
+        const pSrc = BRIDGE + '/ws-download?path=' + encodeURIComponent(g.psdRel);
+        const pb = document.createElement('a'); pb.href = pSrc; pb.download = g.psdRel.split('/').pop(); pb.textContent = '⬇ Cubism PSD'; pb.title = 'Download layered Live2D Cubism-ready .psd';
+        bar.append(pb);
+      }
+      if (g.baseRel) {
+        const bSrc = BRIDGE + '/ws-image?path=' + encodeURIComponent(g.baseRel);
+        const bb = document.createElement('a'); bb.href = bSrc; bb.target = '_blank'; bb.rel = 'noopener'; bb.textContent = '🖼 Base Art';
+        const eb = document.createElement('button'); eb.type = 'button'; eb.textContent = '🎭 Expressions'; eb.title = 'Generate matched Live2D expression sheet from this character';
+        eb.onclick = () => runSlashCommand('/live2d expr --base=' + g.baseRel);
+        bar.append(bb, eb);
+      }
+      if (g.charId) {
+        const cb = document.createElement('button'); cb.type = 'button'; cb.textContent = '✦ Equip Rig';
+        cb.onclick = async () => { await loadCustomChars(); const L2 = look(); L2.character = g.charId; cfg.mascot = true; saveCfg(); mascotReload(); };
+        const rv = document.createElement('a'); rv.href = BRIDGE + '/mascot/review.html'; rv.target = '_blank'; rv.rel = 'noopener'; rv.textContent = '🎭 Review Studio ↗';
+        bar.append(cb, rv);
+      }
+      if (g.outfitId) {
+        const wb = document.createElement('button'); wb.type = 'button'; wb.textContent = '✦ Wear on Haru';
+        wb.onclick = async () => { await loadCustomOutfits(); const L2 = look(); L2.outfit = g.outfitId; L2.outfitTint = Object.assign({}, L2.outfitTint, { [outfitType(g.outfitId)]: null }); lookApply(); };
+        bar.append(wb);
+      }
       if (g.gridRel) {
         const gSrc = BRIDGE + '/ws-image?path=' + encodeURIComponent(g.gridRel);
         const gb = document.createElement('a'); gb.href = gSrc; gb.target = '_blank'; gb.rel = 'noopener'; gb.textContent = '📊 Grid'; gb.title = 'Open ranked Best-of-N consistency comparison grid';
@@ -2109,6 +2132,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 // ---------- composer, / slash commands & @ mentions ----------
 const SLASH_COMMANDS = [
   { cmd: '/imagine', arg: '<prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--lora=file:0.8|--strict]', desc: 'Generate or edit with FLUX.2 Klein + LoRA + Consistency Filter (attach a photo to edit)' },
+  { cmd: '/live2d', arg: '<create [--count=3] | prompt | psd | expr | outfit name : style | review>', desc: 'Live2D Studio: Autonomous Rigged Character Creator, 24-layer Cubism PSD, Expressions, or Haru Outfits' },
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
   { cmd: '/doc', arg: '[path]', desc: 'Open the Doc Viewer / Editor pane (optionally loading a workspace file)' },
   { cmd: '/review', arg: '', desc: 'Angel Security & Correctness code review on uncommitted git diff' },
@@ -2260,6 +2284,178 @@ async function runSlashCommand(raw) {
     } catch (e) {
       am.text = ''; am.error = 'FLUX generation failed: ' + (e.message || e);
     }
+    cur.updatedAt = Date.now(); save(); renderAll();
+    return true;
+  }
+  if (cmd === '/live2d') {
+    const refs = pending.slice(0, 2);
+    $('input').value = ''; grow();
+    if (!arg || arg === 'status' || arg === '--status') {
+      try {
+        const st = await (await fetch(BRIDGE + '/live2d/status', { signal: AbortSignal.timeout(5000) })).json();
+        const wfs = (st.workflows || []).map(w => '`' + w + '`').join(', ') || '*none*';
+        const couts = (st.custom_outfits || []).map(o => '`' + o.name + '`').join(', ') || '*none yet*';
+        appendLocalCard(raw, [
+          '### 🎭 Live2D ComfyUI Studio Status',
+          `- **Ready:** ${st.ready ? '✅ Full Stack Ready' : '⚠ Incomplete setup'} (ComfyUI ${st.comfy_up ? '🟢 running' : '⚪ on-demand'})`,
+          `- **Character Generator:** ${st.flux_ready ? '✅ `' + st.flux_variant + '`' : '⚠ FLUX not ready'}`,
+          `- **24-Layer Cubism PSD (`ComfyUI-See-through`):** LayerDiff3D ${st.layerdiff_local ? '✅ local' : '⏳ auto-dl'} · Marigold Depth ${st.marigold_local ? '✅ local' : '⏳ auto-dl'} · Studio Exporter ${st.studio_node_installed ? '✅' : '⚠'}`,
+          `- **Visual ComfyUI Workflows:** ${wfs}`,
+          `- **Auto-Rigged Characters:** ${(st.custom_chars || []).map(c => '`' + c.name + '`').join(', ') || '*none yet*'} · [🎭 Open Rig Review Studio](${BRIDGE}/mascot/review.html)`,
+          `- **Custom Mascot Outfits:** ${couts}`,
+          '- **Commands:**',
+          '  - `/live2d create` or `/live2d create --count=3` — **Autonomous end-to-end creation**: LLM designs character(s) → FLUX.2 art → 24+ RGBA pieces → Cubism `.psd` → **Auto-Rigged playable mascot**!',
+          '  - `/live2d create <prompt>` — End-to-end piece generation + auto-rigging for your custom concept',
+          '  - `/live2d review` — Open the interactive Live2D Auto-Rigged Character Review Studio',
+          '  - `/live2d psd` *(attach any anime image)* — Decompose existing artwork into 24+ RGBA layers + Cubism `.psd`',
+          '  - `/live2d expr happy, surprised, blushing, thinking` *(attach character)* — Identity-locked expression sheet',
+          '  - `/live2d outfit Cyber Gold : black velvet suit with gold filigree trim` *(add `--blouse` for Haru dress)* — UV-safe mascot outfit installed live into `✦` Style',
+        ].join('\n'));
+      } catch (e) { appendLocalCard(raw, 'Could not query `/live2d/status`: ' + e.message); }
+      return true;
+    }
+    let bodyArg = arg, seed = null, lora = '', resPx = 896, steps = 20, baseRel = '', isBlouse = false, count = 1;
+    const sdM = /\s--seed=(\d+)\b/i.exec(bodyArg); if (sdM) { seed = +sdM[1]; bodyArg = bodyArg.replace(sdM[0], ''); }
+    const stM = /\s--steps=(\d+)\b/i.exec(bodyArg); if (stM) { steps = +stM[1]; bodyArg = bodyArg.replace(stM[0], ''); }
+    const rsM = /\s--res=(\d+)\b/i.exec(bodyArg); if (rsM) { resPx = +rsM[1]; bodyArg = bodyArg.replace(rsM[0], ''); }
+    const cnM = /\s--count=(\d+)\b/i.exec(bodyArg); if (cnM) { count = Math.max(1, Math.min(5, +cnM[1])); bodyArg = bodyArg.replace(cnM[0], ''); }
+    const lrM = /\s--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(bodyArg); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); bodyArg = bodyArg.replace(lrM[0], ''); }
+    const bsM = /\s--base=(\S+)/i.exec(bodyArg); if (bsM) { baseRel = bsM[1].trim(); bodyArg = bodyArg.replace(bsM[0], ''); }
+    if (/\s--(?:blouse|dress|haru2)\b/i.test(bodyArg)) { isBlouse = true; bodyArg = bodyArg.replace(/\s--(?:blouse|dress|haru2)\b/ig, ''); }
+    bodyArg = bodyArg.trim();
+    const low = bodyArg.toLowerCase();
+
+    if (low === 'review') {
+      window.open(BRIDGE + '/mascot/review.html', '_blank', 'noopener');
+      appendLocalCard(raw, `Opened the interactive **Live2D Auto-Rigged Character Review Studio** at [${BRIDGE}/mascot/review.html](${BRIDGE}/mascot/review.html).`);
+      return true;
+    }
+
+    if (low === 'create' || low.startsWith('create ')) {
+      const cPrompt = bodyArg.slice(6).replace(/\s--auto\b/ig, '').trim();
+      if (!chats.includes(cur)) chats.unshift(cur);
+      cur.msgs.push({ role: 'user', text: raw });
+      const am = {
+        role: 'assistant',
+        text: `🤖 Running **autonomous end-to-end Live2D creation & auto-rigging** (${count} character${count > 1 ? 's' : ''}: concept design → FLUX.2 art → See-through 24+ RGBA pieces → Cubism \`.psd\` → skeleton/eye/mouth/hair physics rig)…`,
+        modelName: 'Live2D Auto-Rigger · ComfyUI',
+      };
+      cur.msgs.push(am); cur.updatedAt = Date.now(); renderAll();
+      try {
+        const r = await fetch(BRIDGE + '/live2d/create', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ count, prompt: cPrompt, auto_design: !cPrompt || count > 1, resolution: resPx, steps, seed, lora }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        await loadCustomChars();
+        const lines = [`### 🎭 Created & Auto-Rigged ${j.count} Live2D Character${j.count > 1 ? 's' : ''}`];
+        const imgs = [];
+        for (const ch of (j.characters || [])) {
+          lines.push(`- **${ch.name}** (\`${ch.piece_count}\` RGBA pieces · bones: \`${(ch.anchors || []).join(', ')}\` · ${ch.secs}s) — ${ch.tagline}`);
+          imgs.push({
+            rel: ch.sheet_rel, baseRel: ch.base_rel, psdRel: null, charId: ch.id,
+            variant: `${ch.name} (${ch.piece_count} pieces · Auto-Rig)`, seed: ch.seed, secs: ch.secs, prompt: '',
+          });
+        }
+        lines.push(`\n👉 **[Open Interactive Rig Review Studio ↗](${BRIDGE}/mascot/review.html)** (test 2.5D head tracking, blinking, lip-sync, hair physics & download Cubism \`.psd\`)`);
+        am.text = lines.join('\n');
+        am.genImages = imgs;
+        am.stats = `${j.count} rigged character${j.count > 1 ? 's' : ''}`;
+      } catch (e) { am.text = ''; am.error = 'Live2D auto-rig creation failed: ' + (e.message || e); }
+      cur.updatedAt = Date.now(); save(); renderAll();
+      return true;
+    }
+
+    if (low === 'outfit' || low.startsWith('outfit ')) {
+      const rest = bodyArg.slice(6).trim();
+      let name = '', stylePrompt = rest;
+      const sepIdx = rest.indexOf(':');
+      if (sepIdx > 0) { name = rest.slice(0, sepIdx).trim(); stylePrompt = rest.slice(sepIdx + 1).trim(); }
+      else { name = rest.split(/\s+/).slice(0, 2).join('-'); }
+      if (!stylePrompt) { appendLocalCard(raw, 'Usage: `/live2d outfit <Name> : <fabric/style description> [--blouse]`'); return true; }
+      if (!chats.includes(cur)) chats.unshift(cur);
+      cur.msgs.push({ role: 'user', text: raw });
+      const am = { role: 'assistant', text: `👗 Restyling **${isBlouse ? 'Haru (Blouse)' : 'Haru (Suit)'}** UV texture atlas (**${name}**) via FLUX.2 + UV-safe compositor…`, modelName: 'Live2D Studio · ComfyUI' };
+      cur.msgs.push(am); cur.updatedAt = Date.now(); renderAll();
+      try {
+        const r = await fetch(BRIDGE + '/live2d/outfit', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, label: name, prompt: stylePrompt, mascot: isBlouse ? 'haru2' : 'haru', seed, lora }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        await loadCustomOutfits();
+        if (j.outfit && j.outfit.id) {
+          const L2 = look(); L2.outfit = j.outfit.id; L2.outfitTint = Object.assign({}, L2.outfitTint, { [outfitType(j.outfit.id)]: null }); lookApply();
+        }
+        am.text = `### ✦ Installed Custom Live2D Outfit: **${j.outfit.name}**\n- Equipped live on **${j.mascot === 'haru2' ? 'Haru (Blouse)' : 'Haru (Suit)'}** and added to the \`✦\` Style drawer (swatch \`${j.outfit.color}\`).\n- UV boundaries, alpha channel, and hair islands preserved intact (zero re-rigging).`;
+        if (j.compare_rel) {
+          am.genImages = [{ rel: j.compare_rel, outfitId: j.outfit.id, variant: 'Live2D UV Atlas', secs: j.secs, seed: j.seed, prompt: '' }];
+        }
+        am.stats = `UV-safe atlas · ${j.secs}s`;
+      } catch (e) { am.text = ''; am.error = 'Live2D outfit restyle failed: ' + (e.message || e); }
+      cur.updatedAt = Date.now(); save(); renderAll();
+      return true;
+    }
+
+    if (low === 'expr' || low.startsWith('expr ') || low === 'expressions' || low.startsWith('expressions ')) {
+      const rest = bodyArg.replace(/^expressions?\s*/i, '').trim();
+      const refSrc = baseRel || refs[0] || '';
+      if (!refSrc) { appendLocalCard(raw, 'Attach a base character image (or click **🎭 Expressions** on a generated Live2D card) before running `/live2d expr`.'); return true; }
+      if (refs.length) { pending = []; renderPending(); }
+      if (!chats.includes(cur)) chats.unshift(cur);
+      cur.msgs.push({ role: 'user', text: raw, images: refs });
+      const exprs = rest ? rest.split(',').map(s => s.trim()).filter(Boolean) : ['happy', 'surprised', 'blushing', 'thinking'];
+      const am = { role: 'assistant', text: `🎭 Generating identity-locked Live2D expression sheet (**${exprs.join(', ')}**) via FLUX.2 ReferenceLatent…`, modelName: 'Live2D Studio · ComfyUI' };
+      cur.msgs.push(am); cur.updatedAt = Date.now(); renderAll();
+      try {
+        const r = await fetch(BRIDGE + '/live2d/expressions', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: refSrc, expressions: exprs, seed, lora }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        am.text = `### 🎭 Live2D Expression Sheet (${j.expressions.length} matched expressions)\n- **Expressions:** ${j.expressions.map(e => '`' + e.expression + '`').join(', ')}`;
+        am.genImages = [{ rel: j.sheet_rel, variant: 'Live2D Expressions', secs: j.secs, prompt: '' }];
+        am.stats = `${j.expressions.length} expressions · ${j.secs}s`;
+      } catch (e) { am.text = ''; am.error = 'Live2D expression sheet failed: ' + (e.message || e); }
+      cur.updatedAt = Date.now(); save(); renderAll();
+      return true;
+    }
+
+    // Default: New Character -> 24+ layer Cubism PSD (or decompose attached illustration with `/live2d psd`)
+    const isDecompOnly = (low === 'psd' || low.startsWith('psd ')) && (refs.length > 0 || !!baseRel);
+    const charPrompt = isDecompOnly ? '' : bodyArg.replace(/^psd\s*/i, '').trim();
+    const inputImg = refs[0] || baseRel || '';
+    if (!charPrompt && !inputImg) { appendLocalCard(raw, 'Usage: `/live2d <character prompt>` or attach an anime illustration and run `/live2d psd`.'); return true; }
+    if (refs.length) { pending = []; renderPending(); }
+    if (!chats.includes(cur)) chats.unshift(cur);
+    cur.msgs.push({ role: 'user', text: raw, images: refs });
+    const am = {
+      role: 'assistant',
+      text: inputImg
+        ? `🧩 Decomposing illustration into **24+ occlusion-inpainted Live2D Cubism layers + .psd** via ComfyUI-See-through (\`${resPx}px\`, ${steps} steps)…`
+        : `🎭 Generating Live2D character (**FLUX.2 Klein**) and decomposing into **24+ occlusion-inpainted Cubism layers + .psd** via ComfyUI-See-through (\`${resPx}px\`)…`,
+      modelName: 'Live2D Studio · See-through',
+    };
+    cur.msgs.push(am); cur.updatedAt = Date.now(); renderAll();
+    try {
+      const r = await fetch(BRIDGE + '/live2d/psd', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: charPrompt, image: inputImg, resolution: resPx, steps, seed, lora }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      const layerPreview = (j.layers || []).slice(0, 14).map(l => '`' + l + '`').join(' · ') + ((j.layers || []).length > 14 ? ` *(+${j.layers.length - 14} more)*` : '');
+      am.text = `### 🧩 Live2D Cubism PSD Ready (**${j.layer_count} depth-sorted RGBA layers**)\n- **Layers:** ${layerPreview}\n- **PSD File:** \`${j.psd_rel}\` (ready to drag-and-drop straight into Live2D Cubism Editor!)`;
+      am.genImages = [{
+        rel: j.sheet_rel, psdRel: j.psd_rel, baseRel: j.base_rel,
+        variant: `See-through (${j.layer_count} layers)`, width: j.width, height: j.height,
+        seed: j.seed, secs: j.secs, prompt: '',
+      }];
+      am.stats = `${j.layer_count} layers · ${j.width}×${j.height} · ${j.secs}s`;
+    } catch (e) { am.text = ''; am.error = 'Live2D PSD generation failed: ' + (e.message || e); }
     cur.updatedAt = Date.now(); save(); renderAll();
     return true;
   }
@@ -3563,6 +3759,25 @@ const OUTFITS = [['office', 'Office', '#3d4250'], ['cardigan', 'Cardigan', '#cbb
   // The second Haru model (live2d.com sample "Haru": long twin tails, white dress): [id, name, colour, model, recolour]
   ['dress', 'White (original)', '#eef0f5', 'haru2', null], ['dress-rose', 'Rose', '#d79aaa', 'haru2', 'rose'], ['dress-midnight', 'Midnight', '#2b3354', 'haru2', 'midnight'],
   ['dress-lavender', 'Lavender', '#b9a6d6', 'haru2', 'lavender'], ['dress-mint', 'Mint', '#a8d8c0', 'haru2', 'mint'], ['dress-sunny', 'Sunny', '#efd18a', 'haru2', 'sunny']];
+async function loadCustomOutfits() {
+  try {
+    const r = await fetch(BRIDGE + '/mascot/custom-outfits', { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return;
+    const j = await r.json();
+    let changed = false;
+    for (const o of (j.outfits || [])) {
+      if (!o || !o.id) continue;
+      const row = o.model === 'haru2'
+        ? [o.id, o.name || o.id, o.color || '#19e6ff', 'haru2', o.recolor || o.id.replace(/^dress-/, '')]
+        : [o.id, o.name || o.id, o.color || '#19e6ff'];
+      const idx = OUTFITS.findIndex(x => x[0] === o.id);
+      if (idx >= 0) { OUTFITS[idx] = row; changed = true; }
+      else { OUTFITS.push(row); changed = true; }
+    }
+    if (changed && typeof outfitUI === 'function') { try { outfitUI(look()); } catch { } }
+  } catch { }
+}
+loadCustomOutfits();
 // Which Haru model an outfit needs ('haru' = the receptionist Haru with the suits, 'haru2' = twin-tail Haru with the dress).
 const haruModelOf = outfit => ((OUTFITS.find(o => o[0] === outfit) || [])[3]) || 'haru';
 // The Style pane shows two outfits: Suit (the first Haru's colourways) and Blouse (the dress Haru's), each with a
@@ -3660,6 +3875,24 @@ const CHARS = {
   tororo: { name: 'Tororo', file: 'chars/Tororo/tororo.lite.model3.json', fit: true },
   hijiki: { name: 'Hijiki', file: 'chars/Hijiki/hijiki.lite.model3.json', fit: true },
 };
+let customCharsReady = Promise.resolve();
+async function loadCustomChars() {
+  try {
+    const r = await fetch(BRIDGE + '/mascot/custom-chars', { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return;
+    const j = await r.json();
+    let changed = false;
+    for (const c of (j.chars || [])) {
+      if (!c || !c.id || !c.rig) continue;
+      if (!CHARS[c.id] || CHARS[c.id].rig !== c.rig) {
+        CHARS[c.id] = { name: c.name || c.id, rig: c.rig, psd: c.psd || null, accent: c.accent || '#19e6ff' };
+        changed = true;
+      }
+    }
+    if (changed && typeof lookOpen === 'function' && !$('mascotPop').hidden) { try { lookUI(); } catch { } }
+  } catch { }
+}
+customCharsReady = loadCustomChars();
 const charId = () => CHARS[look().character] ? look().character : 'haru';
 const isHaru = () => charId() === 'haru';
 const charName = () => CHARS[charId()].name;
@@ -3747,9 +3980,11 @@ function mascotRun() { if (!mApp) return; if (document.hidden || !cfg.mascot || 
 async function mascotStart() {
   if (mApp) return; if (mLoading) return mLoading;
   mLoading = (async () => {
+    await customCharsReady;
     if (!window.PIXI) await loadScript(MASCOT + 'pixi.min.js');
     if (!window.Live2DCubismCore) await loadScript(MASCOT + 'live2dcubismcore.min.js');
     if (!PIXI.live2d) await loadScript(MASCOT + 'cubism4.min.js');
+    if (!window.Rig2DModel) await loadScript(MASCOT + 'rig2d.js' + MV);
     if (!window.HaruLook) await loadScript(MASCOT + 'haru-look.js' + MV);
     const old = $('mascotCanvas'), cv = old.cloneNode(false); old.replaceWith(cv);      // a fresh canvas each start
     // One click: she starts (or stops) following the cursor. Double click: her Style pane opens. The single click
@@ -3765,9 +4000,12 @@ async function mascotStart() {
     const app = new PIXI.Application({ view: cv, width: 220, height: 300, backgroundAlpha: 0, antialias: false,
       resolution: Math.min(window.devicePixelRatio || 1, 1.5), autoDensity: true, powerPreference: 'low-power', autoStart: false, sharedTicker: false });
     const ch = CHARS[charId()], variant = mVariant(), haru1 = variant === 'haru';
-    const model = await PIXI.live2d.Live2DModel.from(MASCOT + (variant === 'haru2' ? 'haru2/haru.lite.model3.json' : ch.file) + MV, { autoInteract: false, autoUpdate: false });
+    const model = ch.rig
+      ? await Rig2DModel.from(MASCOT + ch.rig + MV)
+      : await PIXI.live2d.Live2DModel.from(MASCOT + (variant === 'haru2' ? 'haru2/haru.lite.model3.json' : ch.file) + MV, { autoInteract: false, autoUpdate: false });
     model._variant = variant;
-    if (haru1) { model.anchor.set(0.5, 0); model.scale.set(300 * 2.05 / model.height); model.x = 110; model.y = 4; }      // head to waist
+    if (ch.rig) { model.frameToCanvas(220, 300); }
+    else if (haru1) { model.anchor.set(0.5, 0); model.scale.set(300 * 2.05 / model.height); model.x = 110; model.y = 4; }      // head to waist
     else frameModel(model, variant === 'haru2' ? Object.assign({}, ch, { zoom: 0.895 }) : ch);      // blouse Haru drawn at the suit Haru's size (eyes 29 px apart, not 32.4)
     mBack = new PIXI.Container(); mFront = new PIXI.Container();
     mNeck = new PIXI.Container();
@@ -3962,6 +4200,10 @@ function mascotHit(x, y) {
   if (docPaneOpen || !mModel || !mRaw || !mApp) return false;
   const r = mApp.view.getBoundingClientRect(); if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
   const lp = mModel.toLocal(new PIXI.Point((x - r.left) * 220 / r.width, (y - r.top) * 300 / r.height));
+  if (mModel._isRig2D && mModel.rig && mModel.rig.bounds) {
+    const b = mModel.rig.bounds;
+    return lp.x >= b.x0 && lp.x <= b.x1 && lp.y >= b.y0 && lp.y <= b.y1;
+  }
   const ci = mRaw.canvasinfo, mx = (lp.x - ci.CanvasOriginX) / ci.PixelsPerUnit, my = (ci.CanvasOriginY - lp.y) / ci.PixelsPerUnit;
   const d = mRaw.drawables, hidden = new Set(mHide);
   for (let i = 0; i < d.count; i++) {
@@ -4203,6 +4445,10 @@ async function lookApply() {
 }
 // The point between her eyes, in canvas pixels (from her eye drawables, so it follows her as she moves).
 function mFace() {
+  if (mModel && mModel._isRig2D && mModel.rig && mModel.rig.framing) {
+    const g = mModel.toGlobal(new PIXI.Point(mModel.rig.framing.eye_mid_x, mModel.rig.framing.eye_mid_y));
+    return { x: g.x, y: g.y };
+  }
   const v = mRaw.drawables.vertexPositions, ci = mRaw.canvasinfo, pt = new PIXI.Point(); let sx = 0, sy = 0, n = 0;
   for (const i of mEyes) { const a = v[i]; for (let j = 0; j < a.length; j += 2) { sx += a[j]; sy += a[j + 1]; n++; } }
   if (!n) return { x: 110, y: 90 };      // a character without eye pieces (Wanko): look from the middle of the head area

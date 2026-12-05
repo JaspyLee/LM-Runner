@@ -526,13 +526,17 @@ class Handler(BaseHTTPRequestHandler):
         if MASCOT.resolve() not in target.parents or not target.is_file():
             return self._send(404, {"error": "not found"})
         body = target.read_bytes()
-        types = {".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".moc3": "application/octet-stream", ".txt": "text/plain"}
+        types = {".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".moc3": "application/octet-stream",
+                 ".psd": "application/octet-stream", ".html": "text/html; charset=utf-8", ".txt": "text/plain"}
         self.send_response(200)
         origin = self.headers.get("Origin")
         if origin and remote_web.origin_ok(self.headers):
             self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
-        self.send_header("Content-Type", types.get(target.suffix.lower(), "application/octet-stream"))
-        self.send_header("Cache-Control", "max-age=86400")
+        ext = target.suffix.lower()
+        self.send_header("Content-Type", types.get(ext, "application/octet-stream"))
+        if ext == ".psd":
+            self.send_header("Content-Disposition", f'attachment; filename="{target.name}"')
+        self.send_header("Cache-Control", "no-cache" if ext in (".html", ".json") else "max-age=86400")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers(); self.wfile.write(body)
 
@@ -729,8 +733,40 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, _doctor_report(proj))
             except Exception as e:
                 return self._send(500, {"error": str(e)})
+        if self.path == "/mascot/custom-outfits":
+            try:
+                import comfy_tools
+                return self._send(200, {"outfits": comfy_tools.live2d_custom_outfits()})
+            except Exception as e:
+                return self._send(500, {"outfits": [], "error": str(e)})
+        if self.path == "/mascot/custom-chars":
+            try:
+                import live2d_autorig
+                return self._send(200, {"chars": live2d_autorig.list_custom_chars()})
+            except Exception as e:
+                return self._send(500, {"chars": [], "error": str(e)})
         if self.path.startswith("/mascot/"):
             return self._static()
+        if self.path.startswith("/ws-download?path="):
+            from urllib.parse import unquote
+            try:
+                p = _ws_path(unquote(self.path.split("=", 1)[1]))
+            except ValueError:
+                return self._send(403, {"error": "outside the workspace"})
+            types = {".psd": "application/octet-stream", ".png": "image/png", ".json": "application/json", ".zip": "application/zip"}
+            if not p.is_file() or p.suffix.lower() not in types or p.stat().st_size > 260_000_000:
+                return self._send(404, {"error": "no such file"})
+            data = p.read_bytes()
+            self.send_response(200)
+            origin = self.headers.get("Origin")
+            if origin and remote_web.origin_ok(self.headers):
+                self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+            self.send_header("Content-Type", types[p.suffix.lower()])
+            if p.suffix.lower() in (".psd", ".zip"):
+                self.send_header("Content-Disposition", f'attachment; filename="{p.name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers(); self.wfile.write(data)
+            return
         if self.path.startswith("/ws-image?path="):
             # an image from the agent workspace (only there, only pictures), so LM Chat can show it to a vision model
             from urllib.parse import unquote
@@ -755,6 +791,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 import comfy_tools
                 return self._send(200, comfy_tools.flux_models())
+            except Exception as e:
+                return self._send(500, {"ready": False, "error": str(e)})
+        if self.path == "/live2d/status":
+            try:
+                import comfy_tools
+                return self._send(200, comfy_tools.live2d_status())
             except Exception as e:
                 return self._send(500, {"ready": False, "error": str(e)})
         if self.path == "/gpu":
@@ -1117,6 +1159,225 @@ class Handler(BaseHTTPRequestHandler):
                     "grid_rel": grid_rel,
                     "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
                     "prompt": prompt, **meta,
+                })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/live2d/create":
+            try:
+                import time, urllib.parse, comfy_tools, creative_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 200000 else b"{}")
+                count = max(1, min(5, int(req.get("count") or 1)))
+                prompt = str(req.get("prompt") or "").strip()
+                auto_design = bool(req.get("auto_design")) or (not prompt) or (count > 1)
+                res_px = int(req.get("resolution") or 896)
+                steps = int(req.get("steps") or 20)
+                lora = str(req.get("lora") or "")
+                theme_hints = req.get("themes") if isinstance(req.get("themes"), list) else []
+                creative_tools._ensure_comfy()
+                created = []
+                ws_root = _ws_path(".")
+                for i in range(count):
+                    stamp = int(time.time() * 1000)
+                    od = _ws_path(f"live2d/rigged_{stamp}_{i}")
+                    od.mkdir(parents=True, exist_ok=True)
+                    sd = req.get("seed")
+                    sd = (int(sd) + i * 101) if sd not in (None, "") else None
+                    hint = str(theme_hints[i]) if i < len(theme_hints) else str(req.get("theme") or "")
+                    r = comfy_tools.live2d_create_character(
+                        prompt=(prompt if (count == 1 and prompt) else ""),
+                        name=(str(req.get("name") or "") if count == 1 else ""),
+                        tagline=(str(req.get("tagline") or "") if count == 1 else ""),
+                        auto_design=auto_design,
+                        theme_hint=hint,
+                        resolution=res_px,
+                        steps=steps,
+                        seed=sd,
+                        lora=lora,
+                        out_dir=od,
+                    )
+                    sheet_rel = Path(r["sheet_path"]).relative_to(ws_root).as_posix()
+                    base_rel = Path(r["base_path"]).relative_to(ws_root).as_posix()
+                    created.append({
+                        "id": r["id"],
+                        "name": r["name"],
+                        "tagline": r["tagline"],
+                        "personality": r["personality"],
+                        "accent": r["accent"],
+                        "designed_by": r["designed_by"],
+                        "prompt": r["prompt"],
+                        "piece_count": r["piece_count"],
+                        "pieces": r["pieces"],
+                        "anchors": r["anchors"],
+                        "seed": r["seed"],
+                        "secs": r["secs"],
+                        "entry": r["entry"],
+                        "rig_url": "/mascot/" + r["entry"]["rig"],
+                        "psd_url": "/mascot/" + r["entry"]["psd"],
+                        "skeleton_url": "/mascot/" + r["entry"]["skeleton"],
+                        "sheet_rel": sheet_rel,
+                        "sheet_url": f"/ws-image?path={urllib.parse.quote(sheet_rel)}",
+                        "base_rel": base_rel,
+                        "base_url": f"/ws-image?path={urllib.parse.quote(base_rel)}",
+                    })
+                return self._send(200, {
+                    "ok": True,
+                    "count": len(created),
+                    "review_url": "/mascot/review.html",
+                    "characters": created,
+                })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/live2d/psd":
+            try:
+                import base64, time, urllib.parse, comfy_tools, creative_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 30_000_000:
+                    return self._send(413, {"ok": False, "error": "Live2D payload too large"})
+                req = json.loads(self.rfile.read(n))
+                prompt = str(req.get("prompt") or "").strip()
+                stamp = int(time.time() * 1000)
+                od = _ws_path(f"live2d/char_{stamp}")
+                od.mkdir(parents=True, exist_ok=True)
+                img_path = None
+                raw_img = str(req.get("image") or "").strip()
+                if not raw_img and req.get("images"):
+                    raw_img = str((req.get("images") or [""])[0] or "").strip()
+                if raw_img.startswith("data:image/"):
+                    hdr, b64 = raw_img.split(",", 1)
+                    ext = ".png" if "png" in hdr else (".webp" if "webp" in hdr else ".jpg")
+                    ip = od / f"input_{stamp}{ext}"
+                    ip.write_bytes(base64.b64decode(b64))
+                    img_path = str(ip)
+                elif raw_img:
+                    ip = _ws_path(raw_img)
+                    if ip.is_file():
+                        img_path = str(ip)
+                if not prompt and not img_path:
+                    return self._send(400, {"ok": False, "error": "Provide a prompt or attach an illustration"})
+                res_px = int(req.get("resolution") or 1024)
+                steps = int(req.get("steps") or 25)
+                seed = req.get("seed")
+                seed = int(seed) if seed not in (None, "") else None
+                lora = str(req.get("lora") or "")
+                creative_tools._ensure_comfy()
+                res = comfy_tools.live2d_character_psd(
+                    prompt=prompt, image=img_path, out_dir=od,
+                    resolution=res_px, steps=steps, seed=seed, lora=lora,
+                    cubism_naming=bool(req.get("cubism_naming", True)),
+                    group_offload=bool(req.get("group_offload", False)),
+                )
+                ws_root = _ws_path(".")
+                psd_rel = Path(res["psd_path"]).relative_to(ws_root).as_posix()
+                sheet_rel = Path(res["sheet_path"]).relative_to(ws_root).as_posix()
+                comp_rel = Path(res["composite_path"]).relative_to(ws_root).as_posix()
+                base_rel = Path(res["base_path"]).relative_to(ws_root).as_posix()
+                return self._send(200, {
+                    "ok": True,
+                    "prompt": prompt,
+                    "psd_rel": psd_rel,
+                    "psd_url": f"/ws-download?path={urllib.parse.quote(psd_rel)}",
+                    "sheet_rel": sheet_rel,
+                    "sheet_url": f"/ws-image?path={urllib.parse.quote(sheet_rel)}",
+                    "composite_rel": comp_rel,
+                    "composite_url": f"/ws-image?path={urllib.parse.quote(comp_rel)}",
+                    "base_rel": base_rel,
+                    "base_url": f"/ws-image?path={urllib.parse.quote(base_rel)}",
+                    "layer_count": res["layer_count"],
+                    "layers": res["layers"],
+                    "width": res["width"],
+                    "height": res["height"],
+                    "seed": res["seed"],
+                    "secs": res["secs"],
+                })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/live2d/expressions":
+            try:
+                import base64, time, urllib.parse, comfy_tools, creative_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 30_000_000:
+                    return self._send(413, {"ok": False, "error": "Payload too large"})
+                req = json.loads(self.rfile.read(n))
+                stamp = int(time.time() * 1000)
+                od = _ws_path(f"live2d/expr_{stamp}")
+                od.mkdir(parents=True, exist_ok=True)
+                raw_img = str(req.get("image") or "").strip()
+                if not raw_img and req.get("images"):
+                    raw_img = str((req.get("images") or [""])[0] or "").strip()
+                if raw_img.startswith("data:image/"):
+                    hdr, b64 = raw_img.split(",", 1)
+                    ext = ".png" if "png" in hdr else ".jpg"
+                    ip = od / f"base_{stamp}{ext}"
+                    ip.write_bytes(base64.b64decode(b64))
+                    base_path = str(ip)
+                elif raw_img:
+                    ip = _ws_path(raw_img)
+                    if not ip.is_file():
+                        return self._send(404, {"ok": False, "error": "Base image not found"})
+                    base_path = str(ip)
+                else:
+                    return self._send(400, {"ok": False, "error": "Provide a base character image"})
+                exprs = req.get("expressions")
+                if isinstance(exprs, str):
+                    exprs = [x.strip() for x in exprs.split(",") if x.strip()]
+                seed = req.get("seed")
+                seed = int(seed) if seed not in (None, "") else None
+                creative_tools._ensure_comfy()
+                res = comfy_tools.live2d_expressions(
+                    base_path, expressions=exprs, out_dir=od, seed=seed,
+                    lora=str(req.get("lora") or ""), best_of=int(req.get("best_of") or 1),
+                )
+                ws_root = _ws_path(".")
+                sheet_rel = Path(res["sheet_path"]).relative_to(ws_root).as_posix()
+                return self._send(200, {
+                    "ok": True,
+                    "sheet_rel": sheet_rel,
+                    "sheet_url": f"/ws-image?path={urllib.parse.quote(sheet_rel)}",
+                    "expressions": [
+                        {"expression": e["expression"], "rel": Path(e["path"]).relative_to(ws_root).as_posix(),
+                         "url": f"/ws-image?path={urllib.parse.quote(Path(e['path']).relative_to(ws_root).as_posix())}"}
+                        for e in res["expressions"]
+                    ],
+                    "secs": res["secs"],
+                })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/live2d/outfit":
+            try:
+                import time, urllib.parse, comfy_tools, creative_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 200000 else b"{}")
+                prompt = str(req.get("prompt") or "").strip()
+                name = str(req.get("name") or req.get("outfit_id") or "").strip()
+                if not prompt:
+                    return self._send(400, {"ok": False, "error": "Provide an outfit style prompt"})
+                if not name:
+                    name = f"custom-{int(time.time()) % 10000}"
+                od = _ws_path("live2d/outfits")
+                od.mkdir(parents=True, exist_ok=True)
+                seed = req.get("seed")
+                seed = int(seed) if seed not in (None, "") else None
+                creative_tools._ensure_comfy()
+                res = comfy_tools.live2d_mascot_outfit(
+                    prompt=prompt, outfit_id=name, label=str(req.get("label") or name),
+                    mascot=str(req.get("mascot") or "haru"),
+                    color=str(req.get("color") or ""),
+                    seed=seed, lora=str(req.get("lora") or ""),
+                    edge_preserve=float(req.get("edge_preserve", 0.25)),
+                    include_scarf=bool(req.get("include_scarf", True)),
+                    out_dir=od,
+                )
+                ws_root = _ws_path(".")
+                cmp_rel = Path(res["compare_path"]).relative_to(ws_root).as_posix() if res.get("compare_path") else None
+                return self._send(200, {
+                    "ok": True,
+                    "outfit": res["outfit"],
+                    "compare_rel": cmp_rel,
+                    "compare_url": (f"/ws-image?path={urllib.parse.quote(cmp_rel)}" if cmp_rel else None),
+                    "mascot": res["mascot"],
+                    "seed": res["seed"],
+                    "secs": res["secs"],
                 })
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})

@@ -213,13 +213,18 @@
       const b = this.rig.bounds || { x0: 0, y0: 0, x1: 1024, y1: 1024 };
       const fw = Math.max(100, b.x1 - b.x0);
       const fh = Math.max(100, b.y1 - b.y0);
-      // Fit upper body nicely like Haru (eyes near upper third, full shoulders visible)
-      const s = Math.min((canvasW * 1.18) / fw, (canvasH * 1.06) / fh);
+      // Keep generous headroom (~8% top margin) so hair crowns, fox ears, headwear, and breathing never clip
+      const topPad = Math.round(canvasH * 0.08);
+      const availH = canvasH - topPad;
+      const s = Math.min((canvasW * 0.95) / fw, (availH * 0.98) / fh);
       this._baseScale = s;
       this.scale.set(s);
       const cx = (b.x0 + b.x1) * 0.5;
       this._baseX = canvasW * 0.5 - cx * s;
-      this._baseY = canvasH - b.y1 * s + Math.max(0, (canvasH - fh * s) * 0.15);
+      // Stand at the bottom of the canvas, but guarantee top of head/ears stays >= topPad
+      const bottomAlignedY = canvasH - b.y1 * s;
+      const minTopY = topPad - b.y0 * s;
+      this._baseY = Math.max(minTopY, bottomAlignedY);
       this.x = this._baseX;
       this.y = this._baseY;
     }

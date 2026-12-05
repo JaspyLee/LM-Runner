@@ -740,7 +740,6 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     <button class="icon" id="theme" title="Light / dark">◐</button>
     <button class="icon" id="settings" title="Settings">⚙</button>
     <button class="icon" id="pwaReload" title="Reload app" aria-label="Reload app" onclick="location.replace(location.pathname+'?r='+Date.now())">↻</button>
-    <button class="icon" id="signOut" title="Sign out" hidden>⎋</button>
   </div>
   <div id="docLiveBadge"><span>◉ Live inference</span><button type="button" class="pill" id="docPullLive" style="margin-left:auto;padding:2px 8px;font-size:11px" title="Copy latest assistant reply into the Doc Editor">→ Pull to Doc</button></div>
   <div id="scroll"><div id="msgs"></div></div>
@@ -1933,7 +1932,7 @@ async function answer() {
       const mCueNote =
         `You have a live animated 2D mascot (${charName()}) beside the chat. When a moment calls for flair, celebration, surprise, humor, or drama, you may include a stage-direction tag in your reply (hidden from the user and performed live on screen): ` +
         `[POSE:hero_landing], [POSE:power_up], [POSE:victory], [POSE:salute], [POSE:dramatic_reveal], [POSE:float_magic], [POSE:spin_flourish], [POSE:bow], [POSE:battle_ready], or [POSE:shy_fidget] — ` +
-        `OR choreograph a brand-new unique animation inline with [ANIM:{"name":"Short Name","icon":"⚡","duration":2.5,"fx":"sparkles|aura|shockwave|speedlines|lightning|runes|hearts","fxColor":"#19e6ff","keyframes":[{"t":0,"y":0,"rot":0},{"t":0.45,"y":-65,"rot":-10,"scale":1.08,"armL":-1.2,"armR":1.4,"smile":0.9,"wind":2.2},{"t":1,"y":0,"rot":0}]}]. ` +
+        `OR choreograph a brand-new unique animation inline with [ANIM:{"name":"Short Name","icon":"⚡","duration":2.5,"fx":"sparkles|aura|shockwave|speedlines|lightning|runes|hearts","fxColor":"#19e6ff","keyframes":[{"t":0,"y":0,"rot":0},{"t":0.45,"y":-65,"rot":-10,"scale":1.08,"armL":0.8,"armR":1.1,"elbowL":1.1,"elbowR":1.4,"wristR":0.4,"smile":0.9,"wind":2.2},{"t":1,"y":0,"rot":0}]}]. ` +
         `Use poses and custom animations naturally when they fit (especially if asked to strike a pose or animate), without overusing them on mundane replies.`;
       if (convo[0] && convo[0].role === 'system') convo[0] = { role: 'system', content: convo[0].content + '\n\n' + mCueNote };
       else convo.unshift({ role: 'system', content: mCueNote });
@@ -2926,7 +2925,7 @@ if ($('sideClose')) $('sideClose').onclick = () => document.body.classList.add('
 if ($('sideScrim')) $('sideScrim').onclick = () => document.body.classList.add('noside');
 $('main').addEventListener('click', e => { const ov = innerWidth <= 760 || document.documentElement.hasAttribute('data-duo-cover') || (document.body.classList.contains('doc-open') && (innerWidth <= 1120 || document.body.classList.contains('doc-expanded'))); if (ov && !document.body.classList.contains('noside') && !e.target.closest('#toggleSide')) document.body.classList.add('noside'); });
 if (location.search && /[?&]r=\d+/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch { } }
-$('signOut').onclick = async () => { try { await fetch('/auth/logout', { method: 'POST' }); } catch { } location.replace('/'); };
+async function doSignOut() { try { await fetch('/auth/logout', { method: 'POST' }); } catch { } location.replace('/'); }
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isIOS) $('attachDir').hidden = true;
 $('newChat').onclick = () => { if (!ctrl) newChat(); };
@@ -3512,7 +3511,7 @@ $('dlg').addEventListener('close', () => { clearInterval(hubPollTimer); hubPollT
 $('pwShow').onchange = () => { const t = $('pwShow').checked ? 'text' : 'password'; $('pwCur').type = t; $('pwNew').type = t; $('pwConf').type = t; };
 $('pwSave').onclick = () => updateWebPasscode(false);
 $('pwGen').onclick = () => updateWebPasscode(true);
-$('profSignOut').onclick = () => $('signOut').click();
+$('profSignOut').onclick = () => doSignOut();
 $('profClose').onclick = () => $('dlg').close();
 $('settings').onclick = () => { $('sys').value = cfg.sys; $('temp').value = cfg.temp; $('maxtok').value = cfg.maxtok; $('searchBudget').value = cfg.searchBudget || 12; $('reasonEffort').value = cfg.reasonEffort || 'medium'; $('loopGuard').checked = cfg.loopGuard !== false; $('safeAutoOpt').checked = cfg.safeAutoCode !== false; $('api').value = cfg.api; $('pwCur').value = ''; $('pwNew').value = ''; $('pwConf').value = ''; $('pwShow').checked = false; $('pwCur').type = $('pwNew').type = $('pwConf').type = 'password'; dlgTab('gen'); $('dlg').showModal(); };
 $('dlgCancel').onclick = () => $('dlg').close();
@@ -3872,7 +3871,7 @@ for (const b of $('vramSeg').querySelectorAll('button')) b.onclick = () => setVr
 // one-off recolour of her textures through a hair mask; hats and accessories are small vector images pinned to
 // her eyes, ears and head each frame (a few arithmetic steps), so they cost nothing measurable.
 const MASCOT = BR + '/mascot/';
-const MV = '?v=41';      // version tag on her files: raise it whenever they change, so browsers do not keep an old copy
+const MV = '?v=42';      // version tag on her files: raise it whenever they change, so browsers do not keep an old copy
 const OUTFITS = [['office', 'Office', '#3d4250'], ['cardigan', 'Cardigan', '#cbbd9f'], ['school', 'School uniform', '#22306a'], ['neon-runner', 'Neon Runner', '#19e6ff'],
   ['sakura', 'Sakura', '#d9a7b6'], ['crimson-noir', 'Crimson Noir', '#8e1f35'], ['arctic', 'Arctic', '#e6edf3'], ['emerald', 'Emerald', '#1f7a52'], ['lofi', 'Lofi knit', '#7e9068'],
   // The second Haru model (live2d.com sample "Haru": long twin tails, white dress): [id, name, colour, model, recolour]
@@ -5411,7 +5410,7 @@ newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => {
   if (IS_WEB) {
     try {
       const me = await (await fetch('/auth/me', { signal: AbortSignal.timeout(3000) })).json();
-      if (me && me.remote) { isRemote = true; $('signOut').hidden = false; agentShow(); }
+      if (me && me.remote) { isRemote = true; agentShow(); }
     } catch { }
   }
   try {

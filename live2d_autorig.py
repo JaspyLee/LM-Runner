@@ -340,6 +340,10 @@ def _draw_skeleton_preview(
         ("head", "mouth", (255, 175, 90, 255), 2),
         ("neck", "arm_l", (255, 210, 90, 255), 3),
         ("neck", "arm_r", (255, 210, 90, 255), 3),
+        ("arm_l", "elbow_l", (255, 190, 60, 255), 3),
+        ("elbow_l", "wrist_l", (255, 145, 70, 255), 3),
+        ("arm_r", "elbow_r", (255, 190, 60, 255), 3),
+        ("elbow_r", "wrist_r", (255, 145, 70, 255), 3),
         ("body", "tail", (255, 120, 200, 255), 2),
         ("neck", "wings", (255, 120, 200, 255), 2),
     ]
@@ -367,6 +371,10 @@ def _draw_skeleton_preview(
         "mouth": (255, 175, 90, 255),
         "arm_l": (255, 210, 90, 255),
         "arm_r": (255, 210, 90, 255),
+        "elbow_l": (255, 165, 65, 255),
+        "elbow_r": (255, 165, 65, 255),
+        "wrist_l": (255, 125, 95, 255),
+        "wrist_r": (255, 125, 95, 255),
         "tail": (255, 120, 200, 255),
         "wings": (255, 120, 200, 255),
     }
@@ -479,6 +487,81 @@ def _carve_collar_opening(
                 a_arr[ti] = int(a_arr[ti] * (255 - c_val) // 255)
     a_new = Image.frombytes("L", (tw, th), bytes(a_arr))
     Image.merge("RGBA", (r_ch, g_ch, b_ch, a_new)).save(top_path)
+
+
+def _extract_arm_chain(arm_png: Path, arm_piece: dict[str, Any], side: str, body_x: float) -> dict[str, Any]:
+    """Extract an anatomical 3-bone arm spine (Shoulder -> Elbow -> Wrist -> Hand) directly from the arm RGBA alpha mask
+    using pure PIL so Rig2D can drive smooth, pinch-free PIXI.SimpleMesh skeletal skinning."""
+    im = Image.open(arm_png).convert("RGBA")
+    w, h = im.size
+    ab = im.split()[3].tobytes()
+    ox, oy = int(arm_piece["x"]), int(arm_piece["y"])
+
+    row_stats: dict[int, tuple[float, int, int, int]] = {}
+    for yy in range(h):
+        row = ab[yy * w : (yy + 1) * w]
+        xmin, xmax, sx, cnt = w, -1, 0, 0
+        for xx in range(w):
+            if row[xx] > 90:
+                if xx < xmin:
+                    xmin = xx
+                if xx > xmax:
+                    xmax = xx
+                sx += xx
+                cnt += 1
+        if cnt >= 4:
+            row_stats[yy] = (sx / cnt, xmin, xmax, xmax - xmin + 1)
+
+    if len(row_stats) < 16:
+        ax0, ay0, ax1, ay1 = arm_piece["bbox"]
+        ah = max(40, ay1 - ay0)
+        cx = (ax0 + ax1) * 0.5
+        sx = ax0 + (ax1 - ax0) * (0.25 if abs(ax0 - body_x) < abs(ax1 - body_x) else 0.75)
+        return {
+            "side": side,
+            "shoulder": {"x": round(sx, 1), "y": round(ay0 + ah * 0.12, 1)},
+            "elbow":    {"x": round(cx, 1), "y": round(ay0 + ah * 0.48, 1)},
+            "wrist":    {"x": round(cx, 1), "y": round(ay0 + ah * 0.78, 1)},
+            "hand":     {"x": round(cx, 1), "y": round(ay1 - ah * 0.06, 1)},
+        }
+
+    ys = sorted(row_stats.keys())
+    y_top, y_bot = ys[0], ys[-1]
+    span = max(24, y_bot - y_top)
+
+    def _avg_center(y_target: int, half_win: int = 5) -> float:
+        vals = [row_stats[y][0] for y in range(y_target - half_win, y_target + half_win + 1) if y in row_stats]
+        return (sum(vals) / len(vals)) if vals else (w * 0.5)
+
+    # Shoulder: ~11% down from top cap, nudged slightly inward toward torso for natural socket pivot
+    sh_y = y_top + int(span * 0.11)
+    sh_cx = _avg_center(sh_y, 6)
+    inward = -1.0 if (ox + sh_cx) > body_x else 1.0
+    sh_x = sh_cx + inward * min(18.0, w * 0.12)
+
+    # Elbow: anatomical bend point ~46% down (refined gently by narrowest sleeve crease in 40%..54%)
+    el_lo, el_hi = y_top + int(span * 0.40), y_top + int(span * 0.54)
+    el_cands = [(y, row_stats[y][3]) for y in range(el_lo, el_hi + 1) if y in row_stats]
+    el_y = min(el_cands, key=lambda t: t[1])[0] if el_cands else (y_top + int(span * 0.46))
+    el_x = _avg_center(el_y, 6)
+
+    # Wrist: narrowest cuff/wrist pinch in 70%..85% (right above where palm/fingers widen)
+    wr_lo, wr_hi = y_top + int(span * 0.70), y_top + int(span * 0.85)
+    wr_cands = [(y, row_stats[y][3]) for y in range(wr_lo, wr_hi + 1) if y in row_stats]
+    wr_y = min(wr_cands, key=lambda t: t[1])[0] if wr_cands else (y_top + int(span * 0.78))
+    wr_x = _avg_center(wr_y, 5)
+
+    # Hand tip: ~94% down
+    hd_y = y_top + int(span * 0.94)
+    hd_x = _avg_center(hd_y, 5)
+
+    return {
+        "side": side,
+        "shoulder": {"x": round(ox + sh_x, 1), "y": round(oy + sh_y, 1)},
+        "elbow":    {"x": round(ox + el_x, 1), "y": round(oy + el_y, 1)},
+        "wrist":    {"x": round(ox + wr_x, 1), "y": round(oy + wr_y, 1)},
+        "hand":     {"x": round(ox + hd_x, 1), "y": round(oy + hd_y, 1)},
+    }
 
 
 def list_custom_chars() -> list[dict[str, Any]]:
@@ -692,10 +775,12 @@ def build_rig(
     for side in ("l", "r"):
         ap = _first(f"arm_{side}")
         if ap:
-            ax0, ay0, ax1, ay1 = ap["bbox"]
-            # Shoulder is top-inner corner closest to body_x
-            sx = ax0 if abs(ax0 - body_x) < abs(ax1 - body_x) else ax1
-            anchors[f"arm_{side}"] = {"x": round(sx, 1), "y": round(ay0 + (ay1 - ay0) * 0.15, 1)}
+            arm_png = pieces_dst / Path(ap["file"]).name
+            chain = _extract_arm_chain(arm_png, ap, side, body_x)
+            ap["arm_chain"] = chain
+            anchors[f"arm_{side}"] = chain["shoulder"]
+            anchors[f"elbow_{side}"] = chain["elbow"]
+            anchors[f"wrist_{side}"] = chain["wrist"]
     for opt in ("tail", "wings"):
         op = _first(opt)
         if op:

@@ -1188,7 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
                     "Return ONLY compact valid JSON (no markdown, no explanation) with keys: name (2-4 words), icon (1 emoji), duration (2.0..3.6), "
                     "fx (sparkles|aura|shockwave|speedlines|lightning|runes|hearts), fxColor (#RRGGBB), keyframes (4 to 5 compact objects from t=0 to t=1). "
                     "Use ONLY non-zero keys from: t, x, y (-120..50, negative=jump), rot (-360..360), scale (0.85..1.25), scaleX (-1..1), scaleY (0.85..1.15), "
-                    "headX, headY, headZ (-30..30), armL, armR (-1.8..1.8), eyeOpen (0.1..1.25), smile, wink, blush, mouthOpen (0..1), brow, mouthForm (-1..1), wind (-3..3), shake (0..12). "
+                    "headX, headY, headZ (-30..30), armL, armR (-0.5..1.5, positive=raise outward), elbowL, elbowR (0..1.8, positive=bend forearm inward/up), wristL, wristR (-0.8..0.8), eyeOpen (0.1..1.25), smile, wink, blush, mouthOpen (0..1), brow, mouthForm (-1..1), wind (-3..3), shake (0..12). "
                     "Keep keyframes compact (omit unchanged 0 fields) and stop immediately after }."
                 )
                 usr_msg = f"Character: {char_name} ({tagline or 'anime mascot'}, accent {accent}). Direction: {idea}."

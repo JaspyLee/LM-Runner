@@ -64,8 +64,8 @@
   </div>
 </div>
 <script src="/mascot/pixi.min.js"></script>
-<script src="/mascot/hero-poses.js?v=41"></script>
-<script src="/mascot/rig2d.js?v=41"></script>
+<script src="/mascot/hero-poses.js?v=42"></script>
+<script src="/mascot/rig2d.js?v=42"></script>
 <script>
 const $ = id => document.getElementById(id);
 const cards = [];
@@ -145,6 +145,7 @@ async function mountCard(ch) {
     ctrls.append(b); return b;
   };
   mkBtn('😉 Blink', () => model.triggerBlink());
+  mkBtn('👋 Wave', () => model.motion('Wave'));
   mkBtn('🗣 Talk', b => { talking = !talking; b.classList.toggle('on', talking); });
   mkBtn('😊 Happy', b => { const on = model._expName !== 'happy'; model.expression(on ? 'happy' : null); syncExpBtns(b, on); });
   mkBtn('😮 Surprised', b => { const on = model._expName !== 'surprised'; model.expression(on ? 'surprised' : null); syncExpBtns(b, on); });
@@ -152,7 +153,7 @@ async function mountCard(ch) {
   mkBtn('✨ Bounce', () => model.motion('TapBody'));
   const skBtn = mkBtn('🦴 Bones', b => { const on = !model._showSkeleton; model.setSkeletonVisible(on); b.classList.toggle('on', on); });
 
-  const expBtns = Array.from(ctrls.querySelectorAll('button')).slice(2, 5);
+  const expBtns = Array.from(ctrls.querySelectorAll('button')).slice(3, 6);
   function syncExpBtns(active, on) { expBtns.forEach(x => x.classList.toggle('on', on && x === active)); }
 
   // Hero poses + LLM live unique animation choreographer

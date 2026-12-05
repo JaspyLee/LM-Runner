@@ -16,7 +16,93 @@
     ParamBrowLForm: 0, ParamBrowRForm: 0,
     ParamMouthOpenY: 0, ParamMouthForm: 0,
     ParamBreath: 0, ParamCheek: 0, ParamTere: 0,
+    ParamArmL: 0, ParamArmR: 0,
+    ParamElbowL: 0, ParamElbowR: 0,
+    ParamWristL: 0, ParamWristR: 0,
   };
+
+  function smoothstep(u) {
+    const c = Math.max(0, Math.min(1, u));
+    return c * c * (3 - 2 * c);
+  }
+
+  // Build a 6x18 subdivided PIXI.SimpleMesh with precomputed spine projections for pinch-free 3-bone arm bending
+  function buildArmMesh(tex, p, chain) {
+    const COLS = 6, ROWS = 18;
+    const verts = new Float32Array((COLS + 1) * (ROWS + 1) * 2);
+    const uvs = new Float32Array((COLS + 1) * (ROWS + 1) * 2);
+    const indices = new Uint16Array(COLS * ROWS * 6);
+
+    const S = chain.shoulder, E = chain.elbow, W = chain.wrist, H = chain.hand;
+    const dSE = Math.hypot(E.x - S.x, E.y - S.y) || 1;
+    const dEW = Math.hypot(W.x - E.x, W.y - E.y) || 1;
+    const dWH = Math.hypot(H.x - W.x, H.y - W.y) || 1;
+    const totalL = dSE + dEW + dWH;
+    const sE = dSE / totalL;
+    const sW = (dSE + dEW) / totalL;
+
+    const uSE = { x: (E.x - S.x) / dSE, y: (E.y - S.y) / dSE };
+    const uEW = { x: (W.x - E.x) / dEW, y: (W.y - E.y) / dEW };
+    const uWH = { x: (H.x - W.x) / dWH, y: (H.y - W.y) / dWH };
+    const nSE = { x: -uSE.y, y: uSE.x };
+    const nEW = { x: -uEW.y, y: uEW.x };
+    const nWH = { x: -uWH.y, y: uWH.x };
+
+    const metaVerts = [];
+    let vi = 0;
+    for (let r = 0; r <= ROWS; r++) {
+      const v = r / ROWS;
+      const py = p.y + v * p.h;
+      for (let c = 0; c <= COLS; c++) {
+        const u = c / COLS;
+        const px = p.x + u * p.w;
+        verts[vi * 2] = px;
+        verts[vi * 2 + 1] = py;
+        uvs[vi * 2] = u;
+        uvs[vi * 2 + 1] = v;
+
+        // Project rest vertex onto the 3-segment arm spine (shoulder->elbow->wrist->hand)
+        const t0 = (px - S.x) * uSE.x + (py - S.y) * uSE.y;
+        const t1 = (px - E.x) * uEW.x + (py - E.y) * uEW.y;
+        const t2 = (px - W.x) * uWH.x + (py - W.y) * uWH.y;
+        let s, perp;
+        if (t0 <= dSE) {
+          s = t0 / totalL;
+          perp = (px - S.x) * nSE.x + (py - S.y) * nSE.y;
+        } else if (t1 <= dEW) {
+          s = (dSE + t1) / totalL;
+          perp = (px - E.x) * nEW.x + (py - E.y) * nEW.y;
+        } else {
+          s = (dSE + dEW + t2) / totalL;
+          perp = (px - W.x) * nWH.x + (py - W.y) * nWH.y;
+        }
+        // Smooth transition weights for elbow & wrist bending (wide enough for smooth curved anime sleeves!)
+        const wEl = smoothstep((s - (sE - 0.13)) / 0.26);
+        const wWr = smoothstep((s - (sW - 0.08)) / 0.16);
+        metaVerts.push({ s, perp, wEl, wWr });
+        vi++;
+      }
+    }
+
+    let ii = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const a = r * (COLS + 1) + c;
+        const b = a + 1;
+        const d = a + (COLS + 1);
+        const e = d + 1;
+        indices[ii++] = a; indices[ii++] = b; indices[ii++] = d;
+        indices[ii++] = b; indices[ii++] = e; indices[ii++] = d;
+      }
+    }
+
+    const mesh = new PIXI.SimpleMesh(tex, verts, uvs, indices);
+    return {
+      mesh,
+      metaVerts,
+      chain: { S, E, W, H, dSE, dEW, dWH, totalL, sE, sW, uSE, uEW, uWH, side: chain.side },
+    };
+  }
 
   class Spring1D {
     constructor(stiffness = 100, damping = 9) {
@@ -114,9 +200,16 @@
       this.addChild(this._layerContainer);
 
       this._pieces = [];
+      this._armMeshes = [];
       for (const p of (rig.pieces || [])) {
         const tex = textures[p.file];
         if (!tex) continue;
+        if (p.arm_chain && PIXI.SimpleMesh) {
+          const am = buildArmMesh(tex, p, p.arm_chain);
+          this._layerContainer.addChild(am.mesh);
+          this._armMeshes.push({ meta: p, arm: am });
+          continue;
+        }
         const sp = new PIXI.Sprite(tex);
         // Set sprite pivot at its own local center for crisp rotation/scale without clipping
         sp.anchor.set(0.5, 0.5);
@@ -127,6 +220,7 @@
         this._layerContainer.addChild(sp);
         this._pieces.push({ meta: p, sprite: sp, baseX, baseY });
       }
+      this._armJointsWorld = {};
 
       // Soft procedural blush overlay positioned under the detected eyes
       this._blushG = new PIXI.Graphics();
@@ -139,8 +233,9 @@
       this._blushG.drawEllipse(eyeR.x, eyeR.y + (eyeR.h || 24) * 0.95, bw, bh);
       this._blushG.endFill();
       // Insert blush right after Face_Skin if present
-      const faceIdx = this._pieces.findIndex(x => x.meta.role === 'face');
-      this._layerContainer.addChildAt(this._blushG, faceIdx >= 0 ? faceIdx + 1 : this._layerContainer.children.length);
+      const faceSprite = this._pieces.find(x => x.meta.role === 'face');
+      const faceChildIdx = faceSprite ? this._layerContainer.getChildIndex(faceSprite.sprite) : -1;
+      this._layerContainer.addChildAt(this._blushG, faceChildIdx >= 0 ? faceChildIdx + 1 : this._layerContainer.children.length);
 
       // Optional live animated skeleton overlay for inspection
       this._skelG = new PIXI.Graphics();
@@ -192,7 +287,8 @@
 
     motion(group) {
       this._motionKind = group || 'TapBody';
-      this._motionTimer = 0.85;
+      this._motionDur = (group === 'Wave' || group === 'Happy' || group === 'Excited') ? 1.55 : 1.05;
+      this._motionTimer = this._motionDur;
     }
 
     playPose(poseOrSpec) {
@@ -240,7 +336,7 @@
       const fc = this.internalModel.focusController;
       fc.update(dt);
 
-      // Natural organic idle sway & breathing
+      // Natural organic idle sway, breathing, and living articulated arm idle poise
       const t = this._time;
       const breath = 0.5 + 0.5 * Math.sin(t * 1.85);
       this._params.ParamBreath = breath;
@@ -251,6 +347,13 @@
       this._params.ParamAngleZ = Math.sin(t * 0.52) * 3.0 + fc.x * fc.y * -14.0;
       this._params.ParamEyeBallX = fc.x * 0.95 + Math.sin(t * 0.41) * 0.12;
       this._params.ParamEyeBallY = fc.y * 0.85 + Math.cos(t * 0.37) * 0.08;
+      // Subtle living articulated arm idle breathing (4-7 deg shoulder + 8-14 deg soft elbow bend)
+      this._params.ParamArmL = 0.06 + Math.sin(t * 1.15) * 0.05 + breath * 0.04;
+      this._params.ParamArmR = 0.06 + Math.sin(t * 1.15 + 0.7) * 0.05 + breath * 0.04;
+      this._params.ParamElbowL = 0.16 + Math.sin(t * 1.15 - 0.5) * 0.09 + breath * 0.06;
+      this._params.ParamElbowR = 0.16 + Math.sin(t * 1.15 + 0.2) * 0.09 + breath * 0.06;
+      this._params.ParamWristL = Math.sin(t * 1.35) * 0.08;
+      this._params.ParamWristR = Math.cos(t * 1.35) * 0.08;
 
       // Automatic natural blink cycle (occasional double blink!)
       if (this._blinkPhase > 0) {
@@ -267,41 +370,70 @@
       this._params.ParamEyeLOpen = blinkOpen;
       this._params.ParamEyeROpen = blinkOpen;
 
-      // Tap / mood bounce motion impulse
+      // Tap / wave / mood bounce motion impulse with articulated arms!
       let bounceY = 0;
       if (this._motionTimer > 0) {
         this._motionTimer = Math.max(0, this._motionTimer - dt);
-        const p = 1 - this._motionTimer / 0.85;
-        const env = Math.sin(p * Math.PI) * Math.exp(-p * 2.2);
+        const dur = this._motionDur || 1.25;
+        const p = 1 - this._motionTimer / dur;
+        const env = Math.sin(p * Math.PI);
         if (this._motionKind === 'Shake' || this._motionKind === 'No') {
           this._params.ParamAngleX += Math.sin(p * Math.PI * 4) * 18 * (1 - p);
+          this._params.ParamElbowL += 0.55 * env;
+          this._params.ParamElbowR += 0.55 * env;
         } else if (this._motionKind === 'Nod') {
           this._params.ParamAngleY -= Math.sin(p * Math.PI * 2) * 16 * (1 - p);
+          this._params.ParamElbowR += 0.45 * env;
+        } else if (this._motionKind === 'Wave' || this._motionKind === 'Happy' || this._motionKind === 'Excited') {
+          // Cheerful articulated hand wave!
+          this._params.ParamArmR += 0.72 * env;
+          this._params.ParamElbowR += (1.18 + Math.sin(p * Math.PI * 6) * 0.22) * env;
+          this._params.ParamWristR += Math.sin(p * Math.PI * 6) * 0.48 * env;
+          this._params.ParamArmL += 0.18 * env;
+          this._params.ParamElbowL += 0.45 * env;
+          this._params.ParamAngleZ += Math.sin(p * Math.PI * 2) * 6 * env;
+        } else if (this._motionKind === 'Surprised') {
+          this._params.ParamArmL += 0.48 * env;
+          this._params.ParamArmR += 0.48 * env;
+          this._params.ParamElbowL += 1.22 * env;
+          this._params.ParamElbowR += 1.22 * env;
+          bounceY = -Math.sin(p * Math.PI) * 16;
         } else {
           bounceY = -Math.abs(Math.sin(p * Math.PI * 2)) * 18 * (1 - p);
           this._params.ParamAngleZ += Math.sin(p * Math.PI * 2) * 8 * env;
+          this._params.ParamArmR += 0.45 * env;
+          this._params.ParamElbowR += (0.85 + Math.sin(p * Math.PI * 4) * 0.2) * env;
+          this._params.ParamWristR += Math.sin(p * Math.PI * 4) * 0.35 * env;
         }
       }
 
-      // Named expression presets (used by Review Studio and LM Chat moods)
+      // Named expression presets (used by Review Studio and LM Chat moods — now with expressive articulated arm poses!)
       if (this._expName === 'happy') {
         this._params.ParamEyeLSmile = 0.85; this._params.ParamEyeRSmile = 0.85;
         this._params.ParamEyeLOpen *= 0.65; this._params.ParamEyeROpen *= 0.65;
         this._params.ParamMouthForm = 0.9; this._params.ParamMouthOpenY = Math.max(this._params.ParamMouthOpenY, 0.35);
         this._params.ParamBrowLY += 0.35; this._params.ParamBrowRY += 0.35;
         this._params.ParamCheek = 0.65;
+        this._params.ParamArmR += 0.38; this._params.ParamElbowR += 0.82 + Math.sin(t * 4.5) * 0.14;
+        this._params.ParamArmL += 0.22; this._params.ParamElbowL += 0.55;
       } else if (this._expName === 'surprised') {
         this._params.ParamEyeLOpen = 1.25; this._params.ParamEyeROpen = 1.25;
         this._params.ParamBrowLY += 0.9; this._params.ParamBrowRY += 0.9;
         this._params.ParamMouthOpenY = Math.max(this._params.ParamMouthOpenY, 0.72);
         this._params.ParamMouthForm = -0.5;
+        this._params.ParamArmL += 0.42; this._params.ParamArmR += 0.42;
+        this._params.ParamElbowL += 1.18; this._params.ParamElbowR += 1.18;
       } else if (this._expName === 'thinking') {
         this._params.ParamAngleZ += 9; this._params.ParamAngleX -= 8; this._params.ParamAngleY += 6;
         this._params.ParamEyeBallX = -0.6; this._params.ParamEyeBallY = 0.55;
         this._params.ParamBrowLY += 0.55; this._params.ParamBrowRY -= 0.3;
+        // Classic anime hand-to-chin thinking bend!
+        this._params.ParamArmR += 0.24; this._params.ParamElbowR += 1.48; this._params.ParamWristR -= 0.25;
+        this._params.ParamElbowL += 0.45;
       } else if (this._expName === 'blushing') {
         this._params.ParamCheek = 1.0; this._params.ParamEyeLSmile = 0.55; this._params.ParamEyeRSmile = 0.55;
         this._params.ParamAngleZ -= 6;
+        this._params.ParamElbowL += 0.95; this._params.ParamElbowR += 0.95;
       }
 
       // Evaluate active Hero Pose / Custom Keyframe Animation if playing
@@ -326,6 +458,12 @@
           this._params.ParamMouthOpenY = Math.max(this._params.ParamMouthOpenY, animF.mouthOpen);
           if (Math.abs(animF.mouthForm) > 0.01) this._params.ParamMouthForm = animF.mouthForm;
           this._params.ParamCheek = Math.max(this._params.ParamCheek, animF.blush);
+          this._params.ParamArmL = animF.armL;
+          this._params.ParamArmR = animF.armR;
+          this._params.ParamElbowL = animF.elbowL || 0;
+          this._params.ParamElbowR = animF.elbowR || 0;
+          this._params.ParamWristL = animF.wristL || 0;
+          this._params.ParamWristR = animF.wristR || 0;
         }
       }
       if (this._fxLayer) this._fxLayer.update(dt);
@@ -333,7 +471,18 @@
       // Fire LM Chat's beforeModelUpdate hook (lip-sync, moods, cursor follow, blush, thinking!)
       this.internalModel.emit('beforeModelUpdate');
 
-      // Apply computed parameters to the hierarchical piece rig
+      // Expressive talking hand gestures automatically driven when mouth is speaking (if no hero pose active)
+      if (!this._anim && this._params.ParamMouthOpenY > 0.12) {
+        const talkW = Math.min(1, this._params.ParamMouthOpenY * 1.4);
+        this._params.ParamArmL += (0.14 + 0.12 * Math.sin(t * 3.1)) * talkW;
+        this._params.ParamArmR += (0.14 + 0.12 * Math.cos(t * 2.8)) * talkW;
+        this._params.ParamElbowL += (0.48 + 0.24 * Math.sin(t * 3.6)) * talkW;
+        this._params.ParamElbowR += (0.48 + 0.24 * Math.cos(t * 3.2)) * talkW;
+        this._params.ParamWristL += 0.26 * Math.sin(t * 6.2) * talkW;
+        this._params.ParamWristR += 0.26 * Math.cos(t * 5.8) * talkW;
+      }
+
+      // Apply computed parameters to the hierarchical piece rig + articulated arm meshes
       this._applyRig(dt, bounceY, animF);
     }
 
@@ -512,6 +661,69 @@
         sp.scale.set(sx, sy);
       }
 
+      // Deform articulated 3-bone PIXI.SimpleMesh arms (Shoulder -> Elbow -> Wrist) with zero elbow pinching!
+      for (const entry of this._armMeshes) {
+        const ch = entry.arm.chain;
+        const isL = ch.side === 'l';
+        // Convention: positive arm = raise outward/up; positive elbow = bend inward/up toward chest & face
+        const shDelta = isL ? -(P.ParamArmL || 0) : (P.ParamArmR || 0);
+        const elDelta = isL ? (P.ParamElbowL || 0) : -(P.ParamElbowR || 0);
+        const wrDelta = isL ? -(P.ParamWristL || 0) : (P.ParamWristR || 0);
+
+        const [sx0, sy0] = rotPt(ch.S.x, ch.S.y, bodyP.x, bodyP.y, bodyAng);
+        const Sx = sx0 + bodyDx, Sy = sy0 + breathDy;
+
+        const a0 = bodyAng + shDelta;
+        const a1 = a0 + elDelta;
+        const a2 = a1 + wrDelta;
+
+        const rotVec = (vx, vy, ang) => {
+          const c = Math.cos(ang), s = Math.sin(ang);
+          return [vx * c - vy * s, vx * s + vy * c];
+        };
+
+        const [u0x, u0y] = rotVec(ch.uSE.x, ch.uSE.y, a0);
+        const [u1x, u1y] = rotVec(ch.uEW.x, ch.uEW.y, a1);
+        const [u2x, u2y] = rotVec(ch.uWH.x, ch.uWH.y, a2);
+
+        const Ex = Sx + u0x * ch.dSE, Ey = Sy + u0y * ch.dSE;
+        const Wx = Ex + u1x * ch.dEW, Wy = Ey + u1y * ch.dEW;
+        const Hx = Wx + u2x * ch.dWH, Hy = Wy + u2y * ch.dWH;
+        this._armJointsWorld[ch.side] = { Sx, Sy, Ex, Ey, Wx, Wy, Hx, Hy };
+
+        const buf = entry.arm.mesh.geometry.getBuffer('aVertexPosition');
+        const data = buf.data;
+        const mv = entry.arm.metaVerts;
+        for (let i = 0; i < mv.length; i++) {
+          const v = mv[i];
+          // Spine point along bent 3-bone chain (smoothly rounded across elbow & wrist!)
+          let px, py;
+          if (v.s <= ch.sE) {
+            const dist = v.s * ch.totalL;
+            px = Sx + u0x * dist;
+            py = Sy + u0y * dist;
+          } else if (v.s <= ch.sW) {
+            const dist = (v.s - ch.sE) * ch.totalL;
+            px = Ex + u1x * dist;
+            py = Ey + u1y * dist;
+          } else {
+            const dist = (v.s - ch.sW) * ch.totalL;
+            px = Wx + u2x * dist;
+            py = Wy + u2y * dist;
+          }
+          // Angle-preserving smooth normal rotation -> zero elbow volume collapse / candy-wrapper pinch!
+          const ang = a0 + v.wEl * elDelta + v.wWr * wrDelta;
+          const baseUx = ch.uSE.x * (1 - v.wEl) + ch.uEW.x * (v.wEl - v.wWr) + ch.uWH.x * v.wWr;
+          const baseUy = ch.uSE.y * (1 - v.wEl) + ch.uEW.y * (v.wEl - v.wWr) + ch.uWH.y * v.wWr;
+          const bLen = Math.hypot(baseUx, baseUy) || 1;
+          const [dux, duy] = rotVec(baseUx / bLen, baseUy / bLen, ang);
+          const nx = -duy, ny = dux;
+          data[i * 2] = px + nx * v.perp;
+          data[i * 2 + 1] = py + ny * v.perp;
+        }
+        buf.update();
+      }
+
       // Update blush position & intensity
       const blush = Math.max(0, Math.min(1, Math.max(P.ParamCheek, P.ParamTere)));
       this._blushG.alpha = blush * 0.85;
@@ -520,7 +732,7 @@
         this._blushG.y = (wny - neckP.y) - headAy * parallaxAmpY * 0.35;
       }
 
-      // Live animated skeleton HUD if toggled on
+      // Live animated skeleton HUD if toggled on (now shows live articulated Shoulder -> Elbow -> Wrist bones too!)
       if (this._showSkeleton) {
         const g = this._skelG;
         g.clear();
@@ -531,6 +743,22 @@
         g.moveTo(bodyP.x + bodyDx, bodyP.y + breathDy);
         g.lineTo(wnx, wny);
         g.lineTo(hx, hy);
+        // Draw articulated arm bone chains
+        for (const side of ['l', 'r']) {
+          const j = this._armJointsWorld[side];
+          if (!j) continue;
+          g.lineStyle(4, 0xffc857, 0.92);
+          g.moveTo(wnx, wny);
+          g.lineTo(j.Sx, j.Sy);
+          g.lineTo(j.Ex, j.Ey);
+          g.lineTo(j.Wx, j.Wy);
+          g.beginFill(0xffc857, 1);
+          g.drawCircle(j.Sx, j.Sy, 6);
+          g.drawCircle(j.Ex, j.Ey, 6);
+          g.beginFill(0xff8c57, 1);
+          g.drawCircle(j.Wx, j.Wy, 5);
+          g.endFill();
+        }
         g.beginFill(0x19e6ff, 1);
         g.drawCircle(bodyP.x + bodyDx, bodyP.y + breathDy, 8);
         g.drawCircle(wnx, wny, 7);

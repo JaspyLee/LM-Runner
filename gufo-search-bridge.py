@@ -577,6 +577,44 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(502, {"error": f"Could not inspect repo: {type(e).__name__}: {e}"})
         if parsed_req.path == "/hub/jobs":
             return self._send(200, {"jobs": runner_registry.list_jobs()})
+        if parsed_req.path == "/hub/tokens":
+            return self._send(200, runner_registry.token_status())
+        if parsed_req.path == "/hub/comfy-assets":
+            return self._send(200, {"assets": runner_registry.list_comfy_assets()})
+        if parsed_req.path == "/hub/civitai/search":
+            qs = parse_qs(parsed_req.query)
+            q = (qs.get("q") or [""])[0]
+            mtype = (qs.get("type") or ["ALL"])[0]
+            base = (qs.get("base") or [""])[0]
+            try:
+                return self._send(200, {"results": runner_registry.civitai_search(q, model_type=mtype, base_model=base)})
+            except Exception as e:
+                return self._send(502, {"error": f"Civitai search failed: {type(e).__name__}: {e}"})
+        if parsed_req.path == "/hub/civitai/model":
+            qs = parse_qs(parsed_req.query)
+            mid = (qs.get("id") or [""])[0]
+            try:
+                return self._send(200, runner_registry.civitai_model_versions(mid))
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(502, {"error": f"Could not inspect Civitai model: {type(e).__name__}: {e}"})
+        if parsed_req.path == "/hub/hf-image/search":
+            qs = parse_qs(parsed_req.query)
+            q = (qs.get("q") or [""])[0]
+            try:
+                return self._send(200, {"results": runner_registry.hf_image_search(q)})
+            except Exception as e:
+                return self._send(502, {"error": f"Hugging Face image search failed: {type(e).__name__}: {e}"})
+        if parsed_req.path == "/hub/hf-image/repo":
+            qs = parse_qs(parsed_req.query)
+            rid = (qs.get("id") or [""])[0]
+            try:
+                return self._send(200, runner_registry.hf_image_files(rid))
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(502, {"error": f"Could not inspect HF image repo: {type(e).__name__}: {e}"})
         if parsed_req.path == "/coder/status":
             with _CODER_LOCK:
                 jobs = [
@@ -823,6 +861,92 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200 if ok else 404, {"ok": ok})
             except Exception:
                 return self._send(400, {"error": "bad request"})
+        if self.path == "/hub/tokens":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "API tokens can only be updated from the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                st = runner_registry.save_token(req.get("provider") or "", req.get("value") or "")
+                return self._send(200, {"ok": True, **st})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+        if self.path == "/hub/civitai/download":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Model downloads can only be started from the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
+                job = runner_registry.start_civitai_download(
+                    model_id=req.get("model_id") or "",
+                    version_id=req.get("version_id") or "",
+                    filename=req.get("filename") or "",
+                    download_url=req.get("download_url") or "",
+                    category=req.get("category") or "auto",
+                    model_name=req.get("model_name") or "",
+                    base_model=req.get("base_model") or "",
+                    trained_words=req.get("trained_words") or [],
+                    size_mb=float(req.get("size_mb") or 0.0),
+                )
+                return self._send(200, {"ok": True, "job": job})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+        if self.path == "/hub/hf-image/download":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Model downloads can only be started from the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 32000 else b"{}")
+                job = runner_registry.start_hf_image_download(
+                    repo_id=req.get("repo") or "",
+                    file_specs=req.get("files") or [],
+                    default_category=req.get("category") or "auto",
+                )
+                return self._send(200, {"ok": True, "job": job})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+        if self.path == "/runners/test":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                res = runner_registry.test_runner_endpoint(
+                    req.get("host") or "127.0.0.1",
+                    int(req.get("port") or 0),
+                    req.get("health_path") or "/health",
+                )
+                return self._send(200, res)
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)})
+        if self.path == "/runners/save":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Runner profiles can only be modified from the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
+                saved = runner_registry.save_runner_profile(req, proxy_targets=remote_web.PROXY_TARGETS)
+                return self._send(200, {"ok": True, "runner": saved})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+        if self.path == "/runners/delete":
+            if remote_web.is_remote_req(self.headers):
+                return self._send(403, {"error": "Runner profiles can only be modified from the local PC."})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                ok = runner_registry.delete_runner_profile(req.get("id") or "")
+                return self._send(200 if ok else 404, {"ok": ok})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
         if self.path == "/workspace/revert":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -976,10 +1100,11 @@ class Handler(BaseHTTPRequestHandler):
                 best_of = int(req.get("best_of") or 1)
                 expected_text = str(req.get("expected_text") or "")
                 strict = bool(req.get("strict"))
+                lora = str(req.get("lora") or "")
                 creative_tools._ensure_comfy()
                 saved, secs, meta = comfy_tools.flux_generate(
                     prompt, out, width=w, height=h, steps=steps, seed=seed,
-                    images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict,
+                    images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None

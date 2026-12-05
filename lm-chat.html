@@ -453,6 +453,22 @@ dialog#xdlg { width: min(740px, 95vw); max-height: 88vh; overflow-y: auto; }
 .hub-card .meta2 { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
 .hub-card button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
 .hub-card button.go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+.hub-card .cthumb { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); flex: none; background: #000; }
+.hub-filters { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.hub-filters select { width: auto; flex: 1 1 130px; padding: 5px 8px; font-size: 12px; }
+.hub-adv { border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: var(--bg); margin-bottom: 10px; font-size: 12px; }
+.hub-adv > summary { cursor: pointer; color: var(--muted); font-weight: 600; user-select: none; }
+.hub-adv[open] > summary { margin-bottom: 8px; color: var(--text); }
+.hub-tokrow { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.hub-tokrow input { flex: 1; padding: 5px 8px; font-size: 12px; }
+.hub-tokrow button { padding: 5px 10px; border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
+.runner-setup { border: 1px solid var(--accent); border-radius: 12px; background: var(--bg); padding: 12px; margin-bottom: 12px; }
+.runner-setup h4 { margin: 0 0 8px; font-size: 13.5px; display: flex; align-items: center; justify-content: space-between; }
+.runner-presets { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.runner-presets button { padding: 4px 9px; font-size: 11.5px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+.runner-presets button:hover { border-color: var(--accent); color: var(--accent); }
+.runner-setup label { margin: 7px 0 3px; font-size: 12px; }
+.runner-setup input, .runner-setup select { padding: 6px 8px; font-size: 12.5px; }
 .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
 .badge.great, .badge.ok { color: #3fae6a; border-color: color-mix(in srgb, #3fae6a 45%, var(--line)); }
 .badge.caution { color: #d69a1f; border-color: color-mix(in srgb, #d69a1f 45%, var(--line)); }
@@ -909,11 +925,49 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     <div class="btns"><button type="button" id="acClose">Close</button></div>
   </div>
   <div class="pane" id="paneHub" hidden>
-    <p class="dim">Search Hugging Face GGUF models, check 64 GB / 96 GB VRAM fit and tool-calling quant quality before downloading, and zero-copy hardlink across runners.</p>
+    <p class="dim">Download GGUF LLMs from Hugging Face (with 64/96 GB VRAM fit &amp; hardlinking) or Image Models &amp; LoRAs directly from <b>Civitai</b> and <b>Hugging Face</b> straight into ComfyUI.</p>
+    <div class="seg" id="hubSourceSeg" style="margin-bottom:10px">
+      <button type="button" class="on" data-hsrc="hf-gguf">HF · GGUF LLMs</button>
+      <button type="button" data-hsrc="civitai">Civitai · Image &amp; LoRA</button>
+      <button type="button" data-hsrc="hf-image">HF · Image &amp; LoRA</button>
+    </div>
+    <div class="hub-filters" id="hubCivFilters" hidden>
+      <select id="hubCivType" aria-label="Civitai model type">
+        <option value="ALL">All Types (LoRA, Checkpoint, VAE…)</option>
+        <option value="LORA">LoRA / LoCon</option>
+        <option value="Checkpoint">Checkpoint / Base Model</option>
+        <option value="VAE">VAE</option>
+        <option value="Controlnet">ControlNet</option>
+        <option value="TextualInversion">Embedding / Textual Inversion</option>
+      </select>
+      <select id="hubCivBase" aria-label="Base architecture">
+        <option value="">Any Base Architecture</option>
+        <option value="Flux.1 D">Flux.1 D</option>
+        <option value="Flux.1 S">Flux.1 S</option>
+        <option value="SDXL 1.0">SDXL 1.0</option>
+        <option value="Pony">Pony</option>
+        <option value="Illustrious">Illustrious</option>
+      </select>
+    </div>
     <div class="hub-bar">
       <input id="hubQ" type="search" placeholder="Search GGUF models (e.g. unsloth qwen4, qwen3-coder, deepseek)">
       <button type="button" id="hubGo">Search</button>
     </div>
+    <details class="hub-adv" id="hubAdv">
+      <summary>🔑 API Keys (Civitai / Hugging Face) &amp; Installed ComfyUI Assets</summary>
+      <div class="dim" style="font-size:11.5px;margin-bottom:4px">Stored locally on this PC (<code>civitai-key.txt</code> / <code>hf-token.txt</code>) for gated repos like FLUX.2-klein-9B or Civitai downloads.</div>
+      <div class="hub-tokrow">
+        <input id="tokCivitai" type="password" placeholder="Civitai API key (optional)">
+        <button type="button" id="tokCivitaiSave">Save Civitai</button>
+        <span id="tokCivitaiStat" class="badge">unset</span>
+      </div>
+      <div class="hub-tokrow">
+        <input id="tokHf" type="password" placeholder="Hugging Face token hf_... (optional)">
+        <button type="button" id="tokHfSave">Save HF</button>
+        <span id="tokHfStat" class="badge">unset</span>
+      </div>
+      <div id="hubComfyAssets" style="margin-top:8px;max-height:140px;overflow-y:auto"></div>
+    </details>
     <div id="hubStatus" class="dim"></div>
     <div id="hubJobs" class="hub-list" style="margin-bottom:8px"></div>
     <div id="hubResults" class="hub-list"></div>
@@ -922,9 +976,47 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
   <div class="pane" id="paneAgents" hidden>
     <div class="pcard">
       <div><b id="agHw">Hardware &amp; Runners</b><div id="agHwMeta">Checking local runner plugins…</div></div>
-      <span id="agNpuBadge" class="badge">NPU</span>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span id="agNpuBadge" class="badge">NPU</span>
+        <button type="button" class="pill on" id="agNewRunner" style="font-size:12px;padding:3px 10px">+ New Runner Profile</button>
+      </div>
     </div>
-    <div id="agRunners" class="hub-list" style="max-height:170px;margin-bottom:10px"></div>
+    <div class="runner-setup" id="runnerSetup" hidden>
+      <h4><span id="rsTitle">New Runner Profile Setup</span><button type="button" class="icon" id="rsCancel" title="Close">✕</button></h4>
+      <div class="dim" style="font-size:11.5px;margin-bottom:6px">Pick a preset template or configure any OpenAI-compatible / ComfyUI / custom server. Saved directly to <code>runners/&lt;id&gt;.json</code> and wired into the unified proxy.</div>
+      <div class="runner-presets" id="rsPresets"></div>
+      <div class="row">
+        <div><label for="rsId">Profile ID (slug)</label><input id="rsId" type="text" placeholder="e.g. ollama, vllm, comfyui-2"></div>
+        <div><label for="rsName">Display name</label><input id="rsName" type="text" placeholder="e.g. Ollama Local"></div>
+      </div>
+      <div class="row">
+        <div><label for="rsKind">Runner kind</label><select id="rsKind"><option value="openai">OpenAI-compatible LLM</option><option value="comfyui">ComfyUI / Image server</option><option value="custom">Custom HTTP runner</option></select></div>
+        <div><label for="rsHost">Host</label><input id="rsHost" type="text" value="127.0.0.1"></div>
+        <div><label for="rsPort">Port</label><input id="rsPort" type="number" min="1" max="65535" placeholder="8085"></div>
+      </div>
+      <div class="row">
+        <div><label for="rsHealth">Health endpoint</label><input id="rsHealth" type="text" value="/health" placeholder="/health or /system_stats"></div>
+        <div><label for="rsApi">API prefix</label><input id="rsApi" type="text" value="/v1" placeholder="/v1 (blank for ComfyUI)"></div>
+        <div><label for="rsAlias">Proxy alias</label><input id="rsAlias" type="text" placeholder="e.g. ollama"></div>
+      </div>
+      <div class="row">
+        <div><label for="rsModelsDir">Models directory (optional)</label><input id="rsModelsDir" type="text" placeholder="e.g. ComfyUI_windows_portable/ComfyUI/models"></div>
+        <div><label for="rsDefModel">Default model (optional)</label><input id="rsDefModel" type="text" placeholder="e.g. qwen4-35b-heretic"></div>
+      </div>
+      <label for="rsCaps">Capabilities (comma-separated)</label>
+      <input id="rsCaps" type="text" value="openai, streaming, tools" placeholder="openai, streaming, tools, image_gen, lora">
+      <label for="rsDesc">Description</label>
+      <input id="rsDesc" type="text" placeholder="Short description of what this runner handles">
+      <label for="rsCmd">Start command (optional reference)</label>
+      <input id="rsCmd" type="text" placeholder="e.g. llama-server -m model.gguf --port 8085">
+      <label class="mrow" style="margin-top:8px"><input type="checkbox" id="rsEnabled" checked> Enable profile &amp; register in LM-Runner proxy</label>
+      <div class="pw-actions">
+        <button type="button" id="rsTest">🔌 Test Connection</button>
+        <button type="button" class="primary" id="rsSave">Save Runner Profile</button>
+      </div>
+      <div class="pw-msg" id="rsMsg"></div>
+    </div>
+    <div id="agRunners" class="hub-list" style="max-height:190px;margin-bottom:10px"></div>
     <label class="mrow" style="margin-top:4px"><input type="checkbox" id="pxAutoSwap"> Auto-swap runners when external agents request another local model</label>
     <label class="mrow" style="margin-top:6px"><input type="checkbox" id="pxRepair" checked> Local tool-call repair middleware (fixes leaked &lt;tool_call&gt; JSON &amp; tool names)</label>
     <label class="mrow" style="margin-top:6px"><input type="checkbox" id="pxPinSlots" checked> Sticky KV slot pinning &amp; deterministic tool ordering (protects prompt cache)</label>
@@ -1429,8 +1521,8 @@ const AGENT_TOOLS = [
   { type: 'function', function: { name: 'check_code', description: 'Check a .js file or a folder: syntax errors, names declared twice, calls to functions defined nowhere.',
       parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
   // Creative & FLUX/ComfyUI tools (creative_tools.py in the bridge): FLUX.2 image gen/edit, 3D views & meshes, guarded Blender scripts, viewing images.
-  { type: 'function', function: { name: 'generate_image', description: 'Generate a high-quality image (or edit an existing workspace reference image) using local FLUX.2 Klein in ComfyUI (4 steps, fast) with optional Image & Text Consistency Filter (Best-of-N ranking, OCR label check, reference lock). Optional image: workspace path of a reference photo to edit/restyle.',
-      parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Detailed visual prompt or edit instruction' }, path: { type: 'string', description: 'Optional relative output path, e.g. "flux/concept.png"' }, width: { type: 'integer', description: 'Width (multiple of 16, default 1024)' }, height: { type: 'integer', description: 'Height (multiple of 16, default 1024)' }, steps: { type: 'integer', description: 'Diffusion steps (default 4 for Klein distilled)' }, seed: { type: 'integer', description: 'Optional seed (-1 for random)' }, image: { type: 'string', description: 'Optional relative workspace path of a reference image to edit' }, best_of: { type: 'integer', description: 'Generate N candidates (1-4) and pick the highest Image/Text/OCR consistency winner' }, expected_text: { type: 'string', description: 'Comma-separated exact labels/words to verify via OCR (e.g. "L3M, ESC, ENTER")' }, strict: { type: 'boolean', description: 'Auto-reroll up to 2 extra times if candidates fall below consistency thresholds' } }, required: ['prompt'] } } },
+  { type: 'function', function: { name: 'generate_image', description: 'Generate a high-quality image (or edit an existing workspace reference image) using local FLUX.2 Klein in ComfyUI (4 steps, fast) with optional LoRA and Image & Text Consistency Filter (Best-of-N ranking, OCR label check, reference lock).',
+      parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Detailed visual prompt or edit instruction' }, path: { type: 'string', description: 'Optional relative output path, e.g. "flux/concept.png"' }, width: { type: 'integer', description: 'Width (multiple of 16, default 1024)' }, height: { type: 'integer', description: 'Height (multiple of 16, default 1024)' }, steps: { type: 'integer', description: 'Diffusion steps (default 4 for Klein distilled)' }, seed: { type: 'integer', description: 'Optional seed (-1 for random)' }, image: { type: 'string', description: 'Optional relative workspace path of a reference image to edit' }, lora: { type: 'string', description: 'Optional LoRA filename and strength, e.g. "my_lora.safetensors:0.85"' }, best_of: { type: 'integer', description: 'Generate N candidates (1-4) and pick the highest Image/Text/OCR consistency winner' }, expected_text: { type: 'string', description: 'Comma-separated exact labels/words to verify via OCR (e.g. "L3M, ESC, ENTER")' }, strict: { type: 'boolean', description: 'Auto-reroll up to 2 extra times if candidates fall below consistency thresholds' } }, required: ['prompt'] } } },
   { type: 'function', function: { name: 'generate_views', description: 'Generate 6 consistent views of ONE object (front, front_right, right, back, left, front_left) with ComfyUI into a workspace folder. Describe only the object. Optional image: a workspace picture of the object to base the views on. Takes about 1-2 minutes.',
       parameters: { type: 'object', properties: { prompt: { type: 'string' }, folder: { type: 'string' }, seed: { type: 'integer' }, image: { type: 'string' } }, required: ['prompt', 'folder'] } } },
   { type: 'function', function: { name: 'views_to_mesh', description: 'Build an untextured 3D mesh (.glb) from the views in a folder (made by generate_views). quality "standard" takes about 3 minutes; "high" (finer detail, thinner parts) about 5. The mesh is very dense: clean it in Blender with clean_mesh.',
@@ -2016,7 +2108,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 
 // ---------- composer, / slash commands & @ mentions ----------
 const SLASH_COMMANDS = [
-  { cmd: '/imagine', arg: '<prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--strict]', desc: 'Generate or edit with FLUX.2 Klein + Image/Text Consistency Filter (attach a photo to edit)' },
+  { cmd: '/imagine', arg: '<prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--lora=file:0.8|--strict]', desc: 'Generate or edit with FLUX.2 Klein + LoRA + Consistency Filter (attach a photo to edit)' },
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
   { cmd: '/doc', arg: '[path]', desc: 'Open the Doc Viewer / Editor pane (optionally loading a workspace file)' },
   { cmd: '/review', arg: '', desc: 'Angel Security & Correctness code review on uncommitted git diff' },
@@ -2114,18 +2206,20 @@ async function runSlashCommand(raw) {
       try {
         const st = await (await fetch(BRIDGE + '/flux/status', { signal: AbortSignal.timeout(5000) })).json();
         const wfs = (st.workflows || []).map(w => '`' + w + '`').join(', ') || '*none*';
+        const lrs = (st.loras || []).map(l => '`' + l + '`').join(', ') || '*none yet (download in Settings → Model Hub → Civitai / HF Image)*';
         appendLocalCard(raw, [
           '### 🎨 FLUX.2 ComfyUI Status',
           `- **Ready:** ${st.ready ? '✅ Yes (`' + st.variant + '`)' : '⚠ Missing: `' + (st.missing || []).join(', ') + '`'}`,
           `- **ComfyUI Server:** ${st.comfy_up ? '🟢 Running at `' + st.comfy_url + '`' : '⚪ On-demand (auto-starts at `127.0.0.1:8188`)'}`,
           `- **Models:** UNet \`${st.unet || '-'}\` · Text Encoder \`${st.clip || '-'}\` · VAE \`${st.vae || '-'}\``,
+          `- **Installed LoRAs:** ${lrs}`,
           `- **Visual Workflows:** ${wfs}`,
-          '- **Usage:** `/imagine a cyber-amber CRT workstation at dusk --16:9` *(attach an image to edit it!)*',
+          '- **Usage:** `/imagine a cyber-amber CRT workstation --16:9 --best=3 --lora=my_lora.safetensors:0.8`',
         ].join('\n'));
       } catch (e) { appendLocalCard(raw, 'Could not query `/flux/status`: ' + e.message); }
       return true;
     }
-    let prompt = arg, width = 1024, height = 1024, steps = null, seed = null, bestOf = 1, expectedText = '', strict = false;
+    let prompt = arg, width = 1024, height = 1024, steps = null, seed = null, bestOf = 1, expectedText = '', strict = false, lora = '';
     if (/\s--16:9\b/i.test(prompt)) { width = 1344; height = 768; prompt = prompt.replace(/\s--16:9\b/ig, ''); }
     else if (/\s--9:16\b/i.test(prompt)) { width = 768; height = 1344; prompt = prompt.replace(/\s--9:16\b/ig, ''); }
     else if (/\s--4:3\b/i.test(prompt)) { width = 1152; height = 864; prompt = prompt.replace(/\s--4:3\b/ig, ''); }
@@ -2135,20 +2229,21 @@ async function runSlashCommand(raw) {
     const sdM = /\s--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ''); }
     const boM = /\s--best=(\d+)\b/i.exec(prompt); if (boM) { bestOf = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ''); }
     const txM = /\s--text=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (txM) { expectedText = (txM[1] || txM[2] || txM[3] || '').trim(); prompt = prompt.replace(txM[0], ''); }
+    const lrM = /\s--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ''); }
     if (/\s--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/\s--strict\b/ig, ''); }
     prompt = prompt.trim();
-    if (!prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--strict]`'); return true; }
+    if (!prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--lora=file:0.8|--strict]`'); return true; }
     if (refs.length) { pending = []; renderPending(); }
     if (!chats.includes(cur)) chats.unshift(cur);
     if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
     cur.msgs.push({ role: 'user', text: raw, images: refs });
-    const am = { role: 'assistant', text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (bestOf > 1 ? ', Best-of-' + bestOf + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…', modelName: 'FLUX.2 · ComfyUI' };
+    const am = { role: 'assistant', text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (lora ? ', LoRA `' + lora + '`' : '') + (bestOf > 1 ? ', Best-of-' + bestOf + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…', modelName: 'FLUX.2 · ComfyUI' };
     cur.msgs.push(am); cur.updatedAt = Date.now();
     renderAll();
     try {
       const r = await fetch(BRIDGE + '/flux/generate', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of: bestOf, expected_text: expectedText, strict }),
+        body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of: bestOf, expected_text: expectedText, strict, lora }),
       });
       const j = await r.json();
       if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -2621,7 +2716,7 @@ function dlgTab(which) {
   clearInterval(coderPollTimer); coderPollTimer = null;
   if (which === 'prof') loadProfileAuth();
   if (which === 'coder') { $('acBrowse').hidden = isRemote; refreshCoderJobs(); peekCoderDir(); coderPollTimer = setInterval(refreshCoderJobs, 2000); }
-  if (which === 'hub') { refreshHubJobs(); hubPollTimer = setInterval(refreshHubJobs, 2500); }
+  if (which === 'hub') { refreshHubJobs(); refreshHubExtras(); hubPollTimer = setInterval(refreshHubJobs, 2500); }
   if (which === 'agents') loadAgentsPanel();
 }
 async function refreshCoderJobs() {
@@ -2708,7 +2803,67 @@ async function refreshHubJobs() {
     }
   } catch { }
 }
+let hubSource = 'hf-gguf';
+const HUB_PLACEHOLDERS = {
+  'hf-gguf': 'Search GGUF LLMs (e.g. unsloth qwen4, qwen3-coder, deepseek)',
+  'civitai': 'Search Civitai or paste model URL/ID (e.g. flux retro, pixel art, 646411)',
+  'hf-image': 'Search HF image/LoRA repos or paste owner/repo URL (e.g. Comfy-Org/flux2-klein)',
+};
+function setHubSource(src) {
+  hubSource = src;
+  $('hubSourceSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.hsrc === src));
+  $('hubCivFilters').hidden = src !== 'civitai';
+  $('hubQ').placeholder = HUB_PLACEHOLDERS[src] || HUB_PLACEHOLDERS['hf-gguf'];
+  $('hubResults').textContent = '';
+  $('hubStatus').textContent = src === 'civitai'
+    ? 'Search Civitai for FLUX / SDXL LoRAs, Checkpoints, VAEs, or paste any civitai.com/models/... URL.'
+    : src === 'hf-image'
+    ? 'Search Hugging Face diffusion models & LoRAs, or paste any owner/repo URL to download directly into ComfyUI.'
+    : '';
+}
+async function refreshHubExtras() {
+  try {
+    const tk = await (await fetch(BRIDGE + '/hub/tokens', { signal: AbortSignal.timeout(3000) })).json();
+    $('tokCivitaiStat').textContent = tk.has_civitai_key ? ('saved ' + (tk.civitai_hint || '✓')) : 'unset';
+    $('tokCivitaiStat').className = 'badge ' + (tk.has_civitai_key ? 'great' : '');
+    $('tokHfStat').textContent = tk.has_hf_token ? ('saved ' + (tk.hf_hint || '✓')) : 'unset';
+    $('tokHfStat').className = 'badge ' + (tk.has_hf_token ? 'great' : '');
+  } catch { }
+  try {
+    const aj = await (await fetch(BRIDGE + '/hub/comfy-assets', { signal: AbortSignal.timeout(4000) })).json();
+    const box = $('hubComfyAssets'); box.textContent = '';
+    const assets = aj.assets || {};
+    const cats = ['loras', 'diffusion_models', 'checkpoints', 'text_encoders', 'vae', 'controlnet'];
+    let total = 0;
+    for (const cat of cats) {
+      const list = assets[cat] || [];
+      if (!list.length) continue;
+      total += list.length;
+      const d = document.createElement('div'); d.style.marginTop = '5px';
+      d.innerHTML = `<b style="font-size:11.5px;color:var(--text)">ComfyUI/${esc(cat)}</b> (${list.length}): ` +
+        list.map(it => {
+          const tw = (it.trained_words && it.trained_words.length) ? (' · triggers: ' + it.trained_words.slice(0, 3).join(', ')) : '';
+          return `<span class="badge" title="${esc((it.base_model || '') + tw)}" style="margin:2px 3px 0 0">${esc(it.name)} (${it.size_mb >= 1024 ? (it.size_mb/1024).toFixed(1)+' GB' : it.size_mb+' MB'})</span>`;
+        }).join('');
+      box.append(d);
+    }
+    if (!total) box.innerHTML = '<div class="dim" style="font-size:11.5px">No ComfyUI models found yet.</div>';
+  } catch { }
+}
+async function saveHubToken(provider, inputId) {
+  const val = $(inputId).value.trim();
+  try {
+    const r = await fetch(BRIDGE + '/hub/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, value: val }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $('hubStatus').textContent = j.error || 'Could not save token.'; return; }
+    $(inputId).value = '';
+    $('hubStatus').textContent = val ? ('Saved ' + provider.toUpperCase() + ' token locally.') : ('Cleared ' + provider.toUpperCase() + ' token.');
+    refreshHubExtras();
+  } catch { $('hubStatus').textContent = 'Bridge unreachable.'; }
+}
 async function searchHub() {
+  if (hubSource === 'civitai') return searchCivitaiHub();
+  if (hubSource === 'hf-image') return searchHfImageHub();
   const q = $('hubQ').value.trim(); if (!q) return;
   $('hubStatus').textContent = 'Searching Hugging Face GGUF repos…'; $('hubResults').textContent = '';
   try {
@@ -2753,6 +2908,171 @@ async function searchHub() {
     }
   } catch { $('hubStatus').textContent = 'Could not reach bridge /hub/search.'; }
 }
+async function searchCivitaiHub() {
+  const q = $('hubQ').value.trim();
+  const mtype = $('hubCivType').value;
+  const base = $('hubCivBase').value;
+  $('hubStatus').textContent = 'Searching Civitai…'; $('hubResults').textContent = '';
+  try {
+    const url = BRIDGE + '/hub/civitai/search?q=' + encodeURIComponent(q) + '&type=' + encodeURIComponent(mtype) + '&base=' + encodeURIComponent(base);
+    const j = await (await fetch(url, { signal: AbortSignal.timeout(20000) })).json();
+    if (j.error) { $('hubStatus').textContent = j.error; return; }
+    const res = j.results || [];
+    $('hubStatus').textContent = res.length ? ('Found ' + res.length + ' Civitai model(s). Click Versions to inspect trigger words & download into ComfyUI.') : 'No matching Civitai models found.';
+    const cats = ['loras', 'diffusion_models', 'checkpoints', 'vae', 'text_encoders', 'controlnet', 'embeddings', 'upscale_models'];
+    for (const r of res) {
+      const card = document.createElement('div'); card.className = 'hub-card';
+      const head = document.createElement('div'); head.style.cssText = 'display:flex;gap:10px;align-items:flex-start';
+      if (r.preview) { const img = document.createElement('img'); img.className = 'cthumb'; img.src = r.preview; img.alt = ''; img.loading = 'lazy'; head.append(img); }
+      const info = document.createElement('div'); info.style.cssText = 'flex:1;min-width:0';
+      info.innerHTML = `<div class="top"><b>${esc(r.name)}</b><div><span class="badge">${esc(r.type)}</span> ${r.base_model ? '<span class="badge great">' + esc(r.base_model) + '</span> ' : ''}<button type="button">Versions</button></div></div>` +
+        `<div class="meta2">by ${esc(r.creator || 'unknown')} · ${(r.downloads || 0).toLocaleString()} downloads · ★ ${r.rating || '-'} · <a href="${esc(r.url)}" target="_blank" rel="noopener" style="color:var(--accent)">#${r.id} ↗</a></div>`;
+      const vwrap = document.createElement('div'); vwrap.className = 'hub-vars';
+      head.append(info); card.append(head, vwrap);
+      const btn = info.querySelector('button');
+      btn.onclick = async () => {
+        btn.disabled = true; vwrap.innerHTML = '<div class="meta2">Loading Civitai versions &amp; files…</div>';
+        try {
+          const dj = await (await fetch(BRIDGE + '/hub/civitai/model?id=' + encodeURIComponent(r.id), { signal: AbortSignal.timeout(20000) })).json();
+          if (dj.error) { vwrap.innerHTML = '<div class="meta2">' + esc(dj.error) + '</div>'; btn.disabled = false; return; }
+          vwrap.textContent = '';
+          for (const v of (dj.versions || []).slice(0, 6)) {
+            const f0 = (v.files || [])[0]; if (!f0) continue;
+            const row = document.createElement('div'); row.style.cssText = 'border-top:1px solid var(--line);margin-top:6px;padding-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap';
+            const szTxt = f0.size_mb >= 1024 ? (f0.size_gb + ' GB') : (f0.size_mb + ' MB');
+            const twTxt = (v.trained_words && v.trained_words.length) ? (' · triggers: <code>' + esc(v.trained_words.slice(0, 4).join(', ')) + '</code>') : '';
+            row.innerHTML = `<div style="min-width:0;flex:1"><div><b>${esc(v.name || f0.name)}</b> (${szTxt}) <span class="badge">${esc(v.base_model || '')}</span></div><div class="meta2">${esc(f0.name)}${twTxt}</div></div>`;
+            const act = document.createElement('div'); act.style.cssText = 'display:flex;gap:5px;align-items:center';
+            const sel = document.createElement('select'); sel.style.cssText = 'width:auto;padding:3px 6px;font-size:11.5px';
+            sel.innerHTML = cats.map(c => `<option value="${c}"${c === f0.category ? ' selected' : ''}>${c}/</option>`).join('');
+            const dl = document.createElement('button'); dl.className = 'go'; dl.textContent = 'Download';
+            dl.onclick = async () => {
+              dl.disabled = true; dl.textContent = 'Starting…';
+              const dr = await fetch(BRIDGE + '/hub/civitai/download', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model_id: dj.id, version_id: v.id, filename: f0.name, download_url: f0.download_url, category: sel.value, model_name: dj.name, base_model: v.base_model, trained_words: v.trained_words, size_mb: f0.size_mb }) });
+              const resj = await dr.json().catch(() => ({}));
+              dl.textContent = dr.ok ? 'Queued ✓' : (resj.error || 'Failed');
+              refreshHubJobs();
+            };
+            act.append(sel, dl); row.append(act); vwrap.append(row);
+          }
+          if (!vwrap.childElementCount) vwrap.innerHTML = '<div class="meta2">No downloadable .safetensors/.ckpt/.gguf files found.</div>';
+        } catch { vwrap.innerHTML = '<div class="meta2">Could not inspect Civitai model.</div>'; }
+        btn.disabled = false;
+      };
+      $('hubResults').append(card);
+    }
+  } catch { $('hubStatus').textContent = 'Could not reach bridge /hub/civitai/search.'; }
+}
+async function searchHfImageHub() {
+  const q = $('hubQ').value.trim(); if (!q) return;
+  $('hubStatus').textContent = 'Searching Hugging Face image & LoRA repos…'; $('hubResults').textContent = '';
+  try {
+    const j = await (await fetch(BRIDGE + '/hub/hf-image/search?q=' + encodeURIComponent(q), { signal: AbortSignal.timeout(15000) })).json();
+    if (j.error) { $('hubStatus').textContent = j.error; return; }
+    const res = j.results || [];
+    $('hubStatus').textContent = res.length ? ('Found ' + res.length + ' repo(s). Click Inspect files to choose destination ComfyUI folder & download.') : 'No matching Hugging Face image repos found (you can also paste any owner/repo directly).';
+    for (const r of res) {
+      const card = document.createElement('div'); card.className = 'hub-card';
+      card.innerHTML = `<div class="top"><b>${esc(r.id)}</b><div>${r.gated ? '<span class="badge caution">Gated (needs HF token)</span> ' : ''}<button type="button">Inspect files</button></div></div>` +
+        `<div class="meta2">${(r.downloads || 0).toLocaleString()} downloads · ${(r.likes || 0).toLocaleString()} likes · ${esc(r.pipeline_tag || 'diffusion')}</div><div class="hub-vars"></div>`;
+      const btn = card.querySelector('button'), vwrap = card.querySelector('.hub-vars');
+      btn.onclick = async () => {
+        btn.disabled = true; vwrap.innerHTML = '<div class="meta2">Listing .safetensors / .ckpt / .gguf files…</div>';
+        try {
+          const vj = await (await fetch(BRIDGE + '/hub/hf-image/repo?id=' + encodeURIComponent(r.id), { signal: AbortSignal.timeout(20000) })).json();
+          if (vj.error) { vwrap.innerHTML = '<div class="meta2">' + esc(vj.error) + '</div>'; btn.disabled = false; return; }
+          vwrap.textContent = '';
+          const cats = vj.categories || ['loras', 'diffusion_models', 'checkpoints', 'text_encoders', 'vae', 'controlnet'];
+          for (const f of (vj.files || []).slice(0, 15)) {
+            const row = document.createElement('div'); row.style.cssText = 'border-top:1px solid var(--line);margin-top:6px;padding-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap';
+            const szTxt = f.size_mb >= 1024 ? (f.size_gb + ' GB') : (f.size_mb + ' MB');
+            row.innerHTML = `<div style="min-width:0;flex:1"><div><b>${esc(f.name)}</b> (${szTxt})</div><div class="meta2">${esc(f.path)}</div></div>`;
+            const act = document.createElement('div'); act.style.cssText = 'display:flex;gap:5px;align-items:center';
+            const sel = document.createElement('select'); sel.style.cssText = 'width:auto;padding:3px 6px;font-size:11.5px';
+            sel.innerHTML = cats.map(c => `<option value="${c}"${c === f.category ? ' selected' : ''}>${c}/</option>`).join('');
+            const dl = document.createElement('button'); dl.className = 'go'; dl.textContent = 'Download';
+            dl.onclick = async () => {
+              dl.disabled = true; dl.textContent = 'Starting…';
+              const dr = await fetch(BRIDGE + '/hub/hf-image/download', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ repo: vj.repo, files: [{ path: f.path, category: sel.value, size_bytes: f.size_bytes }] }) });
+              const dj = await dr.json().catch(() => ({}));
+              dl.textContent = dr.ok ? 'Queued ✓' : (dj.error || 'Failed');
+              refreshHubJobs();
+            };
+            act.append(sel, dl); row.append(act); vwrap.append(row);
+          }
+          if (!vwrap.childElementCount) vwrap.innerHTML = '<div class="meta2">No .safetensors/.ckpt/.gguf files found in repo.</div>';
+        } catch { vwrap.innerHTML = '<div class="meta2">Could not inspect HF repo.</div>'; }
+        btn.disabled = false;
+      };
+      $('hubResults').append(card);
+    }
+  } catch { $('hubStatus').textContent = 'Could not reach bridge /hub/hf-image/search.'; }
+}
+let cachedRunnerTemplates = [];
+function fillRunnerForm(spec, title) {
+  const s = spec || {};
+  $('rsTitle').textContent = title || (s.id ? ('Edit Runner · ' + s.id) : 'New Runner Profile Setup');
+  $('rsId').value = s.id || '';
+  $('rsName').value = s.name || '';
+  $('rsKind').value = s.kind || ((s.capabilities || []).includes('comfyui') ? 'comfyui' : 'openai');
+  $('rsHost').value = s.host || '127.0.0.1';
+  $('rsPort').value = s.port || 8085;
+  $('rsHealth').value = s.health_path || '/health';
+  $('rsApi').value = s.api_prefix != null ? s.api_prefix : '/v1';
+  $('rsAlias').value = s.proxy_alias || s.id || '';
+  $('rsModelsDir').value = s.models_dir || '';
+  $('rsDefModel').value = s.default_model || '';
+  $('rsCaps').value = Array.isArray(s.capabilities) ? s.capabilities.join(', ') : (s.capabilities || 'openai, streaming, tools');
+  $('rsDesc').value = s.description || '';
+  $('rsCmd').value = s.start_command || s.start_script || '';
+  $('rsEnabled').checked = s.enabled !== false;
+  $('rsMsg').textContent = ''; $('rsMsg').className = 'pw-msg';
+  $('runnerSetup').hidden = false;
+}
+function renderRunnerPresets() {
+  const box = $('rsPresets'); box.textContent = '';
+  for (const t of cachedRunnerTemplates) {
+    const b = document.createElement('button'); b.type = 'button';
+    b.textContent = '+ ' + (t.name || t.id);
+    b.onclick = () => fillRunnerForm({ ...t, enabled: true }, 'New Runner from Template · ' + (t.name || t.id));
+    box.append(b);
+  }
+  const cust = document.createElement('button'); cust.type = 'button'; cust.textContent = 'Blank Custom';
+  cust.onclick = () => fillRunnerForm({ host: '127.0.0.1', port: 8090, health_path: '/health', api_prefix: '/v1', capabilities: ['openai', 'streaming'] }, 'New Custom Runner Profile');
+  box.append(cust);
+}
+async function testRunnerForm() {
+  const msg = $('rsMsg'); msg.className = 'pw-msg'; msg.textContent = 'Probing runner endpoint…';
+  try {
+    const r = await fetch(BRIDGE + '/runners/test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host: $('rsHost').value.trim(), port: +$('rsPort').value || 0, health_path: $('rsHealth').value.trim() }) });
+    const j = await r.json().catch(() => ({}));
+    msg.className = 'pw-msg ' + (j.ok ? 'ok' : 'bad');
+    msg.textContent = j.ok ? ('✅ Online! HTTP ' + j.status + ' (' + j.latency_ms + ' ms) at ' + j.url) : ('⚠ Unreachable: ' + (j.error || j.url || 'offline'));
+  } catch { msg.className = 'pw-msg bad'; msg.textContent = 'Bridge unreachable.'; }
+}
+async function saveRunnerForm() {
+  const msg = $('rsMsg'); msg.className = 'pw-msg'; msg.textContent = 'Saving runner profile…';
+  const payload = {
+    id: $('rsId').value.trim(), name: $('rsName').value.trim(), kind: $('rsKind').value,
+    host: $('rsHost').value.trim(), port: +$('rsPort').value || 0,
+    health_path: $('rsHealth').value.trim(), api_prefix: $('rsApi').value.trim(),
+    proxy_alias: $('rsAlias').value.trim(), models_dir: $('rsModelsDir').value.trim(),
+    default_model: $('rsDefModel').value.trim(), capabilities: $('rsCaps').value.trim(),
+    description: $('rsDesc').value.trim(), start_command: $('rsCmd').value.trim(),
+    enabled: $('rsEnabled').checked,
+  };
+  try {
+    const r = await fetch(BRIDGE + '/runners/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) { msg.className = 'pw-msg bad'; msg.textContent = j.error || 'Could not save runner profile.'; return; }
+    msg.className = 'pw-msg ok';
+    msg.textContent = '✅ Saved runners/' + j.runner._file + (j.runner.online ? ' (online!)' : ' (idle)');
+    loadAgentsPanel();
+  } catch { msg.className = 'pw-msg bad'; msg.textContent = 'Bridge unreachable.'; }
+}
 async function loadAgentsPanel() {
   try {
     const [rj, pj, tj] = await Promise.all([
@@ -2760,16 +3080,36 @@ async function loadAgentsPanel() {
       fetch(BRIDGE + '/profiles', { signal: AbortSignal.timeout(4000) }).then(r => r.json()),
       fetch(BRIDGE + '/traces', { signal: AbortSignal.timeout(4000) }).then(r => r.json()),
     ]);
+    cachedRunnerTemplates = rj.templates || [];
+    renderRunnerPresets();
     const hw = rj.hardware || {};
     $('agHw').textContent = 'VRAM Profile: ' + (hw.vram_mode_gb || 96) + ' GB' + (hw.detected_vram_gb ? ' (Detected ' + hw.detected_vram_gb + ' GB)' : '');
-    $('agHwMeta').textContent = (rj.runners || []).length + ' runner plugin(s) loaded · ' + (rj.templates || []).length + ' drop-in template(s) in runners/templates/';
+    $('agHwMeta').textContent = (rj.runners || []).length + ' runner profile(s) active · ' + cachedRunnerTemplates.length + ' template(s) ready';
     $('agNpuBadge').textContent = hw.npu_ready ? 'XDNA2 NPU Ready' : 'GPU Only';
     $('agNpuBadge').className = 'badge ' + (hw.npu_ready ? 'great' : '');
     const rbox = $('agRunners'); rbox.textContent = '';
+    const coreIds = new Set(['gufo', 'halobox', 'lemonade']);
     for (const r of (rj.runners || [])) {
       const c = document.createElement('div'); c.className = 'hub-card';
-      c.innerHTML = `<div class="top"><b>${esc(r.name)}</b> <span class="badge ${r.online ? 'great' : ''}">${r.online ? 'online :' + r.port : 'idle :' + r.port}</span></div>` +
-        `<div class="meta2">${esc(r.description || '')} · <code>runners/${esc(r._file || '')}</code></div>`;
+      const top = document.createElement('div'); top.className = 'top';
+      top.innerHTML = `<div><b>${esc(r.name)}</b> <span class="badge ${r.online ? 'great' : ''}">${r.online ? 'online :' + r.port : 'idle :' + r.port}</span> ${r.enabled === false ? '<span class="badge warn">disabled</span>' : ''}</div>`;
+      const acts = document.createElement('div'); acts.style.cssText = 'display:flex;gap:4px';
+      const eb = document.createElement('button'); eb.type = 'button'; eb.textContent = 'Edit';
+      eb.onclick = () => fillRunnerForm(r, 'Edit Runner Profile · ' + r.name);
+      acts.append(eb);
+      if (!coreIds.has(r.id)) {
+        const db = document.createElement('button'); db.type = 'button'; db.textContent = 'Delete'; db.style.color = 'var(--danger)';
+        db.onclick = async () => {
+          if (!confirm('Delete runner profile "' + r.name + '" (runners/' + r._file + ')?')) return;
+          await fetch(BRIDGE + '/runners/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.id }) });
+          loadAgentsPanel();
+        };
+        acts.append(db);
+      }
+      top.append(acts);
+      const m2 = document.createElement('div'); m2.className = 'meta2';
+      m2.innerHTML = `${esc(r.description || '')} · <code>runners/${esc(r._file || '')}</code>${r.proxy_alias ? ' · proxy: <code>/proxy/' + esc(r.proxy_alias) + '</code>' : ''}`;
+      c.append(top, m2);
       rbox.append(c);
     }
     const px = (pj && pj.proxy) || {};
@@ -2835,9 +3175,17 @@ $('acRefresh').onclick = refreshCoderJobs;
 $('acClose').onclick = () => { clearInterval(coderPollTimer); $('dlg').close(); };
 $('hubGo').onclick = searchHub;
 $('hubQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchHub(); } });
+$('hubSourceSeg').querySelectorAll('button').forEach(b => b.onclick = () => setHubSource(b.dataset.hsrc));
+$('tokCivitaiSave').onclick = () => saveHubToken('civitai', 'tokCivitai');
+$('tokHfSave').onclick = () => saveHubToken('hf', 'tokHf');
+$('hubAdv').addEventListener('toggle', () => { if ($('hubAdv').open) refreshHubExtras(); });
 $('hubClose').onclick = () => { clearInterval(hubPollTimer); $('dlg').close(); };
 $('agClose').onclick = () => $('dlg').close();
 $('agRefresh').onclick = loadAgentsPanel;
+$('agNewRunner').onclick = () => fillRunnerForm({ host: '127.0.0.1', port: 8085, health_path: '/health', api_prefix: '/v1', capabilities: ['openai', 'streaming', 'tools'] }, 'New Runner Profile Setup');
+$('rsCancel').onclick = () => { $('runnerSetup').hidden = true; };
+$('rsTest').onclick = testRunnerForm;
+$('rsSave').onclick = saveRunnerForm;
 $('pxAutoSwap').onchange = $('pxRepair').onchange = $('pxPinSlots').onchange = saveProxyPrefs;
 for (const b of document.querySelectorAll('[data-snip]')) {
   b.onclick = () => {

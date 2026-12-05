@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -24,6 +25,10 @@ RUNNERS_DIR = ROOT / "runners"
 TEMPLATES_DIR = RUNNERS_DIR / "templates"
 PROFILES_FILE = ROOT / "profiles.json"
 HF_TOKEN_FILE = ROOT / "hf-token.txt"
+CIVITAI_KEY_FILE = ROOT / "civitai-key.txt"
+COMFY_MODELS_DIR = ROOT / "ComfyUI_windows_portable" / "ComfyUI" / "models"
+IMAGE_CATEGORIES = ("loras", "diffusion_models", "checkpoints", "text_encoders", "vae", "controlnet", "embeddings", "upscale_models")
+CORE_RUNNER_IDS = {"gufo", "halobox", "lemonade"}
 
 _PROFILES_LOCK = threading.Lock()
 _JOBS_LOCK = threading.Lock()
@@ -529,3 +534,574 @@ def cancel_job(job_id: str) -> bool:
             return False
         j["cancel"] = True
         return True
+
+
+# ---- API Tokens (Hugging Face & Civitai) ----
+def _read_secret(path: Path, env_var: str) -> str:
+    val = os.environ.get(env_var, "").strip()
+    if not val and path.is_file():
+        try:
+            val = path.read_text(encoding="utf-8").strip()
+        except Exception:
+            val = ""
+    return val
+
+
+def _civitai_headers() -> dict[str, str]:
+    h = {"User-Agent": "LM-Runner/3.0"}
+    key = _read_secret(CIVITAI_KEY_FILE, "CIVITAI_API_KEY")
+    if key:
+        h["Authorization"] = f"Bearer {key}"
+    return h
+
+
+def token_status() -> dict:
+    hf = _read_secret(HF_TOKEN_FILE, "HF_TOKEN") or _read_secret(Path.home() / ".cache" / "huggingface" / "token", "HF_TOKEN")
+    civ = _read_secret(CIVITAI_KEY_FILE, "CIVITAI_API_KEY")
+    return {
+        "has_hf_token": bool(hf),
+        "hf_hint": ("…" + hf[-4:]) if len(hf) >= 6 else "",
+        "has_civitai_key": bool(civ),
+        "civitai_hint": ("…" + civ[-4:]) if len(civ) >= 6 else "",
+    }
+
+
+def save_token(provider: str, value: str) -> dict:
+    p = str(provider or "").strip().lower()
+    val = str(value or "").strip()
+    target = HF_TOKEN_FILE if p in ("hf", "huggingface") else (CIVITAI_KEY_FILE if p == "civitai" else None)
+    if target is None:
+        raise ValueError("Provider must be 'hf' or 'civitai'.")
+    if not val:
+        if target.exists():
+            target.unlink()
+    else:
+        target.write_text(val + "\n", encoding="utf-8")
+    return token_status()
+
+
+def _safe_filename(name: str, fallback: str = "model.safetensors") -> str:
+    base = Path(str(name or "").replace("\\", "/")).name
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    if not clean:
+        clean = fallback
+    if "." not in clean:
+        clean += ".safetensors"
+    return clean
+
+
+def guess_image_category(name: str, repo_or_type: str = "") -> str:
+    low = f"{repo_or_type} {name}".lower()
+    if any(k in low for k in ("lora", "locon", "lycoris", "dora")):
+        return "loras"
+    if any(k in low for k in ("vae", "ae.safetensors", "decoder")):
+        return "vae"
+    if any(k in low for k in ("text_encoder", "clip", "t5xxl", "qwen_3", "mistral_3", "umt5")):
+        return "text_encoders"
+    if any(k in low for k in ("controlnet", "depth", "canny", "openpose", "union")):
+        return "controlnet"
+    if any(k in low for k in ("textualinversion", "embedding")):
+        return "embeddings"
+    if any(k in low for k in ("upscal", "esrgan", "4x_")):
+        return "upscale_models"
+    if any(k in low for k in ("flux", "klein", "diffusion_model", "unet", "dit", "wan", "sd3")):
+        return "diffusion_models"
+    return "checkpoints"
+
+
+def list_comfy_assets() -> dict:
+    out = {}
+    for cat in IMAGE_CATEGORIES:
+        d = COMFY_MODELS_DIR / cat
+        items = []
+        if d.is_dir():
+            for p in sorted(d.iterdir()):
+                if p.is_file() and p.suffix.lower() in (".safetensors", ".ckpt", ".gguf", ".pt", ".pth", ".bin"):
+                    meta_p = p.with_suffix(p.suffix + ".lmrunner.json")
+                    meta = {}
+                    if meta_p.is_file():
+                        try:
+                            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                        except Exception:
+                            meta = {}
+                    items.append({
+                        "name": p.name,
+                        "size_mb": round(p.stat().st_size / (1024 * 1024), 1),
+                        "base_model": meta.get("base_model", ""),
+                        "trained_words": meta.get("trained_words", []),
+                        "source": meta.get("source", ""),
+                    })
+        out[cat] = items
+    return out
+
+
+# ---- Civitai Search, Inspect & Resumable Download ----
+def _civitai_type_to_cat(ctype: str, fname: str = "") -> str:
+    m = {
+        "lora": "loras", "locon": "loras", "dora": "loras",
+        "checkpoint": "checkpoints", "vae": "vae",
+        "controlnet": "controlnet", "textualinversion": "embeddings",
+        "upscaler": "upscale_models",
+    }
+    low = (ctype or "").lower()
+    if low == "checkpoint" and any(k in (fname or "").lower() for k in ("flux2", "flux-2", "klein")):
+        return "diffusion_models"
+    return m.get(low, guess_image_category(fname, ctype))
+
+
+def civitai_search(query: str = "", model_type: str = "ALL", base_model: str = "", limit: int = 12) -> list[dict]:
+    q = (query or "").strip()
+    # Direct Civitai URL or numeric model ID support
+    id_m = re.search(r"civitai\.com/models/(\d+)", q) or (re.fullmatch(r"\d{3,10}", q) and re.match(r"(\d+)", q))
+    if id_m:
+        detail = civitai_model_versions(id_m.group(1))
+        return [{
+            "id": detail["id"],
+            "name": detail["name"],
+            "type": detail["type"],
+            "creator": detail["creator"],
+            "nsfw": detail["nsfw"],
+            "downloads": detail["downloads"],
+            "rating": detail["rating"],
+            "preview": detail["preview"],
+            "base_model": (detail["versions"][0]["base_model"] if detail["versions"] else ""),
+            "versions_count": len(detail["versions"]),
+            "url": detail["url"],
+        }]
+
+    params = {"limit": str(max(1, min(20, int(limit))))}
+    if q:
+        params["query"] = q
+    else:
+        params["sort"] = "Highest Rated"
+    if model_type and model_type.upper() != "ALL":
+        params["types"] = model_type
+    if base_model and base_model.lower() != "all":
+        params["baseModels"] = base_model
+    url = "https://civitai.com/api/v1/models?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers=_civitai_headers())
+    with urllib.request.urlopen(req, timeout=18) as r:
+        data = json.loads(r.read())
+    out = []
+    for it in data.get("items") or []:
+        mvs = it.get("modelVersions") or []
+        v0 = mvs[0] if mvs else {}
+        imgs = v0.get("images") or []
+        prev = next((im.get("url", "") for im in imgs if im.get("url") and im.get("type", "image") == "image"), "")
+        stats = it.get("stats") or {}
+        out.append({
+            "id": int(it.get("id") or 0),
+            "name": str(it.get("name") or ""),
+            "type": str(it.get("type") or ""),
+            "creator": str((it.get("creator") or {}).get("username") or ""),
+            "nsfw": bool(it.get("nsfw")),
+            "downloads": int(stats.get("downloadCount") or 0),
+            "rating": round(float(stats.get("rating") or 0.0), 2),
+            "preview": prev,
+            "base_model": str(v0.get("baseModel") or ""),
+            "versions_count": len(mvs),
+            "url": f"https://civitai.com/models/{it.get('id')}",
+        })
+    return out
+
+
+def civitai_model_versions(model_id: str | int) -> dict:
+    mid = re.sub(r"\D+", "", str(model_id or ""))
+    if not mid:
+        raise ValueError("Invalid Civitai model ID.")
+    url = f"https://civitai.com/api/v1/models/{mid}"
+    req = urllib.request.Request(url, headers=_civitai_headers())
+    with urllib.request.urlopen(req, timeout=18) as r:
+        it = json.loads(r.read())
+    ctype = str(it.get("type") or "LORA")
+    versions = []
+    first_prev = ""
+    for mv in (it.get("modelVersions") or [])[:10]:
+        imgs = mv.get("images") or []
+        prev = next((im.get("url", "") for im in imgs if im.get("url") and im.get("type", "image") == "image"), "")
+        if prev and not first_prev:
+            first_prev = prev
+        files = []
+        for f in mv.get("files") or []:
+            fname = str(f.get("name") or "")
+            if not fname.lower().endswith((".safetensors", ".ckpt", ".gguf", ".pt", ".bin")):
+                continue
+            kb = float(f.get("sizeKB") or 0.0)
+            files.append({
+                "name": fname,
+                "size_mb": round(kb / 1024.0, 1),
+                "size_gb": round(kb / (1024.0 * 1024.0), 2),
+                "primary": bool(f.get("primary")),
+                "download_url": str(f.get("downloadUrl") or f"https://civitai.com/api/download/models/{mv.get('id')}"),
+                "category": _civitai_type_to_cat(ctype, fname),
+            })
+        if not files:
+            continue
+        files.sort(key=lambda x: (0 if x["primary"] else 1, -x["size_mb"]))
+        versions.append({
+            "id": int(mv.get("id") or 0),
+            "name": str(mv.get("name") or ""),
+            "base_model": str(mv.get("baseModel") or ""),
+            "trained_words": [str(w) for w in (mv.get("trainedWords") or [])[:12]],
+            "preview": prev,
+            "files": files,
+        })
+    stats = it.get("stats") or {}
+    return {
+        "id": int(it.get("id") or int(mid)),
+        "name": str(it.get("name") or f"Civitai #{mid}"),
+        "type": ctype,
+        "creator": str((it.get("creator") or {}).get("username") or ""),
+        "nsfw": bool(it.get("nsfw")),
+        "downloads": int(stats.get("downloadCount") or 0),
+        "rating": round(float(stats.get("rating") or 0.0), 2),
+        "preview": first_prev,
+        "url": f"https://civitai.com/models/{mid}",
+        "versions": versions,
+    }
+
+
+def _stream_download_job(
+    label: str,
+    target_runner: str,
+    dest_dir: Path,
+    items: list[dict],
+    headers: dict[str, str],
+    sidecar_meta: dict | None = None,
+) -> dict:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    job_id = uuid.uuid4().hex[:10]
+    job = {
+        "id": job_id,
+        "repo": label,
+        "target_runner": target_runner,
+        "dest": str(dest_dir),
+        "files": [it["filename"] for it in items],
+        "status": "starting",
+        "current_file": "",
+        "bytes_done": 0,
+        "bytes_total": 0,
+        "linked": [],
+        "error": "",
+        "cancel": False,
+        "started_at": time.time(),
+        "finished_at": 0.0,
+    }
+    with _JOBS_LOCK:
+        _DOWNLOAD_JOBS[job_id] = job
+
+    def _run():
+        try:
+            job["status"] = "downloading"
+            total = 0
+            for it in items:
+                if it.get("expected_bytes"):
+                    total += int(it["expected_bytes"])
+                else:
+                    try:
+                        hreq = urllib.request.Request(it["url"], method="HEAD", headers=headers)
+                        with urllib.request.urlopen(hreq, timeout=15) as hr:
+                            total += int(hr.headers.get("Content-Length") or 0)
+                    except Exception:
+                        pass
+            job["bytes_total"] = total
+
+            for it in items:
+                if job["cancel"]:
+                    job["status"] = "cancelled"
+                    return
+                out_dir = Path(it.get("dest_dir") or dest_dir)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                fname = _safe_filename(it["filename"])
+                out_path = out_dir / fname
+                part_path = out_dir / (fname + ".part")
+                job["current_file"] = f"{out_dir.name}/{fname}"
+
+                if out_path.is_file() and out_path.stat().st_size > 0:
+                    job["bytes_done"] += out_path.stat().st_size
+                    continue
+
+                resume_at = part_path.stat().st_size if part_path.is_file() else 0
+                req_headers = dict(headers)
+                if resume_at > 0:
+                    req_headers["Range"] = f"bytes={resume_at}-"
+                req = urllib.request.Request(it["url"], headers=req_headers)
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    cl = int(resp.headers.get("Content-Length") or 0)
+                    if job["bytes_total"] == 0 and cl > 0:
+                        job["bytes_total"] = cl + (resume_at if resp.status == 206 else 0)
+                    # Check if Civitai returned an HTML login page instead of binary model
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    if "text/html" in ctype:
+                        raise RuntimeError("Login or API key required by host (add your Civitai API key or HF token in Model Hub).")
+                    mode = "ab" if (resume_at > 0 and resp.status == 206) else "wb"
+                    if mode == "ab":
+                        job["bytes_done"] += resume_at
+                    with part_path.open(mode) as fh:
+                        while True:
+                            if job["cancel"]:
+                                job["status"] = "cancelled"
+                                return
+                            chunk = resp.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+                            job["bytes_done"] += len(chunk)
+                os.replace(part_path, out_path)
+                if sidecar_meta:
+                    meta_path = out_path.with_suffix(out_path.suffix + ".lmrunner.json")
+                    meta_path.write_text(json.dumps({**sidecar_meta, "filename": fname, "category": out_dir.name}, indent=2), encoding="utf-8")
+            job["status"] = "done"
+        except urllib.error.HTTPError as e:
+            job["status"] = "error"
+            hint = " (add Civitai API key or HF token in Model Hub)" if e.code in (401, 403) else ""
+            job["error"] = f"HTTP {e.code}{hint}"
+        except Exception as e:
+            job["status"] = "error"
+            job["error"] = f"{type(e).__name__}: {str(e)[:220]}"
+        finally:
+            job["finished_at"] = time.time()
+
+    threading.Thread(target=_run, daemon=True, name=f"hub-dl-{job_id}").start()
+    return {k: v for k, v in job.items() if k != "cancel"}
+
+
+def start_civitai_download(
+    model_id: str | int,
+    version_id: str | int,
+    filename: str = "",
+    download_url: str = "",
+    category: str = "auto",
+    model_name: str = "",
+    base_model: str = "",
+    trained_words: list[str] | None = None,
+    size_mb: float = 0.0,
+) -> dict:
+    vid = re.sub(r"\D+", "", str(version_id or ""))
+    if not vid:
+        raise ValueError("Missing Civitai version ID.")
+    cat = category if category in IMAGE_CATEGORIES else guess_image_category(filename, model_name)
+    dest_dir = COMFY_MODELS_DIR / cat
+    url = download_url.strip() if (download_url and download_url.startswith("https://civitai.com/")) else f"https://civitai.com/api/download/models/{vid}"
+    fname = _safe_filename(filename or f"civitai_{model_id}_{vid}.safetensors")
+    label = f"Civitai · {model_name or ('#' + str(model_id))} ({cat})"
+    meta = {
+        "source": "civitai",
+        "model_id": str(model_id),
+        "version_id": vid,
+        "name": model_name,
+        "base_model": base_model,
+        "trained_words": trained_words or [],
+        "url": f"https://civitai.com/models/{model_id}" if model_id else "",
+    }
+    return _stream_download_job(
+        label=label,
+        target_runner="comfyui",
+        dest_dir=dest_dir,
+        items=[{"url": url, "filename": fname, "dest_dir": dest_dir, "expected_bytes": int(size_mb * 1024 * 1024) if size_mb else 0}],
+        headers=_civitai_headers(),
+        sidecar_meta=meta,
+    )
+
+
+# ---- Hugging Face Image Models & LoRAs Search, Inspect & Resumable Download ----
+def _normalize_hf_repo(raw: str) -> str:
+    s = (raw or "").strip()
+    m = re.search(r"huggingface\.co/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)", s)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", s):
+        return s
+    return ""
+
+
+def hf_image_search(query: str, limit: int = 12) -> list[dict]:
+    q = (query or "").strip()
+    if not q:
+        return []
+    direct = _normalize_hf_repo(q)
+    if direct:
+        return [{"id": direct, "downloads": 0, "likes": 0, "pipeline_tag": "direct", "tags": ["direct"]}]
+    url = (
+        f"https://huggingface.co/api/models?search={urllib.parse.quote(q)}"
+        f"&sort=downloads&direction=-1&limit={min(max(limit * 2, 12), 40)}"
+    )
+    req = urllib.request.Request(url, headers=_hf_headers())
+    with urllib.request.urlopen(req, timeout=15) as r:
+        items = json.loads(r.read())
+    img_tags = {"text-to-image", "image-to-image", "diffusers", "lora", "flux", "sdxl", "stable-diffusion", "comfyui", "controlnet"}
+    out = []
+    for it in items:
+        rid = str(it.get("id") or "")
+        if not rid:
+            continue
+        ptag = str(it.get("pipeline_tag") or "")
+        tags = [str(t).lower() for t in (it.get("tags") or [])]
+        low = (rid + " " + ptag + " " + " ".join(tags)).lower()
+        if any(k in low for k in img_tags) or any(k in q.lower() for k in ("flux", "lora", "sdxl", "vae", "comfy", "klein")):
+            out.append({
+                "id": rid,
+                "downloads": int(it.get("downloads") or 0),
+                "likes": int(it.get("likes") or 0),
+                "pipeline_tag": ptag or "diffusion",
+                "gated": bool(it.get("gated")),
+                "tags": [t for t in tags if t in ("lora", "flux", "sdxl", "diffusers", "safetensors")][:5],
+            })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def hf_image_files(repo_id: str) -> dict:
+    rid = _normalize_hf_repo(repo_id)
+    if not rid:
+        raise ValueError("Invalid Hugging Face repository ID (use owner/repo or URL).")
+    url = f"https://huggingface.co/api/models/{rid}?blobs=true"
+    req = urllib.request.Request(url, headers=_hf_headers())
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.loads(r.read())
+    gated = bool(data.get("gated"))
+    tags = " ".join(str(t) for t in (data.get("tags") or []))
+    files = []
+    for s in data.get("siblings") or []:
+        path = str(s.get("rfilename") or "")
+        if not path.lower().endswith((".safetensors", ".ckpt", ".gguf", ".pt")):
+            continue
+        sz = int(s.get("size") or (s.get("lfs") or {}).get("size") or 0)
+        cat = guess_image_category(path, f"{rid} {tags}")
+        files.append({
+            "path": path,
+            "name": path.rsplit("/", 1)[-1],
+            "size_mb": round(sz / (1024 * 1024), 1),
+            "size_gb": round(sz / (1024 ** 3), 2),
+            "size_bytes": sz,
+            "category": cat,
+        })
+    files.sort(key=lambda x: -x["size_bytes"])
+    return {
+        "repo": rid,
+        "gated": gated,
+        "files": files[:40],
+        "categories": list(IMAGE_CATEGORIES),
+    }
+
+
+def start_hf_image_download(repo_id: str, file_specs: list[dict | str], default_category: str = "auto") -> dict:
+    rid = _normalize_hf_repo(repo_id)
+    if not rid:
+        raise ValueError("Invalid Hugging Face repository ID.")
+    if not file_specs:
+        raise ValueError("No files selected.")
+    items = []
+    for spec in file_specs:
+        if isinstance(spec, str):
+            rel, cat, exp = spec.lstrip("/"), default_category, 0
+        else:
+            rel = str(spec.get("path") or "").lstrip("/")
+            cat = str(spec.get("category") or default_category)
+            exp = int(spec.get("size_bytes") or 0)
+        if not rel or ".." in rel or not rel.lower().endswith((".safetensors", ".ckpt", ".gguf", ".pt")):
+            continue
+        resolved_cat = cat if cat in IMAGE_CATEGORIES else guess_image_category(rel, rid)
+        dest_dir = COMFY_MODELS_DIR / resolved_cat
+        items.append({
+            "url": f"https://huggingface.co/{rid}/resolve/main/{urllib.parse.quote(rel)}",
+            "filename": rel.rsplit("/", 1)[-1],
+            "dest_dir": dest_dir,
+            "expected_bytes": exp,
+        })
+    if not items:
+        raise ValueError("No valid .safetensors/.ckpt/.gguf/.pt files selected.")
+    first_dir = items[0]["dest_dir"]
+    return _stream_download_job(
+        label=f"HF Image · {rid}",
+        target_runner="comfyui",
+        dest_dir=first_dir,
+        items=items,
+        headers=_hf_headers(),
+        sidecar_meta={"source": "huggingface", "repo": rid, "url": f"https://huggingface.co/{rid}"},
+    )
+
+
+# ---- Runner Profile Setup CRUD & Live Probe ----
+def test_runner_endpoint(host: str, port: int, health_path: str = "/health") -> dict:
+    h = str(host or "127.0.0.1").strip()
+    p = int(port or 0)
+    hp = str(health_path or "/health").strip()
+    if not hp.startswith("/"):
+        hp = "/" + hp
+    if not (1 <= p <= 65535):
+        return {"ok": False, "error": "Port must be between 1 and 65535."}
+    url = f"http://{h}:{p}{hp}"
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(url, timeout=2.5) as r:
+            ms = round((time.time() - t0) * 1000)
+            return {"ok": 200 <= r.status < 300, "status": r.status, "latency_ms": ms, "url": url}
+    except Exception as e:
+        return {"ok": False, "url": url, "error": f"{type(e).__name__}: {str(e)[:140]}"}
+
+
+def save_runner_profile(spec: dict, proxy_targets: dict | None = None) -> dict:
+    raw_id = str(spec.get("id") or "").strip().lower()
+    rid = re.sub(r"[^a-z0-9_-]+", "-", raw_id).strip("-_")
+    if not rid or len(rid) < 2 or len(rid) > 32:
+        raise ValueError("Runner ID must be 2–32 chars (letters, digits, - or _).")
+    name = str(spec.get("name") or rid).strip()[:64]
+    host = str(spec.get("host") or "127.0.0.1").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+        raise ValueError("Invalid host.")
+    port = int(spec.get("port") or 0)
+    if not (1 <= port <= 65535):
+        raise ValueError("Port must be between 1 and 65535.")
+    health_path = str(spec.get("health_path") or "/health").strip()
+    if not health_path.startswith("/"):
+        health_path = "/" + health_path
+    api_prefix = str(spec.get("api_prefix") or "/v1").strip()
+    if api_prefix and not api_prefix.startswith("/"):
+        api_prefix = "/" + api_prefix
+    proxy_alias = re.sub(r"[^a-z0-9_-]+", "-", str(spec.get("proxy_alias") or rid).strip().lower()).strip("-_") or rid
+    caps = spec.get("capabilities")
+    if isinstance(caps, str):
+        caps = [c.strip() for c in caps.split(",") if c.strip()]
+    elif not isinstance(caps, list):
+        caps = ["openai", "streaming"]
+    manifest = {
+        "id": rid,
+        "name": name,
+        "description": str(spec.get("description") or "").strip()[:240],
+        "kind": str(spec.get("kind") or "openai").strip().lower(),
+        "enabled": bool(spec.get("enabled", True)),
+        "host": host,
+        "port": port,
+        "health_path": health_path,
+        "api_prefix": api_prefix,
+        "proxy_alias": proxy_alias,
+        "capabilities": [str(c).strip() for c in caps if str(c).strip()][:12],
+        "models_dir": str(spec.get("models_dir") or "").strip(),
+        "start_command": str(spec.get("start_command") or "").strip(),
+        "default_model": str(spec.get("default_model") or "").strip(),
+    }
+    if spec.get("start_script"):
+        manifest["start_script"] = str(spec["start_script"]).strip()
+    RUNNERS_DIR.mkdir(parents=True, exist_ok=True)
+    target = RUNNERS_DIR / f"{rid}.json"
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, target)
+    if proxy_targets is not None:
+        sync_proxy_targets(proxy_targets)
+    manifest["_file"] = target.name
+    manifest["online"] = bool(manifest["enabled"]) and _probe_url(f"http://{host}:{port}{health_path}")
+    return manifest
+
+
+def delete_runner_profile(runner_id: str) -> bool:
+    rid = re.sub(r"[^a-z0-9_-]+", "", str(runner_id or "").strip().lower())
+    if not rid or rid in CORE_RUNNER_IDS:
+        raise ValueError("Cannot delete a built-in core runner profile.")
+    target = RUNNERS_DIR / f"{rid}.json"
+    if not target.is_file():
+        return False
+    target.unlink()
+    return True

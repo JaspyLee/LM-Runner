@@ -1,0 +1,15 @@
+{
+  "id": "comfyui",
+  "name": "ComfyUI (FLUX / SDXL)",
+  "description": "Drop-in template for a local or LAN ComfyUI image/video server with Civitai & Hugging Face model/LoRA downloads.",
+  "kind": "comfyui",
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 8188,
+  "health_path": "/system_stats",
+  "api_prefix": "",
+  "proxy_alias": "comfyui",
+  "capabilities": ["comfyui", "flux2", "image_gen", "image_edit", "lora"],
+  "models_dir": "ComfyUI_windows_portable/ComfyUI/models",
+  "start_command": "python -s ComfyUI\\main.py --enable-dynamic-vram --listen 127.0.0.1 --port 8188"
+}

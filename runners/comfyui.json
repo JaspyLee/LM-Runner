@@ -1,0 +1,15 @@
+{
+  "id": "comfyui",
+  "name": "ComfyUI · FLUX.2",
+  "description": "Local ComfyUI v0.46.0 (AMD ROCm dynamic VRAM) with FLUX.2 Klein 4B/9B, Reference Edit, LoRA loader & Image/Text Consistency Filter",
+  "kind": "comfyui",
+  "enabled": true,
+  "host": "127.0.0.1",
+  "port": 8188,
+  "health_path": "/system_stats",
+  "api_prefix": "",
+  "proxy_alias": "comfyui",
+  "capabilities": ["comfyui", "flux2", "image_gen", "image_edit", "lora", "consistency_filter"],
+  "models_dir": "ComfyUI_windows_portable/ComfyUI/models",
+  "start_command": "D:\\LocalAI\\ComfyUI_windows_portable\\python_embeded\\python.exe -s ComfyUI\\main.py --windows-standalone-build --enable-dynamic-vram --disable-auto-launch --listen 127.0.0.1 --port 8188"
+}

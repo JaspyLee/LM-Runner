@@ -128,8 +128,9 @@ async def generate_image(
     best_of: int = 1,
     expected_text: str = "",
     strict: bool = False,
+    lora: str = "",
 ) -> str:
-    """Generate or edit an image with FLUX.2 Klein via ComfyUI into the workspace, with optional Best-of-N & OCR consistency filter."""
+    """Generate or edit an image with FLUX.2 Klein via ComfyUI into the workspace, with optional LoRA & Best-of-N/OCR consistency filter."""
     rel_target = str(path or "").strip() or f"flux/flux_{int(time.time())}.png"
     if not rel_target.lower().endswith(".png"):
         rel_target += ".png"
@@ -147,6 +148,7 @@ async def generate_image(
             best_of=int(best_of or 1),
             expected_text=str(expected_text or ""),
             strict=bool(strict),
+            lora=str(lora or ""),
         )
     saved, secs, meta = await asyncio.to_thread(work)
     rel = saved.relative_to(resolve('.')).as_posix()
@@ -162,7 +164,7 @@ async def generate_image(
 
 TOOLS = {"generate_image": generate_image, "generate_views": generate_views, "views_to_mesh": views_to_mesh,
          "blender_run": blender_run, "view_image": view_image, "segment_parts": segment_parts}
-ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image", "best_of", "expected_text", "strict"},
+ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image", "best_of", "expected_text", "strict", "lora"},
            "generate_views": {"prompt", "folder", "seed", "image"}, "views_to_mesh": {"folder", "name", "seed", "quality"},
            "blender_run": {"folder", "script"}, "view_image": {"path"}, "segment_parts": {"folder", "parts", "object_name"}}
 

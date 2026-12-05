@@ -185,12 +185,14 @@ def flux_models():
     vae = next((n for n in ("flux2-vae.safetensors", "full_encoder_small_decoder.safetensors") if (vd / n).is_file()), None)
     wf_dir = COMFY_DIR / "user" / "default" / "workflows"
     workflows = sorted(p.name for p in wf_dir.glob("*FLUX*.json")) if wf_dir.is_dir() else []
+    lora_dir = COMFY_DIR / "models" / "loras"
+    loras = sorted(p.name for p in lora_dir.glob("*.safetensors")) if lora_dir.is_dir() else []
     for label, unet, clip, def_steps, def_cfg in FLUX_PRESETS:
         if (dm / unet).is_file() and (te / clip).is_file() and vae:
             return {
                 "ready": True, "variant": label, "unet": unet, "clip": clip, "vae": vae,
                 "default_steps": def_steps, "default_cfg": def_cfg,
-                "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "missing": [],
+                "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "missing": [],
             }
     missing = []
     if not any((dm / u).is_file() for _, u, _, _, _ in FLUX_PRESETS):
@@ -221,6 +223,7 @@ def flux_generate(
     strict=False,
     max_retries=2,
     ref_method="index_timestep_zero",
+    lora="",
 ):
     """Run FLUX.2 Klein Text-to-Image or Reference Image Edit via ComfyUI API, with optional LocalAIConsistencyFilter
     Best-of-N ranking, OCR label verification, reference lock, and strict auto-reroll.
@@ -284,7 +287,23 @@ def flux_generate(
             wf["ref_m_neg"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": neg_ref, "reference_latents_method": ref_method}}
             pos_ref, neg_ref = ["ref_m_pos", 0], ["ref_m_neg", 0]
 
-        wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": ["1", 0], "positive": pos_ref, "negative": neg_ref, "cfg": c}}
+        model_ref = ["1", 0]
+        lora_dir = COMFY_DIR / "models" / "loras"
+        applied_loras = []
+        if (lora or "").strip():
+            for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
+                parts = raw_l.rsplit(":", 1)
+                lname = parts[0].strip()
+                lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
+                    lname += ".safetensors"
+                if (lora_dir / lname).is_file():
+                    lnode = f"lora_{lidx}"
+                    wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
+                    model_ref = [lnode, 0]
+                    applied_loras.append(f"{lname}:{lstrength}")
+
+        wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": pos_ref, "negative": neg_ref, "cfg": c}}
         wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
         wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
 
@@ -340,6 +359,7 @@ def flux_generate(
         "variant": info["variant"], "unet": info["unet"], "clip": info["clip"], "vae": info["vae"],
         "width": w, "height": h, "steps": st, "cfg": c, "seed": best_overall["seed"],
         "refs": len(refs), "best_of": batch, "attempts": best_overall["attempts"],
+        "loras": applied_loras,
         "secs": round(total_secs, 2),
         "grid_path": str(grid_out) if grid_out else None,
         "consistency": best_overall["rep"],

@@ -188,6 +188,13 @@ def _clean_and_crop_piece(
     min_px = 4 if role in ("nose", "mouth") else (16 if is_tiny else 90)
 
     r_ch, g_ch, b_ch, a_ch = im.split()
+    # Zero out 4px outer canvas border dust on full-frame layers (See-through occasionally leaves a stray corner pixel at (w-1, h-1))
+    if w >= 256 and h >= 256:
+        adraw = ImageDraw.Draw(a_ch)
+        adraw.rectangle([0, 0, w - 1, 3], fill=0)
+        adraw.rectangle([0, h - 4, w - 1, h - 1], fill=0)
+        adraw.rectangle([0, 0, 3, h - 1], fill=0)
+        adraw.rectangle([w - 4, 0, w - 1, h - 1], fill=0)
     a_core = a_ch.point(lambda v: 255 if v >= core_th else 0)
     core_bb = a_core.getbbox()
     if not core_bb:
@@ -490,11 +497,12 @@ def build_rig(
     if not pieces:
         raise RuntimeError("Auto-rig failed: no visible RGBA pieces found")
 
-    # Compute overall character bounding box
-    all_x0 = min(p["bbox"][0] for p in pieces)
-    all_y0 = min(p["bbox"][1] for p in pieces)
-    all_x1 = max(p["bbox"][2] for p in pieces)
-    all_y1 = max(p["bbox"][3] for p in pieces)
+    # Compute overall character bounding box from major structural pieces (ignoring tiny specks like nose/mouth)
+    major_pieces = [p for p in pieces if p["area"] >= 300 and p["role"] not in ("nose", "mouth")] or pieces
+    all_x0 = min(p["bbox"][0] for p in major_pieces)
+    all_y0 = min(p["bbox"][1] for p in major_pieces)
+    all_x1 = max(p["bbox"][2] for p in major_pieces)
+    all_y1 = max(p["bbox"][3] for p in major_pieces)
     fig_w = max(1, all_x1 - all_x0)
     fig_h = max(1, all_y1 - all_y0)
     fig_cx = (all_x0 + all_x1) * 0.5

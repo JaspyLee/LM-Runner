@@ -23,7 +23,7 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; padding: 18px 22px 34px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 12px 32px rgba(0,0,0,.35); }
   .stage-wrap { position: relative; height: 420px; background: radial-gradient(circle at 50% 35%, rgba(25,230,255,.10), #0e1422 72%); display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: crosshair; }
-  .stage-wrap canvas { width: 100%; height: 100%; display: block; }
+  .stage-wrap canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
   .chip-bar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; }
   .chip { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(11,15,24,.75); border: 1px solid rgba(255,255,255,.14); color: #dce8ff; backdrop-filter: blur(6px); }
   .meta { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -64,8 +64,8 @@
   </div>
 </div>
 <script src="/mascot/pixi.min.js"></script>
-<script src="/mascot/hero-poses.js?v=38"></script>
-<script src="/mascot/rig2d.js?v=38"></script>
+<script src="/mascot/hero-poses.js?v=39"></script>
+<script src="/mascot/rig2d.js?v=39"></script>
 <script>
 const $ = id => document.getElementById(id);
 const cards = [];

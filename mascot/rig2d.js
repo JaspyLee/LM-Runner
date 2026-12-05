@@ -461,6 +461,16 @@
             sx *= (1.0 + mf * 0.14 - mo * 0.08);
             y += mo * (mouthP.h || 14) * 0.18;
           }
+        } else if (bone === 'neck') {
+          // Smooth intermediate neck joint: rooted to body/shoulders while leaning softly with head so zero gap opens
+          const neckRot = bodyAng + headRot * 0.35;
+          const [rx, ry] = rotPt(x, y, bodyP.x, bodyP.y, bodyAng * 0.45);
+          const [nx, ny] = rotPt(rx, ry, neckP.x, neckP.y + (headP.h || 160) * 0.18, headRot * 0.32);
+          x = nx + bodyDx * 0.65 + headAx * parallaxAmpX * 0.16;
+          y = ny + breathDy - headAy * parallaxAmpY * 0.08;
+          rot = neckRot;
+          sx = breathScaleX;
+          sy = breathScaleY;
         } else {
           // Body / arms / wings / tail
           const [rx, ry] = rotPt(x, y, bodyP.x, bodyP.y, bodyAng * (m.rot || 0.4));

@@ -97,7 +97,7 @@ ROLE_RIG_SPEC: dict[str, dict[str, Any]] = {
     "arm_l":         {"bone": "arm_l",     "px":  0.12, "py":  0.06, "rot": 0.30, "physics": "arm_l"},
     "arm_r":         {"bone": "arm_r",     "px":  0.12, "py":  0.06, "rot": 0.30, "physics": "arm_r"},
     "arms":          {"bone": "body",      "px":  0.12, "py":  0.06, "rot": 0.25, "physics": None},
-    "neck":          {"bone": "body",      "px":  0.18, "py":  0.08, "rot": 0.35, "physics": None},
+    "neck":          {"bone": "neck",      "px":  0.16, "py":  0.10, "rot": 0.35, "physics": None},
     "neckwear":      {"bone": "body",      "px":  0.24, "py":  0.12, "rot": 0.45, "physics": "neckwear"},
     "ear_l":         {"bone": "head",      "px": -0.42, "py": -0.12, "rot": 0.90, "physics": None},
     "ear_r":         {"bone": "head",      "px": -0.42, "py": -0.12, "rot": 0.90, "physics": None},
@@ -390,6 +390,97 @@ def _draw_skeleton_preview(
     bg.convert("RGB").save(out_path)
 
 
+def _carve_collar_opening(
+    pieces_dst: Path,
+    neck_piece: dict[str, Any],
+    top_piece: dict[str, Any],
+    base_rgb: Image.Image | None,
+) -> None:
+    """Fix See-through neck/collar z-overlap automatically using base.png as ground truth:
+    See-through fills the hollow back-interior of open collars on Cloth_Top (hiding the neck on open shirts/blouses),
+    while closed turtlenecks (like Kira's jacket) genuinely sit IN FRONT of the neck.
+    In the overlap between Neck and Cloth_Top, wherever base.png visually matches Neck skin much closer than
+    Cloth_Top fabric, carve a cleanly feathered neckline opening in Cloth_Top so Neck sits naturally BEHIND the
+    front collar rim and BEHIND Face_Skin."""
+    if base_rgb is None:
+        return
+    neck_path = pieces_dst / Path(neck_piece["file"]).name
+    top_path = pieces_dst / Path(top_piece["file"]).name
+    if not (neck_path.is_file() and top_path.is_file()):
+        return
+
+    nx0, ny0, nw, nh = neck_piece["x"], neck_piece["y"], neck_piece["w"], neck_piece["h"]
+    tx0, ty0, tw, th = top_piece["x"], top_piece["y"], top_piece["w"], top_piece["h"]
+    ix0, iy0 = max(nx0, tx0), max(ny0, ty0)
+    ix1, iy1 = min(nx0 + nw, tx0 + tw), min(ny0 + nh, ty0 + th)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return
+
+    neck_im = Image.open(neck_path).convert("RGBA")
+    top_im = Image.open(top_path).convert("RGBA")
+    ow, oh = ix1 - ix0, iy1 - iy0
+    n_crop = neck_im.crop((ix0 - nx0, iy0 - ny0, ix1 - nx0, iy1 - ny0)).tobytes()
+    t_crop = top_im.crop((ix0 - tx0, iy0 - ty0, ix1 - tx0, iy1 - ty0)).tobytes()
+    b_crop = base_rgb.crop((ix0, iy0, ix1, iy1)).tobytes()
+
+    # Estimate typical neck skin color from opaque neck pixels in the upper half of Neck
+    nb_all = neck_im.tobytes()
+    sr, sg, sb, sc = 0, 0, 0, 0
+    for yy in range(0, max(1, nh // 2)):
+        for xx in range(0, nw, 2):
+            i4 = (yy * nw + xx) * 4
+            if nb_all[i4 + 3] > 180:
+                sr += nb_all[i4]; sg += nb_all[i4 + 1]; sb += nb_all[i4 + 2]; sc += 1
+    if sc < 10:
+        return
+    skin_r, skin_g, skin_b = sr / sc, sg / sc, sb / sc
+
+    # Build a binary carve mask on the overlap region where base.png shows neck skin (NOT clothing)
+    carve = bytearray(ow * oh)
+    carved_px = 0
+    for yy in range(oh):
+        for xx in range(ow):
+            idx = yy * ow + xx
+            i4 = idx * 4
+            na = n_crop[i4 + 3]
+            ta = t_crop[i4 + 3]
+            if na < 40 or ta < 20:
+                continue
+            i3 = idx * 3
+            br, bg, bb = b_crop[i3], b_crop[i3 + 1], b_crop[i3 + 2]
+            nr, ng, nb = n_crop[i4], n_crop[i4 + 1], n_crop[i4 + 2]
+            tr, tg, tb = t_crop[i4], t_crop[i4 + 1], t_crop[i4 + 2]
+            # Distance of base.png pixel to Neck pixel (and skin tone) vs to Cloth_Top pixel
+            d_neck = (abs(br - nr) + abs(bg - ng) + abs(bb - nb)) / 3.0
+            d_skin = (abs(br - skin_r) + abs(bg - skin_g) + abs(bb - skin_b)) / 3.0
+            d_top = (abs(br - tr) + abs(bg - tg) + abs(bb - tb)) / 3.0
+            # Carve strictly where base.png clearly matches Neck skin much closer than Cloth_Top fabric
+            # (avoids ever touching cream/ivory blouses or closed collars that already match Cloth_Top!)
+            if min(d_neck, d_skin) < 38.0 and (d_neck + 10.0 < d_top):
+                carve[idx] = 255
+                carved_px += 1
+
+    if carved_px < 12:
+        return
+
+    # Slight 1px blur on carve mask for clean anti-aliased neckline rim
+    from PIL import ImageFilter
+    cm_im = Image.frombytes("L", (ow, oh), bytes(carve)).filter(ImageFilter.GaussianBlur(radius=1.0))
+    cm_bytes = cm_im.tobytes()
+
+    r_ch, g_ch, b_ch, a_ch = top_im.split()
+    a_arr = bytearray(a_ch.tobytes())
+    ox_t, oy_t = ix0 - tx0, iy0 - ty0
+    for yy in range(oh):
+        for xx in range(ow):
+            c_val = cm_bytes[yy * ow + xx]
+            if c_val > 0:
+                ti = (oy_t + yy) * tw + (ox_t + xx)
+                a_arr[ti] = int(a_arr[ti] * (255 - c_val) // 255)
+    a_new = Image.frombytes("L", (tw, th), bytes(a_arr))
+    Image.merge("RGBA", (r_ch, g_ch, b_ch, a_new)).save(top_path)
+
+
 def list_custom_chars() -> list[dict[str, Any]]:
     if not CUSTOM_CHARS_FILE.is_file():
         return []
@@ -518,6 +609,11 @@ def build_rig(
     neck_p = _first("neck")
     top_p = _first("cloth_top", "cloth_bottom")
 
+    # Automatically carve open-collar necklines on Cloth_Top using base.png ground truth so Neck sits cleanly
+    # behind the front collar rim (while preserving closed turtlenecks/jackets in front of Neck!)
+    if neck_p and top_p:
+        _carve_collar_opening(pieces_dst, neck_p, top_p, base_rgb)
+
     # Head center & bounds (use face_skin tight core; sanity-guard height <= 38% of figure height)
     if face_p and (face_p["bbox"][3] - face_p["bbox"][1]) <= fig_h * 0.42:
         hx0, hy0, hx1, hy1 = face_p["bbox"]
@@ -605,37 +701,42 @@ def build_rig(
         if op:
             anchors[opt] = {"x": round(body_x, 1), "y": round(op["cy"], 1)}
 
-    # Ensure sensible draw order for critical facial pieces (face < sclera < iris < lash < hair_front)
-    # while trusting Marigold depth for everything else
-    face_z = next((p["z"] for p in pieces if p["role"] == "face"), None)
-    if face_z is not None:
-        role_boost = {
-            "hair_back": -50,
-            "wings": -45,
-            "tail": -40,
-            "ear_l": -2, "ear_r": -2, "ears": -2,
-            "face": 0,
-            "eye_sclera_l": 10, "eye_sclera_r": 10, "eye_sclera": 10,
-            "eye_iris_l": 14, "eye_iris_r": 14, "eye_iris": 14,
-            "eye_lash_l": 18, "eye_lash_r": 18, "eye_lash": 18,
-            "eye_l": 15, "eye_r": 15, "eyes": 15,
-            "nose": 20,
-            "mouth": 20,
-            "brow_l": 24, "brow_r": 24, "brow": 24,
-            "eyewear": 28,
-            "hair_front": 32,
-            "headwear": 36,
-        }
-        # Only bump facial/hair layers cleanly relative to face so eyes/mouth never hide behind face skin
-        for p in pieces:
-            if p["role"] in role_boost:
-                p["z_sort"] = face_z + role_boost[p["role"]] + p["z"] * 0.01
-            else:
-                p["z_sort"] = p["z"]
-        pieces.sort(key=lambda p: p["z_sort"])
-        for i, p in enumerate(pieces):
-            p["z"] = i
-            p.pop("z_sort", None)
+    # Ensure deterministic anatomical Live2D draw order:
+    # Hair_Back / Wings / Tail < Cloth_Bottom / Legwear / Arms < Neck < Cloth_Top < Neckwear < Ears < Face_Skin < Eyes < Nose/Mouth < Brows < Hair_Front < Headwear
+    face_z = next((p["z"] for p in pieces if p["role"] == "face"), 10)
+    role_order = {
+        "hair_back": -80,
+        "wings": -75,
+        "tail": -70,
+        "legwear": -42,
+        "footwear": -41,
+        "cloth_bottom": -38,
+        "arm_l": -34, "arm_r": -34, "arms": -34,
+        "neck": -26,
+        "cloth_top": -20,
+        "neckwear": -14,
+        "props": -12,
+        "ear_l": -4, "ear_r": -4, "ears": -4,
+        "ear_accessory": -2,
+        "head_base": -1,
+        "face": 0,
+        "eye_sclera_l": 10, "eye_sclera_r": 10, "eye_sclera": 10,
+        "eye_iris_l": 14, "eye_iris_r": 14, "eye_iris": 14,
+        "eye_lash_l": 18, "eye_lash_r": 18, "eye_lash": 18,
+        "eye_l": 15, "eye_r": 15, "eyes": 15,
+        "nose": 20,
+        "mouth": 20,
+        "brow_l": 24, "brow_r": 24, "brow": 24,
+        "eyewear": 28,
+        "hair_front": 32,
+        "headwear": 36,
+    }
+    for p in pieces:
+        p["z_sort"] = face_z + role_order.get(p["role"], -10) + p["z"] * 0.01
+    pieces.sort(key=lambda p: p["z_sort"])
+    for i, p in enumerate(pieces):
+        p["z"] = i
+        p.pop("z_sort", None)
 
     accent = accent_color if re.match(r"^#[0-9a-fA-F]{6}$", str(accent_color or "")) else _sample_accent_color(base_out)
     eye_dist = max(24.0, abs(eye_l["x"] - eye_r["x"]))

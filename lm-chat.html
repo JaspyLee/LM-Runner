@@ -968,6 +968,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
         <button type="button" id="tokHfSave">Save HF</button>
         <span id="tokHfStat" class="badge">unset</span>
       </div>
+      <div id="tokMsg" style="font-size:11.5px;min-height:15px;margin-top:4px;color:var(--accent)"></div>
       <div id="hubComfyAssets" style="margin-top:8px;max-height:140px;overflow-y:auto"></div>
     </details>
     <div id="hubStatus" class="dim"></div>
@@ -3164,16 +3165,35 @@ async function refreshHubExtras() {
     if (!total) box.innerHTML = '<div class="dim" style="font-size:11.5px">No ComfyUI models found yet.</div>';
   } catch { }
 }
-async function saveHubToken(provider, inputId) {
+async function saveHubToken(provider, inputId, btnId) {
   const val = $(inputId).value.trim();
+  const btn = btnId ? $(btnId) : null;
+  const orig = btn ? btn.textContent : '';
+  const msgEl = $('tokMsg');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  if (msgEl) { msgEl.style.color = 'var(--muted)'; msgEl.textContent = 'Saving ' + provider.toUpperCase() + ' token…'; }
   try {
     const r = await fetch(BRIDGE + '/hub/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, value: val }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { $('hubStatus').textContent = j.error || 'Could not save token.'; return; }
+    if (!r.ok) {
+      const err = j.error || ('HTTP ' + r.status + ': Could not save token.');
+      $('hubStatus').textContent = err;
+      if (msgEl) { msgEl.style.color = '#ff6b6b'; msgEl.textContent = err; }
+      return;
+    }
     $(inputId).value = '';
-    $('hubStatus').textContent = val ? ('Saved ' + provider.toUpperCase() + ' token locally.') : ('Cleared ' + provider.toUpperCase() + ' token.');
-    refreshHubExtras();
-  } catch { $('hubStatus').textContent = 'Bridge unreachable.'; }
+    const okMsg = val ? ('Saved ' + provider.toUpperCase() + ' token locally ✓') : ('Cleared ' + provider.toUpperCase() + ' token.');
+    $('hubStatus').textContent = okMsg;
+    if (msgEl) { msgEl.style.color = 'var(--accent)'; msgEl.textContent = okMsg; }
+    if (btn) { btn.textContent = val ? 'Saved ✓' : 'Cleared'; setTimeout(() => { btn.textContent = orig; }, 1600); }
+    await refreshHubExtras();
+  } catch (e) {
+    const err = 'Bridge unreachable: ' + (e.message || e);
+    $('hubStatus').textContent = err;
+    if (msgEl) { msgEl.style.color = '#ff6b6b'; msgEl.textContent = err; }
+  } finally {
+    if (btn) { btn.disabled = false; if (btn.textContent === 'Saving…') btn.textContent = orig; }
+  }
 }
 async function searchHub() {
   if (hubSource === 'civitai') return searchCivitaiHub();
@@ -3490,8 +3510,8 @@ $('acClose').onclick = () => { clearInterval(coderPollTimer); $('dlg').close(); 
 $('hubGo').onclick = searchHub;
 $('hubQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchHub(); } });
 $('hubSourceSeg').querySelectorAll('button').forEach(b => b.onclick = () => setHubSource(b.dataset.hsrc));
-$('tokCivitaiSave').onclick = () => saveHubToken('civitai', 'tokCivitai');
-$('tokHfSave').onclick = () => saveHubToken('hf', 'tokHf');
+$('tokCivitaiSave').onclick = () => saveHubToken('civitai', 'tokCivitai', 'tokCivitaiSave');
+$('tokHfSave').onclick = () => saveHubToken('hf', 'tokHf', 'tokHfSave');
 $('hubAdv').addEventListener('toggle', () => { if ($('hubAdv').open) refreshHubExtras(); });
 $('hubClose').onclick = () => { clearInterval(hubPollTimer); $('dlg').close(); };
 $('agClose').onclick = () => $('dlg').close();

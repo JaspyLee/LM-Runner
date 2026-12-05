@@ -890,8 +890,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send(400, {"error": f"bad profile update: {e}"})
         if self.path == "/hub/download":
-            if remote_web.is_remote_req(self.headers):
-                return self._send(403, {"error": "Model downloads can only be started from the local PC."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
@@ -916,8 +914,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return self._send(400, {"error": "bad request"})
         if self.path == "/hub/tokens":
-            if remote_web.is_remote_req(self.headers):
-                return self._send(403, {"error": "API tokens can only be updated from the local PC."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
@@ -928,8 +924,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send(500, {"error": str(e)})
         if self.path == "/hub/civitai/download":
-            if remote_web.is_remote_req(self.headers):
-                return self._send(403, {"error": "Model downloads can only be started from the local PC."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
@@ -950,8 +944,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send(500, {"error": str(e)})
         if self.path == "/hub/hf-image/download":
-            if remote_web.is_remote_req(self.headers):
-                return self._send(403, {"error": "Model downloads can only be started from the local PC."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(n) if 0 < n < 32000 else b"{}")
@@ -978,8 +970,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send(400, {"ok": False, "error": str(e)})
         if self.path == "/runners/save":
-            if remote_web.is_remote_req(self.headers):
-                return self._send(403, {"error": "Runner profiles can only be modified from the local PC."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
@@ -990,8 +980,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send(500, {"error": str(e)})
         if self.path == "/runners/delete":
-            if remote_web.is_remote_req(self.headers):
-                return self._send(403, {"error": "Runner profiles can only be modified from the local PC."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")

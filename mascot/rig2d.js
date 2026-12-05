@@ -176,7 +176,7 @@
         img.crossOrigin = 'anonymous';
         img.onload = () => { textures[p.file] = PIXI.Texture.from(img); resolve(); };
         img.onerror = () => resolve();
-        img.src = baseUrl + p.file;
+        img.src = baseUrl + p.file + '?v=' + (rig.created || Date.now());
       })));
       return new Rig2DModel(rig, baseUrl, textures);
     }
@@ -362,11 +362,12 @@
       this._layerContainer.scale.set(af.scale * af.scaleX, af.scale * af.scaleY);
       this._layerContainer.rotation = (af.rot * Math.PI) / 180;
 
-      const bodyAng = (P.ParamBodyAngleZ + P.ParamBodyAngleX * 0.25) * Math.PI / 180;
-      const bodyDx = P.ParamBodyAngleX * 0.55;
-      const breathDy = -P.ParamBreath * 6.5 + bounceY;
-      const breathScaleY = 1.0 + P.ParamBreath * 0.012;
-      const breathScaleX = 1.0 - P.ParamBreath * 0.005;
+      // Subtle unified torso sway so Cloth_Top, Neck, Arms, and the neck-hinge stay 100% locked together (zero shear/gap!)
+      const bodyAng = (P.ParamBodyAngleZ + P.ParamBodyAngleX * 0.22) * 0.42 * Math.PI / 180;
+      const bodyDx = P.ParamBodyAngleX * 0.30;
+      const breathDy = -P.ParamBreath * 5.5 + bounceY;
+      const breathScaleY = 1.0 + P.ParamBreath * 0.010;
+      const breathScaleX = 1.0 - P.ParamBreath * 0.004;
 
       const headAx = P.ParamAngleX / 30.0; // -1..1
       const headAy = P.ParamAngleY / 30.0; // -1..1
@@ -462,30 +463,32 @@
             y += mo * (mouthP.h || 14) * 0.18;
           }
         } else if (bone === 'neck') {
-          // Smooth intermediate neck joint: rooted to body/shoulders while leaning softly with head so zero gap opens
-          const neckRot = bodyAng + headRot * 0.35;
-          const [rx, ry] = rotPt(x, y, bodyP.x, bodyP.y, bodyAng * 0.45);
-          const [nx, ny] = rotPt(rx, ry, neckP.x, neckP.y + (headP.h || 160) * 0.18, headRot * 0.32);
-          x = nx + bodyDx * 0.65 + headAx * parallaxAmpX * 0.16;
-          y = ny + breathDy - headAy * parallaxAmpY * 0.08;
-          rot = neckRot;
+          // Locked cleanly to the unified torso transform at the collar, leaning softly with head at the chin
+          const [rx, ry] = rotPt(x, y, bodyP.x, bodyP.y, bodyAng);
+          const neckBaseY = neckP.y + (headP.h || 160) * 0.16;
+          const [nx, ny] = rotPt(rx, ry, neckP.x, neckBaseY, headRot * 0.28);
+          x = nx + bodyDx + headAx * parallaxAmpX * 0.12;
+          y = ny + breathDy - headAy * parallaxAmpY * 0.06;
+          rot = bodyAng + headRot * 0.28;
           sx = breathScaleX;
           sy = breathScaleY;
         } else {
-          // Body / arms / wings / tail
-          const [rx, ry] = rotPt(x, y, bodyP.x, bodyP.y, bodyAng * (m.rot || 0.4));
-          x = rx + bodyDx * (m.rot || 0.5) + headAx * parallaxAmpX * (m.px || 0) * 0.45;
+          // Body / arms / wings / tail — ALL share the exact same unified torso transform so collar & neck never drift apart
+          const [rx, ry] = rotPt(x, y, bodyP.x, bodyP.y, bodyAng);
+          x = rx + bodyDx + headAx * parallaxAmpX * (m.px || 0) * 0.22;
           y = ry + breathDy;
-          rot = bodyAng * (m.rot || 0.4);
+          rot = bodyAng;
           sx = breathScaleX;
           sy = breathScaleY;
           if (bone === 'arm_l' && A.arm_l) {
+            const [salx, saly] = rotPt(A.arm_l.x, A.arm_l.y, bodyP.x, bodyP.y, bodyAng);
             const sway = Math.sin(this._time * 1.45) * 0.025 + P.ParamBreath * 0.02 + (af.armL || 0);
-            const [ax, ay] = rotPt(x, y, A.arm_l.x + bodyDx, A.arm_l.y + breathDy, sway);
+            const [ax, ay] = rotPt(x, y, salx + bodyDx, saly + breathDy, sway);
             x = ax; y = ay; rot += sway;
           } else if (bone === 'arm_r' && A.arm_r) {
+            const [sarx, sary] = rotPt(A.arm_r.x, A.arm_r.y, bodyP.x, bodyP.y, bodyAng);
             const sway = -Math.sin(this._time * 1.45) * 0.025 - P.ParamBreath * 0.02 + (af.armR || 0);
-            const [ax, ay] = rotPt(x, y, A.arm_r.x + bodyDx, A.arm_r.y + breathDy, sway);
+            const [ax, ay] = rotPt(x, y, sarx + bodyDx, sary + breathDy, sway);
             x = ax; y = ay; rot += sway;
           }
         }

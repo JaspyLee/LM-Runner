@@ -536,7 +536,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", types.get(ext, "application/octet-stream"))
         if ext == ".psd":
             self.send_header("Content-Disposition", f'attachment; filename="{target.name}"')
-        self.send_header("Cache-Control", "no-cache" if ext in (".html", ".json") else "max-age=86400")
+        is_gen = rel.replace("\\", "/").startswith("generated/")
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate" if (is_gen or ext in (".html", ".json")) else "max-age=86400")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers(); self.wfile.write(body)
 

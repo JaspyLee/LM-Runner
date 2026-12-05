@@ -460,6 +460,80 @@ def _doctor_report(proj: Path) -> dict:
     }
 
 
+async def _tool_visual_orchestrate(
+    request: str,
+    session_id: str = "",
+    canvas_path: str = "",
+    locked_refs: str = "",
+    width: int = 1024,
+    height: int = 1024,
+    template: str = "",
+    hard_lock: bool = True,
+    geometry_lock: str = "none",
+) -> str:
+    import asyncio, creative_tools, flux_orchestrator
+    creative_tools._ensure_comfy()
+    refs_list = [r.strip() for r in str(locked_refs or "").split(",") if r.strip()] if locked_refs else None
+    res = await asyncio.to_thread(
+        flux_orchestrator.orchestrate_turn,
+        user_request=str(request),
+        session_id=str(session_id or ""),
+        canvas_rel=str(canvas_path or ""),
+        locked_ref_rels=refs_list,
+        width=int(width or 1024),
+        height=int(height or 1024),
+        force_template=str(template or ""),
+        hard_lock=bool(hard_lock),
+        geometry_lock=str(geometry_lock or "none"),
+    )
+    t = res["turn"]
+    meta = {
+        "session_id": res["session_id"],
+        "turn": t["turn"],
+        "parent_turn": t.get("parent_turn"),
+        "rel": t["image_rel"],
+        "maskRel": t.get("mask_rel"),
+        "overlayRel": t.get("overlay_rel"),
+        "template": t["template"],
+        "prompt": t["global_prompt"],
+        "width": t["width"],
+        "height": t["height"],
+        "steps": t["steps"],
+        "seed": t["seed"],
+        "secs": t["secs"],
+        "denoise": t["denoise"],
+        "hardLock": t["hard_lock"],
+        "drift": t.get("untouched_drift"),
+        "verified": t.get("verified"),
+        "attempts": len(t.get("attempts") or []),
+    }
+    drift_str = f", untouched_drift={t['untouched_drift']:.3f}" if t.get("untouched_drift") is not None else ""
+    return (
+        f"Studio session `{res['session_id']}` Turn {t['turn']} ({t['template']}, "
+        f"{t['width']}x{t['height']}, denoise={t['denoise']}, HARD_LOCK={t['hard_lock']}{drift_str}, "
+        f"verified={t['verified']}, {len(t.get('attempts') or [])} attempt(s), {t['secs']}s).\n"
+        f"Image: {t['image_rel']}\nPost-render caption: {t.get('post_caption') or ''}\n"
+        f"[STUDIO_TURN:{json.dumps(meta)}]"
+    )
+
+
+async def _tool_visual_inspect(image_path: str, target_phrase: str = "") -> str:
+    import asyncio, creative_tools, flux_orchestrator
+    creative_tools._ensure_comfy()
+    src = _ws_path(str(image_path))
+    if not src.is_file():
+        return f"Image not found: {image_path}"
+    out_m = _ws_path(f"studio/_inspect_mask_{int(time.time()*1000)}.png") if target_phrase else None
+    res = await asyncio.to_thread(flux_orchestrator.inspect_and_ground, src, str(target_phrase or ""), out_m)
+    return json.dumps(res, indent=2)
+
+
+async def _tool_visual_revert(session_id: str, turn: int) -> str:
+    import flux_orchestrator
+    sess = flux_orchestrator.revert_session(str(session_id), int(turn))
+    return f"Reverted studio session `{sess['session_id']}` active canvas to Turn {sess['active_turn']}. Next edit will branch from Turn {sess['active_turn']}."
+
+
 TOOLS.update({
     "repo_map": workspace_git.repo_map,
     "git_status": workspace_git.git_status,
@@ -468,6 +542,9 @@ TOOLS.update({
     "run_command": workspace_git.run_command,
     "remember_fact": _tool_remember_fact,
     "spawn_subagent": _tool_spawn_subagent,
+    "visual_orchestrate": _tool_visual_orchestrate,
+    "visual_inspect": _tool_visual_inspect,
+    "visual_revert": _tool_visual_revert,
 })
 ALLOWED_ARGS.update({
     "repo_map": {"path", "max_files"},
@@ -477,6 +554,9 @@ ALLOWED_ARGS.update({
     "run_command": {"command", "cwd"},
     "remember_fact": {"key", "value", "category"},
     "spawn_subagent": {"goal", "focus_path", "role"},
+    "visual_orchestrate": {"request", "session_id", "canvas_path", "locked_refs", "width", "height", "template", "hard_lock", "geometry_lock"},
+    "visual_inspect": {"image_path", "target_phrase"},
+    "visual_revert": {"session_id", "turn"},
 })
 try:
     import creative_tools
@@ -940,6 +1020,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, comfy_tools.live2d_status())
             except Exception as e:
                 return self._send(500, {"ready": False, "error": str(e)})
+        if parsed_req.path == "/studio/status":
+            try:
+                import flux_orchestrator
+                return self._send(200, flux_orchestrator.status())
+            except Exception as e:
+                return self._send(500, {"ready": False, "error": str(e)})
+        if parsed_req.path == "/studio/session":
+            qs = parse_qs(parsed_req.query)
+            try:
+                import flux_orchestrator
+                sid = (qs.get("id") or ["default"])[0].strip()
+                return self._send(200, {"ok": True, "session": flux_orchestrator.load_session(sid)})
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)})
         if self.path == "/gpu":
             # GPU memory in use, so LM Chat can switch engines as soon as the old model has really let go.
             return self._send(200, {"dedicated_gb": gpu_dedicated_gb()})
@@ -1320,6 +1414,101 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "prompt": prompt, **meta,
                 })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/studio/turn":
+            try:
+                import base64, time, creative_tools, flux_orchestrator
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 45_000_000 else b"{}")
+                user_req = str(req.get("request") or req.get("prompt") or "").strip()
+                if not user_req:
+                    return self._send(400, {"ok": False, "error": "Provide a request/prompt"})
+                sid = str(req.get("session_id") or "").strip() or f"studio_{int(time.time())}"
+                canvas_rel = str(req.get("canvas_rel") or "").strip()
+                locked_refs = req.get("locked_refs")
+                if isinstance(locked_refs, list):
+                    locked_refs = [str(x).strip() for x in locked_refs if str(x).strip()]
+                else:
+                    locked_refs = None
+                # Save any attached base64 images into studio/<sid>/uploads/
+                raw_imgs = req.get("images") or []
+                if isinstance(raw_imgs, list) and raw_imgs:
+                    up_dir = _ws_path(f"studio/{sid}/uploads")
+                    up_dir.mkdir(parents=True, exist_ok=True)
+                    saved_rels = []
+                    for i, s in enumerate(raw_imgs[:4]):
+                        s = str(s or "").strip()
+                        if s.startswith("data:image/"):
+                            _, b64 = s.split(",", 1)
+                            up_p = up_dir / f"upload_{int(time.time()*1000)}_{i}.png"
+                            up_p.write_bytes(base64.b64decode(b64))
+                            saved_rels.append(up_p.relative_to(_ws_path(".")).as_posix())
+                        elif s:
+                            saved_rels.append(s)
+                    sess_now = flux_orchestrator.load_session(sid)
+                    if saved_rels:
+                        if not canvas_rel and not sess_now.get("turns"):
+                            canvas_rel = saved_rels[0]
+                            if len(saved_rels) > 1:
+                                locked_refs = (locked_refs or []) + saved_rels[1:4]
+                        else:
+                            locked_refs = (locked_refs or [r["rel"] for r in sess_now.get("locked_refs") or []]) + saved_rels[:3]
+                            locked_refs = list(dict.fromkeys(locked_refs))[:3]
+                creative_tools._ensure_comfy()
+                res = flux_orchestrator.orchestrate_turn(
+                    user_request=user_req,
+                    session_id=sid,
+                    canvas_rel=canvas_rel,
+                    locked_ref_rels=locked_refs,
+                    width=int(req.get("width") or 1024),
+                    height=int(req.get("height") or 1024),
+                    force_template=str(req.get("template") or ""),
+                    hard_lock=(bool(req["hard_lock"]) if "hard_lock" in req and req["hard_lock"] is not None else None),
+                    geometry_lock=str(req.get("geometry_lock") or ""),
+                    max_retries=int(req.get("max_retries") if req.get("max_retries") is not None else 2),
+                    seed=(int(req["seed"]) if req.get("seed") not in (None, "", -1) else None),
+                )
+                return self._send(200, res)
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/studio/revert":
+            try:
+                import flux_orchestrator
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
+                sess = flux_orchestrator.revert_session(str(req.get("session_id") or "default"), int(req.get("turn") or 0))
+                return self._send(200, {"ok": True, "session": sess})
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)})
+        if self.path == "/studio/refs":
+            try:
+                import flux_orchestrator
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 32000 else b"{}")
+                sess = flux_orchestrator.set_session_refs(str(req.get("session_id") or "default"), list(req.get("locked_refs") or []))
+                return self._send(200, {"ok": True, "session": sess})
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)})
+        if self.path == "/studio/inspect":
+            try:
+                import time, creative_tools, flux_orchestrator
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 32000 else b"{}")
+                src = _ws_path(str(req.get("path") or req.get("rel") or ""))
+                if not src.is_file():
+                    return self._send(404, {"ok": False, "error": "Image not found"})
+                phrase = str(req.get("phrase") or "").strip()
+                stamp = int(time.time() * 1000)
+                out_m = _ws_path(f"studio/_insp_mask_{stamp}.png") if phrase else None
+                out_o = _ws_path(f"studio/_insp_ov_{stamp}.png") if phrase else None
+                creative_tools._ensure_comfy()
+                res = flux_orchestrator.inspect_and_ground(src, phrase, out_m, out_o)
+                if out_m and out_m.is_file():
+                    res["mask_rel"] = out_m.relative_to(_ws_path(".")).as_posix()
+                if out_o and out_o.is_file():
+                    res["overlay_rel"] = out_o.relative_to(_ws_path(".")).as_posix()
+                return self._send(200, res)
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/mascot/choreograph":

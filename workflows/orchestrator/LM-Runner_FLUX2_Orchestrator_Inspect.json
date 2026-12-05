@@ -1,0 +1,155 @@
+{
+  "_meta": {
+    "name": "LM-Runner FLUX.2 Visual Grounding & Inspection",
+    "template_id": "inspect",
+    "description": "Florence-2 detailed caption + phrase grounding [x1,y1,x2,y2] -> SAM 2 clean segmentation mask."
+  },
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "{{CANVAS_IMAGE}}"
+    }
+  },
+  "2": {
+    "class_type": "DownloadAndLoadFlorence2Model",
+    "inputs": {
+      "model": "microsoft/Florence-2-base-ft",
+      "precision": "bf16",
+      "attention": "sdpa"
+    }
+  },
+  "3": {
+    "class_type": "Florence2Run",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "florence2_model": [
+        "2",
+        0
+      ],
+      "text_input": "",
+      "task": "more_detailed_caption",
+      "fill_mask": false,
+      "keep_model_loaded": true,
+      "max_new_tokens": 256,
+      "num_beams": 3,
+      "do_sample": false,
+      "seed": 42
+    }
+  },
+  "4": {
+    "class_type": "Y7Nodes_ShowAnything",
+    "inputs": {
+      "anything": [
+        "3",
+        2
+      ]
+    }
+  },
+  "5": {
+    "class_type": "Florence2Run",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "florence2_model": [
+        "2",
+        0
+      ],
+      "text_input": "{{TARGET_PHRASE}}",
+      "task": "caption_to_phrase_grounding",
+      "fill_mask": true,
+      "keep_model_loaded": false,
+      "max_new_tokens": 256,
+      "num_beams": 3,
+      "do_sample": false,
+      "seed": 42
+    }
+  },
+  "6": {
+    "class_type": "Y7Nodes_ShowAnything",
+    "inputs": {
+      "anything": [
+        "5",
+        3
+      ]
+    }
+  },
+  "7": {
+    "class_type": "Florence2toCoordinates",
+    "inputs": {
+      "data": [
+        "5",
+        3
+      ],
+      "index": "{{BOX_INDEX}}",
+      "batch": false
+    }
+  },
+  "8": {
+    "class_type": "DownloadAndLoadSAM2Model",
+    "inputs": {
+      "model": "sam2_hiera_base_plus.safetensors",
+      "segmentor": "single_image",
+      "device": "cuda",
+      "precision": "bf16"
+    }
+  },
+  "9": {
+    "class_type": "Sam2Segmentation",
+    "inputs": {
+      "sam2_model": [
+        "8",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ],
+      "bboxes": [
+        "7",
+        1
+      ],
+      "keep_model_loaded": false
+    }
+  },
+  "10": {
+    "class_type": "GrowMaskWithBlur",
+    "inputs": {
+      "mask": [
+        "9",
+        0
+      ],
+      "expand": 8,
+      "incremental_expandrate": 0.0,
+      "tapered_corners": true,
+      "flip_input": false,
+      "blur_radius": 8.0,
+      "lerp_alpha": 1.0,
+      "decay_factor": 1.0,
+      "fill_holes": true
+    }
+  },
+  "11": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "10",
+        0
+      ]
+    }
+  },
+  "12": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "{{MASK_PREFIX}}"
+    }
+  }
+}

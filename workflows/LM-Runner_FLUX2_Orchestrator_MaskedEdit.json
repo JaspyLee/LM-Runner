@@ -1,0 +1,256 @@
+{
+  "_meta": {
+    "name": "LM-Runner FLUX.2 Orchestrator - Masked Surgical Edit",
+    "template_id": "masked_edit",
+    "description": "Non-destructive SetLatentNoiseMask + Flux2KleinMaskRefController + IdentityFeatureTransferFinal (HARD_LOCK) with dynamic denoise."
+  },
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "flux-2-klein-4b.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen_3_4b.safetensors",
+      "type": "flux2",
+      "device": "default"
+    }
+  },
+  "3": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "{{CANVAS_IMAGE}}"
+    }
+  },
+  "5": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "{{MASK_IMAGE}}"
+    }
+  },
+  "6": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "5",
+        0
+      ],
+      "channel": "red"
+    }
+  },
+  "7": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "4",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    }
+  },
+  "8": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {
+      "samples": [
+        "7",
+        0
+      ],
+      "mask": [
+        "6",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "{{GLOBAL_PROMPT}}",
+      "clip": [
+        "2",
+        0
+      ]
+    }
+  },
+  "10": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "2",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "Flux2KleinMultiReferenceLatent",
+    "inputs": {
+      "conditioning": [
+        "9",
+        0
+      ],
+      "latent_1": [
+        "7",
+        0
+      ]
+    }
+  },
+  "12": {
+    "class_type": "Flux2KleinMultiReferenceLatent",
+    "inputs": {
+      "conditioning": [
+        "10",
+        0
+      ],
+      "latent_1": [
+        "7",
+        0
+      ]
+    }
+  },
+  "13": {
+    "class_type": "Flux2KleinMaskRefController",
+    "inputs": {
+      "conditioning": [
+        "11",
+        0
+      ],
+      "mask": [
+        "6",
+        0
+      ],
+      "strength": 0.85,
+      "invert_mask": true,
+      "feather": 2,
+      "reference_index": 0,
+      "debug": false
+    }
+  },
+  "14": {
+    "class_type": "IdentityFeatureTransferFinal",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "preset": "HARD_LOCK",
+      "enabled": true,
+      "reference_index": 0,
+      "reference_indices": "all",
+      "similarity_floor": 0.04,
+      "softmax_temperature": 0.025,
+      "mask_threshold": 1.0,
+      "double_blocks": "0:0.15,1:0.20,2:0.25,3:0.30,4:0.30,5:0.25,6:0.20,7:0.15",
+      "single_blocks": "0:0.10,1:0.10,2:0.10,3:0.10",
+      "debug": false,
+      "mask_behavior": "focus_only"
+    }
+  },
+  "15": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42
+    }
+  },
+  "16": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "17": {
+    "class_type": "Flux2Scheduler",
+    "inputs": {
+      "steps": 10,
+      "width": 1024,
+      "height": 1024
+    }
+  },
+  "18": {
+    "class_type": "SplitSigmas",
+    "inputs": {
+      "sigmas": [
+        "17",
+        0
+      ],
+      "step": 2
+    }
+  },
+  "19": {
+    "class_type": "CFGGuider",
+    "inputs": {
+      "model": [
+        "14",
+        0
+      ],
+      "positive": [
+        "13",
+        0
+      ],
+      "negative": [
+        "12",
+        0
+      ],
+      "cfg": 1.0
+    }
+  },
+  "20": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": [
+        "15",
+        0
+      ],
+      "guider": [
+        "19",
+        0
+      ],
+      "sampler": [
+        "16",
+        0
+      ],
+      "sigmas": [
+        "18",
+        1
+      ],
+      "latent_image": [
+        "8",
+        0
+      ]
+    }
+  },
+  "21": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "20",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    }
+  },
+  "22": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "21",
+        0
+      ],
+      "filename_prefix": "{{OUT_PREFIX}}"
+    }
+  }
+}

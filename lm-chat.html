@@ -2351,7 +2351,7 @@ async function runSlashCommand(raw) {
           '### 🎭 Live2D ComfyUI Studio Status',
           `- **Ready:** ${st.ready ? '✅ Full Stack Ready' : '⚠ Incomplete setup'} (ComfyUI ${st.comfy_up ? '🟢 running' : '⚪ on-demand'})`,
           `- **Character Generator:** ${st.flux_ready ? '✅ `' + st.flux_variant + '`' : '⚠ FLUX not ready'}`,
-          `- **24-Layer Cubism PSD (`ComfyUI-See-through`):** LayerDiff3D ${st.layerdiff_local ? '✅ local' : '⏳ auto-dl'} · Marigold Depth ${st.marigold_local ? '✅ local' : '⏳ auto-dl'} · Studio Exporter ${st.studio_node_installed ? '✅' : '⚠'}`,
+          `- **24-Layer Cubism PSD (\`ComfyUI-See-through\`):** LayerDiff3D ${st.layerdiff_local ? '✅ local' : '⏳ auto-dl'} · Marigold Depth ${st.marigold_local ? '✅ local' : '⏳ auto-dl'} · Studio Exporter ${st.studio_node_installed ? '✅' : '⚠'}`,
           `- **Visual ComfyUI Workflows:** ${wfs}`,
           `- **Auto-Rigged Characters:** ${(st.custom_chars || []).map(c => '`' + c.name + '`').join(', ') || '*none yet*'} · [🎭 Open Rig Review Studio](${BRIDGE}/mascot/review.html)`,
           `- **Custom Mascot Outfits:** ${couts}`,

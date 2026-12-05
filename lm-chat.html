@@ -675,8 +675,50 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docBody { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 #docEd { flex: 1; min-width: 0; width: 100%; height: 100%; resize: none; border: 0; outline: none; background: var(--bg); color: var(--text); padding: 14px 16px; font: 13.5px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 2; overflow-y: auto; }
 #docPrev { flex: 1; min-width: 0; height: 100%; overflow-y: auto; padding: 14px 18px; background: var(--bg); color: var(--text); border-left: 1px solid var(--line); line-height: 1.6; }
-#docPrev[hidden], #docEd[hidden] { display: none; }
+#docPrev img { max-width: 100%; height: auto; border-radius: 8px; margin: 8px 0; border: 1px solid var(--line); display: block; cursor: pointer; }
+#docPrev[hidden], #docEd[hidden], #docImgWrap[hidden] { display: none; }
 #docPane[data-view="preview"] #docPrev { border-left: 0; }
+#docPane[data-view="images"] #docSave, #docPane[data-view="images"] #docPull { display: none; }
+#docImgWrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+#docImgBar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 45%, transparent); flex: none; }
+#docImgLayout { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
+#docImgLayout button { border: 0; border-radius: 0; padding: 4px 9px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; white-space: nowrap; }
+#docImgLayout button.on { background: var(--accent); color: #fff; }
+#docImgFolder { max-width: 150px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 4px 7px; font-size: 12px; }
+#docImgSearch { flex: 1 1 110px; min-width: 90px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; font-size: 12px; }
+#docImgBar > button { padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; white-space: nowrap; }
+#docImgBar > button:hover { border-color: var(--accent); color: var(--accent); }
+#docImgGrid { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--img-tile, 152px), 1fr)); grid-auto-rows: max-content; gap: 10px; align-content: start; }
+#docImgGrid[hidden] { display: none; }
+.dimg-empty { grid-column: 1 / -1; text-align: center; padding: 40px 18px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.dimg-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); cursor: pointer; transition: border-color .14s ease, transform .14s ease, box-shadow .14s ease; }
+.dimg-card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.22); }
+.dimg-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.dimg-thumb { aspect-ratio: 4 / 3; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; background-color: #101319; background-image: linear-gradient(45deg, rgba(255,255,255,.045) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.045) 75%), linear-gradient(45deg, rgba(255,255,255,.045) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.045) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.dimg-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.dimg-cap { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dimg-name { font-size: 11.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dimg-sub { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#docImgViewer { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#docImgViewer[hidden] { display: none; }
+#docImgActBar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 35%, transparent); flex: none; font-size: 12px; }
+#docImgActBar button, #docImgActBar a { padding: 3px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; cursor: pointer; font-size: 11.5px; white-space: nowrap; }
+#docImgActBar button:hover, #docImgActBar a:hover { border-color: var(--accent); color: var(--accent); }
+#docImgActBar button:disabled { opacity: .45; cursor: default; }
+#docImgCount, #docImgZoomLbl { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 3px; }
+#docImgActSep { flex: 1 1 8px; }
+#docImgStage { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 14px; position: relative; background-color: #0d1016; background-image: linear-gradient(45deg, rgba(255,255,255,.04) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.04) 75%), linear-gradient(45deg, rgba(255,255,255,.04) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.04) 75%); background-size: 20px 20px; background-position: 0 0, 10px 10px; }
+#docImgStage.zoomed { align-items: flex-start; justify-content: flex-start; }
+#docImgFull { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 34px rgba(0,0,0,.45); cursor: zoom-in; transition: box-shadow .15s ease; }
+#docImgStage.zoomed #docImgFull { max-width: none; max-height: none; cursor: zoom-out; margin: auto; }
+#docImgInfo { padding: 5px 12px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: color-mix(in srgb, var(--panel) 45%, transparent); flex: none; }
+#docImgInfo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#docImgStrip { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--line); overflow-x: auto; flex: none; background: color-mix(in srgb, var(--panel) 55%, transparent); }
+#docImgStrip[hidden] { display: none; }
+.dimg-mini { width: 46px; height: 46px; flex: none; border-radius: 6px; border: 2px solid transparent; overflow: hidden; background: #101319; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.dimg-mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dimg-mini:hover { border-color: color-mix(in srgb, var(--accent) 65%, transparent); }
+.dimg-mini.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 #docFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px max(7px, env(safe-area-inset-bottom)) 12px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); flex: none; }
 #docLiveBadge { display: none; align-items: center; gap: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; color: var(--accent); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 8%, transparent); flex: none; }
 #docMobileBack { position: fixed; top: max(10px, env(safe-area-inset-top)); right: calc(12px + var(--duo-rail, 0px)); z-index: 30; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 600 12.5px/1 system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.3); cursor: pointer; }
@@ -703,6 +745,7 @@ body.doc-open.doc-mobile-full #docResize, body.doc-open.doc-mobile-full #docExpa
 body.doc-open.doc-mobile-full #docPane header { padding-right: calc(10px + var(--duo-rail, 0px)); }
 body.doc-open.doc-mobile-full #docBar { padding-right: calc(10px + var(--duo-rail, 0px)); }
 body.doc-open.doc-mobile-full #docEd, body.doc-open.doc-mobile-full #docPrev { padding-right: calc(14px + var(--duo-rail, 0px)); font-size: 15px; }
+body.doc-open.doc-mobile-full #docImgBar, body.doc-open.doc-mobile-full #docImgActBar, body.doc-open.doc-mobile-full #docImgGrid, body.doc-open.doc-mobile-full #docImgStrip { padding-right: calc(10px + var(--duo-rail, 0px)); }
 body.doc-open.doc-mobile-full #docFoot { padding-right: calc(10px + var(--duo-rail, 0px)); padding-bottom: calc(8px + var(--duo-bot, env(safe-area-inset-bottom))); }
 body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
 </style>
@@ -821,20 +864,57 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
   <div id="docBar">
     <select id="docPicker" title="Open a file from the active workspace"><option value="">Workspace files…</option></select>
     <button type="button" id="docNew" title="New blank document">＋ New</button>
-    <button type="button" id="docOpenLocal" title="Open a file from your device (.md, .txt, code, .docx, .pdf)">📂</button>
+    <button type="button" id="docOpenLocal" title="Open a file or image from your device (.md, .txt, code, .docx, .pdf, .png, .jpg, .webp)">📂</button>
     <button type="button" id="docSave" class="primary" title="Save to workspace (Ctrl+S)">💾 Save</button>
     <button type="button" id="docPull" title="Insert latest assistant reply into editor">← Reply</button>
-    <button type="button" id="docAttach" title="Attach this document to the chat composer">💬 Chat</button>
-    <button type="button" id="docDl" title="Download this document">↓</button>
+    <button type="button" id="docAttach" title="Attach this document or image to the chat composer">💬 Chat</button>
+    <button type="button" id="docDl" title="Download this document or image">↓</button>
     <div id="docModes" role="group" aria-label="Editor view mode">
       <button type="button" data-dview="edit" class="on">Edit</button>
       <button type="button" data-dview="split">Split</button>
       <button type="button" data-dview="preview">Preview</button>
+      <button type="button" data-dview="images" title="Browse & inspect workspace images">🖼 Images</button>
     </div>
   </div>
   <div id="docBody">
     <textarea id="docEd" spellcheck="true" placeholder="Write Markdown, notes, specs, or open any workspace file…"></textarea>
     <div id="docPrev" hidden></div>
+    <div id="docImgWrap" hidden>
+      <div id="docImgBar">
+        <div id="docImgLayout" role="group" aria-label="Image browser layout">
+          <button type="button" data-imode="grid" class="on" title="Thumbnail grid browser (G)">⊞ Grid</button>
+          <button type="button" data-imode="viewer" title="Full image viewer (G)">🖼 Viewer</button>
+        </div>
+        <select id="docImgFolder" title="Filter by workspace folder"><option value="">All folders</option></select>
+        <input id="docImgSearch" type="search" placeholder="Filter images…" aria-label="Filter images">
+        <button type="button" id="docImgSort" title="Toggle sort order (Newest / Name)">🕒 Newest</button>
+        <button type="button" id="docImgDensity" title="Cycle grid thumbnail size (S / M / L)">⊞ M</button>
+        <button type="button" id="docImgRefresh" title="Refresh image list">↻</button>
+      </div>
+      <div id="docImgGrid"></div>
+      <div id="docImgViewer" hidden>
+        <div id="docImgActBar">
+          <button type="button" id="docImgBackGrid" title="Back to image grid (G / Esc)">⊞ Grid</button>
+          <button type="button" id="docImgPrev" title="Previous image (←)">‹</button>
+          <span id="docImgCount">0 / 0</span>
+          <button type="button" id="docImgNext" title="Next image (→)">›</button>
+          <button type="button" id="docImgZoomOut" title="Zoom out (-)">−</button>
+          <button type="button" id="docImgZoomFit" title="Toggle Fit / 100% (0)">Fit</button>
+          <button type="button" id="docImgZoomIn" title="Zoom in (+)">+</button>
+          <span id="docImgActSep"></span>
+          <button type="button" id="docImgToChat" title="Attach image to chat composer">💬 Chat</button>
+          <button type="button" id="docImgImagine" title="Attach image as /imagine reference">✎ /imagine</button>
+          <button type="button" id="docImgInsertMd" title="Insert Markdown image link into editor">📝 MD</button>
+          <button type="button" id="docImgUp2x" hidden title="Real-ESRGAN 2× upscale">🔍 2×</button>
+          <button type="button" id="docImgUpHires" hidden title="Real-ESRGAN 2× + FLUX.2 Hires refine">✨ Hires</button>
+          <a id="docImgDl" download title="Download full-resolution image">⬇</a>
+          <a id="docImgRaw" target="_blank" rel="noopener" title="Open full image in new tab">↗</a>
+        </div>
+        <div id="docImgStage"><img id="docImgFull" alt="Workspace image"></div>
+        <div id="docImgInfo"><span id="docImgPath">—</span><span id="docImgMeta">—</span></div>
+        <div id="docImgStrip"></div>
+      </div>
+    </div>
   </div>
   <div id="docFoot"><span id="docStatus">Scratchpad (local)</span><span id="docStats">0 lines · 0 words</span></div>
   <input type="file" id="docFileInput" hidden>
@@ -1138,7 +1218,17 @@ function inline(s) {
   const codes = [];
   s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
   const links = [], A = (u, t) => { links.push('<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + t + '</a>'); return '\u0001' + (links.length - 1) + '\u0001'; };
+  const IMG = (alt, rawU) => {
+    const clean = rawU.replace(/&amp;/g, '&').trim();
+    const isHttp = /^https?:\/\//i.test(clean);
+    const isRelImg = !isHttp && !/^[a-z]+:/i.test(clean) && /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(clean);
+    if (!isHttp && !isRelImg) return '![' + alt + '](' + rawU + ')';
+    const src = isHttp ? clean : (BRIDGE + '/workspace/image?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(clean));
+    links.push('<img src="' + esc(src) + '" alt="' + alt + '" loading="lazy"' + (isRelImg ? ' data-ws-img="' + esc(clean) + '"' : '') + '>');
+    return '\u0001' + (links.length - 1) + '\u0001';
+  };
   s = esc(s)
+    .replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (m, alt, u) => IMG(alt, u))
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, t, u) => A(u, t))
     .replace(/https?:\/\/[^\s<\u0001]*[^\s<\u0001.,;:!?)\]*]/g, u => A(u, u))      // bare URLs
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
@@ -5564,15 +5654,247 @@ newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => {
   renderList();
   await syncChats(true);
 })();
-// ---------- Doc Viewer / Editor Right Pane + Full-Page Expand + Mobile / iPhone Duo Auto-Fullscreen ----------
+// ---------- Doc Viewer / Editor Right Pane + Image Viewer & Grid Browser + Mobile / iPhone Duo Auto-Fullscreen ----------
 let docExpanded = false, docDirty = false, docRelPath = '', docSideWasOpen = false, docMobilePeeking = false;
 let docView = store.get('gufo.docView', 'edit');
+let docImgMode = store.get('gufo.docImgMode', 'grid'); // 'grid' | 'viewer'
+let docImgSort = store.get('gufo.docImgSort', 'newest'); // 'newest' | 'name'
+let docImgDensity = store.get('gufo.docImgDensity', 'M'); // 'S' | 'M' | 'L'
+let docImgItems = [], docImgLocal = [], docImgFolders = [], docImgIdx = -1, docImgZoom = 0; // 0 = Fit
+const DOC_IMG_RE = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i;
+const isImgPath = p => DOC_IMG_RE.test(String(p || '').trim());
+const fmtBytes = b => b == null ? '' : (b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(2) + ' MB');
 const isConstrainedMobile = () => {
   const isCoverDuo = document.documentElement.hasAttribute('data-duo-cover');
   return window.innerWidth <= 760 || isCoverDuo || (window.innerWidth <= 920 && window.innerHeight <= 540);
 };
 
+function docImgUrl(item, thumbPx = 0) {
+  if (!item) return '';
+  if (item.dataUrl) return item.dataUrl;
+  const qs = 'dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(item.rel) + (thumbPx > 0 ? '&thumb=' + thumbPx : '');
+  return BRIDGE + '/workspace/image?' + qs;
+}
+function docImgFiltered() {
+  const q = ($('docImgSearch').value || '').trim().toLowerCase();
+  const f = $('docImgFolder').value || '';
+  const all = [...docImgLocal, ...docImgItems];
+  return all.filter(it => (!f || it.folder === f) && (!q || (it.rel || it.name || '').toLowerCase().includes(q)));
+}
+function applyDocImgDensity() {
+  const map = { S: '104px', M: '152px', L: '232px' };
+  $('docImgGrid').style.setProperty('--img-tile', map[docImgDensity] || '152px');
+  $('docImgDensity').textContent = '⊞ ' + docImgDensity;
+  $('docImgDensity').hidden = docImgMode !== 'grid';
+}
+function setDocImgMode(mode) {
+  if (mode !== 'grid' && mode !== 'viewer') mode = 'grid';
+  const list = docImgFiltered();
+  if (mode === 'viewer' && list.length && (docImgIdx < 0 || docImgIdx >= list.length)) docImgIdx = 0;
+  docImgMode = mode;
+  store.set('gufo.docImgMode', mode);
+  $('docImgGrid').hidden = mode !== 'grid';
+  $('docImgViewer').hidden = mode !== 'viewer';
+  $('docImgLayout').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.imode === mode));
+  applyDocImgDensity();
+  if (mode === 'grid') renderDocImgGrid();
+  else renderDocImgViewer();
+  updateDocStats();
+}
+function renderDocImgGrid() {
+  const grid = $('docImgGrid');
+  const list = docImgFiltered();
+  const activeRel = (list[docImgIdx] && list[docImgIdx].rel) || '';
+  grid.textContent = '';
+  if (!list.length) {
+    const emp = document.createElement('div');
+    emp.className = 'dimg-empty';
+    emp.innerHTML = 'No images found in this workspace.<br>Generate art with <code>/imagine</code> or open a local image with <b>📂</b>.';
+    grid.append(emp);
+    updateDocStats();
+    return;
+  }
+  const showFolder = !$('docImgFolder').value;
+  list.forEach((it, idx) => {
+    const card = document.createElement('div');
+    card.className = 'dimg-card' + (it.rel === activeRel ? ' on' : '');
+    card.title = it.rel + (it.width && it.height ? ` (${it.width}×${it.height})` : '');
+    const th = document.createElement('div'); th.className = 'dimg-thumb';
+    const im = document.createElement('img'); im.src = docImgUrl(it, 360); im.alt = it.name; im.loading = 'lazy';
+    th.append(im);
+    const cap = document.createElement('div'); cap.className = 'dimg-cap';
+    const nm = document.createElement('div'); nm.className = 'dimg-name'; nm.textContent = it.name;
+    const sub = document.createElement('div'); sub.className = 'dimg-sub';
+    const dims = it.width && it.height ? `${it.width}×${it.height}` : '';
+    const bits = [dims, fmtBytes(it.size), showFolder && it.folder && it.folder !== '.' ? it.folder + '/' : ''].filter(Boolean);
+    sub.textContent = bits.join(' · ');
+    cap.append(nm, sub);
+    card.append(th, cap);
+    card.onclick = () => { docImgIdx = idx; docImgZoom = 0; setDocImgMode('viewer'); };
+    grid.append(card);
+  });
+  updateDocStats();
+}
+function applyDocImgZoom() {
+  const stage = $('docImgStage'), im = $('docImgFull');
+  if (docImgZoom <= 0) {
+    stage.classList.remove('zoomed');
+    im.style.width = ''; im.style.height = '';
+    $('docImgZoomFit').textContent = 'Fit';
+  } else {
+    stage.classList.add('zoomed');
+    const natW = im.naturalWidth || 1024;
+    im.style.width = Math.round(natW * docImgZoom) + 'px';
+    im.style.height = 'auto';
+    $('docImgZoomFit').textContent = Math.round(docImgZoom * 100) + '%';
+  }
+}
+function renderDocImgViewer() {
+  const list = docImgFiltered();
+  const stage = $('docImgStage'), im = $('docImgFull'), strip = $('docImgStrip');
+  if (!list.length) {
+    docImgIdx = -1;
+    $('docImgCount').textContent = '0 / 0';
+    im.removeAttribute('src'); im.style.display = 'none';
+    $('docImgPath').textContent = 'No images in workspace';
+    $('docImgMeta').textContent = '';
+    $('docImgPrev').disabled = $('docImgNext').disabled = true;
+    $('docImgUp2x').hidden = $('docImgUpHires').hidden = true;
+    strip.hidden = true;
+    updateDocStats();
+    return;
+  }
+  if (docImgIdx < 0 || docImgIdx >= list.length) docImgIdx = 0;
+  const it = list[docImgIdx];
+  const fullUrl = docImgUrl(it, 0);
+  im.style.display = 'block';
+  im.src = fullUrl;
+  im.alt = it.name;
+  im.onload = () => {
+    if (!it.width && im.naturalWidth) { it.width = im.naturalWidth; it.height = im.naturalHeight; }
+    applyDocImgZoom();
+    const metaParts = [it.width && it.height ? `${it.width}×${it.height}` : '', fmtBytes(it.size), it.mtime ? new Date(it.mtime * 1000).toLocaleString() : ''].filter(Boolean);
+    $('docImgMeta').textContent = metaParts.join(' · ');
+    updateDocStats();
+  };
+  applyDocImgZoom();
+  $('docImgCount').textContent = `${docImgIdx + 1} / ${list.length}`;
+  $('docImgPrev').disabled = list.length <= 1;
+  $('docImgNext').disabled = list.length <= 1;
+  $('docImgPath').textContent = it.rel;
+  const metaParts = [it.width && it.height ? `${it.width}×${it.height}` : '', fmtBytes(it.size), it.mtime ? new Date(it.mtime * 1000).toLocaleString() : ''].filter(Boolean);
+  $('docImgMeta').textContent = metaParts.join(' · ');
+  $('docImgDl').href = fullUrl; $('docImgDl').download = it.name || 'image.png';
+  $('docImgRaw').href = fullUrl;
+  const canUpscale = !!it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || '');
+  $('docImgUp2x').hidden = !canUpscale;
+  $('docImgUpHires').hidden = !canUpscale;
+  $('docImgUp2x').disabled = false; $('docImgUp2x').textContent = '🔍 2×';
+  $('docImgUpHires').disabled = false; $('docImgUpHires').textContent = '✨ Hires';
+  // Render compact bottom filmstrip
+  strip.textContent = '';
+  strip.hidden = list.length <= 1;
+  if (list.length > 1) {
+    const winStart = Math.max(0, docImgIdx - 20), winEnd = Math.min(list.length, winStart + 50);
+    for (let k = winStart; k < winEnd; k++) {
+      const m = list[k];
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'dimg-mini' + (k === docImgIdx ? ' on' : ''); b.title = m.rel;
+      const ti = document.createElement('img'); ti.src = docImgUrl(m, 128); ti.alt = m.name; ti.loading = 'lazy';
+      b.append(ti);
+      b.onclick = () => { docImgIdx = k; docImgZoom = 0; renderDocImgViewer(); };
+      strip.append(b);
+    }
+    const activeMini = strip.querySelector('.dimg-mini.on');
+    if (activeMini) activeMini.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  }
+  $('docStatus').textContent = 'Viewing ' + it.rel;
+  updateDocStats();
+}
+async function refreshDocImages(selectRel = '') {
+  try {
+    const url = BRIDGE + '/workspace/images?dir=' + encodeURIComponent(activeProjectDir()) + '&sort=' + encodeURIComponent(docImgSort) + '&limit=240';
+    const j = await (await fetch(url, { signal: AbortSignal.timeout(5000) })).json();
+    if (j && j.ok) {
+      docImgItems = j.items || [];
+      docImgFolders = j.folders || [];
+      const sel = $('docImgFolder');
+      const prevF = sel.value;
+      const folderSet = new Set(docImgFolders);
+      if (docImgLocal.length) folderSet.add('local');
+      sel.innerHTML = '<option value="">All folders (' + (docImgLocal.length + docImgItems.length) + ')</option>' +
+        [...folderSet].map(f => `<option value="${esc(f)}">${esc(f === '.' ? '/ (root)' : f + '/')}</option>`).join('');
+      if (prevF && folderSet.has(prevF)) sel.value = prevF;
+    }
+  } catch { }
+  if (selectRel) {
+    $('docImgFolder').value = '';
+    $('docImgSearch').value = '';
+    const list = docImgFiltered();
+    const found = list.findIndex(x => x.rel === selectRel || x.ws_rel === selectRel);
+    if (found >= 0) docImgIdx = found;
+  }
+  if (docView === 'images') {
+    if (docImgMode === 'grid') renderDocImgGrid();
+    else renderDocImgViewer();
+  }
+}
+async function attachCurrentDocImage(prefillImagine = false) {
+  const list = docImgFiltered();
+  const it = list[docImgIdx];
+  if (!it) { $('docStatus').textContent = 'Select an image first.'; return; }
+  try {
+    let dataUrl = it.dataUrl || '';
+    if (!dataUrl) {
+      const blob = await (await fetch(docImgUrl(it, 0))).blob();
+      dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+    }
+    pending.push(dataUrl); renderPending();
+    if (prefillImagine && !$('input').value.trim()) $('input').value = '/imagine ';
+    grow();
+    $('docStatus').textContent = 'Attached ' + it.name + (prefillImagine ? ' to /imagine' : ' to chat');
+    if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+    $('input').focus();
+  } catch (e) { $('docStatus').textContent = 'Could not attach image: ' + (e.message || e); }
+}
+async function upscaleCurrentDocImage(hires) {
+  const list = docImgFiltered();
+  const it = list[docImgIdx];
+  if (!it || !it.ws_rel) return;
+  const btn = hires ? $('docImgUpHires') : $('docImgUp2x');
+  const orig = btn.textContent;
+  $('docImgUp2x').disabled = $('docImgUpHires').disabled = true;
+  btn.textContent = '⏳…';
+  $('docStatus').textContent = (hires ? 'Running FLUX.2 Hires 2× on ' : 'Upscaling 2× ') + it.name + '…';
+  try {
+    const r = await fetch(BRIDGE + '/flux/upscale', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rel: it.ws_rel, scale: 2, hires: !!hires }),
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    $('docStatus').textContent = `Upscaled → ${j.rel} (${j.width}×${j.height} in ${j.secs}s)`;
+    await refreshDocImages(j.rel);
+    setDocImgMode('viewer');
+  } catch (e) {
+    $('docStatus').textContent = 'Upscale failed: ' + (e.message || e);
+    btn.textContent = '⚠ Err';
+    setTimeout(() => { btn.textContent = orig; $('docImgUp2x').disabled = $('docImgUpHires').disabled = false; }, 1800);
+  }
+}
+
 function updateDocStats() {
+  if (docView === 'images') {
+    const list = docImgFiltered();
+    if (docImgMode === 'viewer' && list[docImgIdx]) {
+      const it = list[docImgIdx];
+      const parts = [it.width && it.height ? `${it.width}×${it.height}` : '', fmtBytes(it.size), `${docImgIdx + 1} / ${list.length} images`].filter(Boolean);
+      $('docStats').textContent = parts.join(' · ');
+    } else {
+      $('docStats').textContent = `${list.length} image${list.length === 1 ? '' : 's'}${docImgMode === 'grid' ? ' · Grid' : ''}`;
+    }
+    return;
+  }
   const txt = $('docEd').value;
   const lines = txt ? txt.split('\n').length : 0;
   const words = txt.trim() ? txt.trim().split(/\s+/).length : 0;
@@ -5585,15 +5907,23 @@ function setDocDirty(d) {
   if (docDirty) $('docStatus').textContent = (docRelPath ? docRelPath + ' · ' : 'Scratchpad · ') + 'Unsaved changes';
 }
 function setDocView(v) {
-  if (!['edit', 'split', 'preview'].includes(v)) v = 'edit';
+  if (!['edit', 'split', 'preview', 'images'].includes(v)) v = 'edit';
   docView = v;
   store.set('gufo.docView', v);
   const eff = (v === 'split' && isConstrainedMobile()) ? 'edit' : v;
   $('docPane').dataset.view = eff;
-  $('docEd').hidden = eff === 'preview';
-  $('docPrev').hidden = eff === 'edit';
+  $('docEd').hidden = eff === 'preview' || eff === 'images';
+  $('docPrev').hidden = eff === 'edit' || eff === 'images';
+  $('docImgWrap').hidden = eff !== 'images';
   $('docModes').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.dview === v));
-  if (eff !== 'edit') $('docPrev').innerHTML = md($('docEd').value || '*Empty document*');
+  if (eff === 'images') {
+    applyDocImgDensity();
+    setDocImgMode(docImgMode);
+    refreshDocImages();
+  } else if (eff !== 'edit') {
+    $('docPrev').innerHTML = md($('docEd').value || '*Empty document*');
+  }
+  updateDocStats();
 }
 function updateDocResponsive() {
   if (!docPaneOpen) return;
@@ -5639,6 +5969,16 @@ async function refreshDocFiles() {
 async function loadDocFromWorkspace(relPath) {
   const p = String(relPath || '').trim().replace(/^@/, '');
   if (!p) return;
+  if (isImgPath(p)) {
+    docView = 'images';
+    docImgMode = 'viewer';
+    docImgZoom = 0;
+    setDocView('images');
+    await refreshDocImages(p);
+    setDocImgMode('viewer');
+    return;
+  }
+  if (docView === 'images') setDocView('edit');
   $('docStatus').textContent = 'Loading ' + p + '…';
   try {
     const r = await fetch(BRIDGE + '/workspace/file?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(p));
@@ -5733,11 +6073,12 @@ $('docMobileLive').onclick = () => { docMobilePeeking = true; updateDocResponsiv
 $('docMobileBack').onclick = () => { docMobilePeeking = false; updateDocResponsive(); };
 $('docModes').querySelectorAll('button').forEach(b => b.onclick = () => setDocView(b.dataset.dview));
 $('docPicker').onchange = () => { if ($('docPicker').value) loadDocFromWorkspace($('docPicker').value); };
-$('docNew').onclick = () => { docRelPath = ''; $('docName').value = 'untitled.md'; $('docEd').value = ''; setDocDirty(false); $('docStatus').textContent = 'New document'; updateDocStats(); $('docEd').focus(); };
+$('docNew').onclick = () => { if (docView === 'images') setDocView('edit'); docRelPath = ''; $('docName').value = 'untitled.md'; $('docEd').value = ''; setDocDirty(false); $('docStatus').textContent = 'New document'; updateDocStats(); $('docEd').focus(); };
 $('docSave').onclick = saveDocToWorkspace;
 $('docPull').onclick = pullLatestReplyToDoc;
 $('docPullLive').onclick = pullLatestReplyToDoc;
 $('docAttach').onclick = () => {
+  if (docView === 'images') { attachCurrentDocImage(false); return; }
   const name = ($('docName').value || '').trim() || 'document.md';
   const txt = $('docEd').value;
   if (!txt.trim()) { $('docStatus').textContent = 'Nothing to attach.'; return; }
@@ -5749,6 +6090,12 @@ $('docAttach').onclick = () => {
   $('input').focus();
 };
 $('docDl').onclick = () => {
+  if (docView === 'images') {
+    const list = docImgFiltered(), it = list[docImgIdx];
+    if (!it) return;
+    const a = document.createElement('a'); a.href = docImgUrl(it, 0); a.download = it.name || 'image.png'; a.click();
+    return;
+  }
   const name = ($('docName').value || '').trim() || 'document.md';
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([$('docEd').value], { type: 'text/plain;charset=utf-8' }));
@@ -5760,8 +6107,24 @@ $('docOpenLocal').onclick = () => $('docFileInput').click();
 $('docFileInput').onchange = async () => {
   const f = $('docFileInput').files[0]; $('docFileInput').value = '';
   if (!f) return;
+  if ((f.type && f.type.startsWith('image/')) || isImgPath(f.name)) {
+    try {
+      const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(f); });
+      const rel = 'local/' + f.name;
+      docImgLocal = docImgLocal.filter(x => x.rel !== rel);
+      docImgLocal.unshift({ rel, name: f.name, folder: 'local', size: f.size, mtime: Math.floor((f.lastModified || Date.now()) / 1000), dataUrl });
+      docView = 'images'; docImgMode = 'viewer'; docImgZoom = 0;
+      $('docImgFolder').value = ''; $('docImgSearch').value = '';
+      setDocView('images');
+      docImgIdx = 0;
+      setDocImgMode('viewer');
+      $('docStatus').textContent = 'Opened local image ' + f.name;
+    } catch (e) { $('docStatus').textContent = 'Could not read image: ' + (e.message || e); }
+    return;
+  }
   try {
     const txt = await readDoc(f, f.name);
+    if (docView === 'images') setDocView('edit');
     docRelPath = '';
     $('docName').value = f.name;
     $('docEd').value = txt;
@@ -5770,6 +6133,61 @@ $('docFileInput').onchange = async () => {
     updateDocStats();
   } catch (e) { $('docStatus').textContent = 'Could not read file: ' + (e.message || e); }
 };
+$('docImgLayout').querySelectorAll('button').forEach(b => b.onclick = () => setDocImgMode(b.dataset.imode));
+$('docImgBackGrid').onclick = () => setDocImgMode('grid');
+$('docImgFolder').onchange = () => { docImgIdx = 0; if (docImgMode === 'grid') renderDocImgGrid(); else renderDocImgViewer(); };
+$('docImgSearch').addEventListener('input', () => { docImgIdx = 0; if (docImgMode === 'grid') renderDocImgGrid(); else renderDocImgViewer(); });
+$('docImgSort').onclick = () => {
+  docImgSort = docImgSort === 'newest' ? 'name' : 'newest';
+  store.set('gufo.docImgSort', docImgSort);
+  $('docImgSort').textContent = docImgSort === 'newest' ? '🕒 Newest' : '🔤 A–Z';
+  refreshDocImages();
+};
+$('docImgSort').textContent = docImgSort === 'newest' ? '🕒 Newest' : '🔤 A–Z';
+$('docImgDensity').onclick = () => {
+  docImgDensity = docImgDensity === 'M' ? 'L' : docImgDensity === 'L' ? 'S' : 'M';
+  store.set('gufo.docImgDensity', docImgDensity);
+  applyDocImgDensity();
+};
+$('docImgRefresh').onclick = () => refreshDocImages();
+$('docImgPrev').onclick = () => { const list = docImgFiltered(); if (!list.length) return; docImgIdx = (docImgIdx - 1 + list.length) % list.length; docImgZoom = 0; renderDocImgViewer(); };
+$('docImgNext').onclick = () => { const list = docImgFiltered(); if (!list.length) return; docImgIdx = (docImgIdx + 1) % list.length; docImgZoom = 0; renderDocImgViewer(); };
+$('docImgZoomIn').onclick = () => { docImgZoom = Math.min(4, (docImgZoom <= 0 ? 1 : docImgZoom) * 1.25); applyDocImgZoom(); };
+$('docImgZoomOut').onclick = () => { const z = (docImgZoom <= 0 ? 1 : docImgZoom) / 1.25; docImgZoom = z < 0.35 ? 0 : z; applyDocImgZoom(); };
+$('docImgZoomFit').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
+$('docImgFull').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
+$('docImgToChat').onclick = () => attachCurrentDocImage(false);
+$('docImgImagine').onclick = () => attachCurrentDocImage(true);
+$('docImgInsertMd').onclick = () => {
+  const list = docImgFiltered(), it = list[docImgIdx];
+  if (!it) return;
+  const ed = $('docEd');
+  const snippet = `![${it.name}](${it.rel})`;
+  const pos = ed.selectionStart != null ? ed.selectionStart : ed.value.length;
+  ed.value = ed.value.slice(0, pos) + (pos && !/\n$/.test(ed.value.slice(0, pos)) ? '\n' : '') + snippet + '\n' + ed.value.slice(pos);
+  setDocDirty(true);
+  setDocView('edit');
+  $('docStatus').textContent = 'Inserted ' + it.name + ' into editor';
+  ed.focus();
+};
+$('docImgUp2x').onclick = () => upscaleCurrentDocImage(false);
+$('docImgUpHires').onclick = () => upscaleCurrentDocImage(true);
+$('docPrev').addEventListener('click', e => {
+  const im = e.target.closest('img[data-ws-img]');
+  if (im && im.dataset.wsImg) loadDocFromWorkspace(im.dataset.wsImg);
+});
+document.addEventListener('keydown', e => {
+  if (!docPaneOpen || docView !== 'images') return;
+  const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (e.key === 'g' || e.key === 'G') { e.preventDefault(); setDocImgMode(docImgMode === 'grid' ? 'viewer' : 'grid'); }
+  else if (docImgMode === 'viewer' && e.key === 'ArrowLeft') { e.preventDefault(); $('docImgPrev').click(); }
+  else if (docImgMode === 'viewer' && e.key === 'ArrowRight') { e.preventDefault(); $('docImgNext').click(); }
+  else if (docImgMode === 'viewer' && e.key === 'Escape') { e.preventDefault(); setDocImgMode('grid'); }
+  else if (docImgMode === 'viewer' && (e.key === '+' || e.key === '=')) { e.preventDefault(); $('docImgZoomIn').click(); }
+  else if (docImgMode === 'viewer' && e.key === '-') { e.preventDefault(); $('docImgZoomOut').click(); }
+  else if (docImgMode === 'viewer' && e.key === '0') { e.preventDefault(); docImgZoom = 0; applyDocImgZoom(); }
+});
 $('docEd').addEventListener('input', () => {
   setDocDirty(true);
   updateDocStats();

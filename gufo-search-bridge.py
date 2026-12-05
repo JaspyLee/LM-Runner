@@ -693,6 +693,135 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "dir": str(proj), "path": str(target), "rel": rel, "content": content, "size": target.stat().st_size, "lines": len(content.splitlines())})
             except Exception as e:
                 return self._send(400, {"error": str(e)})
+        if parsed_req.path == "/workspace/images":
+            qs = parse_qs(parsed_req.query)
+            try:
+                import os
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                q_str = (qs.get("q") or [""])[0].strip().lower()
+                folder_flt = (qs.get("folder") or [""])[0].strip().strip("/")
+                sort_mode = (qs.get("sort") or ["newest"])[0].strip().lower()
+                limit = max(1, min(400, int((qs.get("limit") or ["200"])[0] or 200)))
+                img_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".avif"}
+                ws_root = WORKSPACE.resolve()
+                all_imgs = []
+                folders_set = set()
+                if proj.is_dir():
+                    for dp, dns, fns in os.walk(proj):
+                        dns[:] = sorted(d for d in dns if d not in project_context.SKIP_DIRS and not d.startswith("."))
+                        for fn in fns:
+                            ext = Path(fn).suffix.lower()
+                            if ext not in img_exts:
+                                continue
+                            p = Path(dp) / fn
+                            try:
+                                st = p.stat()
+                            except OSError:
+                                continue
+                            rel = p.relative_to(proj).as_posix()
+                            folder = rel.rsplit("/", 1)[0] if "/" in rel else "."
+                            folders_set.add(folder)
+                            if folder_flt and folder != folder_flt:
+                                continue
+                            if q_str and q_str not in rel.lower():
+                                continue
+                            all_imgs.append((st.st_mtime, rel, p, st.st_size, folder))
+                if sort_mode == "name":
+                    all_imgs.sort(key=lambda x: x[1].lower())
+                else:
+                    all_imgs.sort(key=lambda x: (-x[0], x[1].lower()))
+                total = len(all_imgs)
+                page = all_imgs[:limit]
+                try:
+                    from PIL import Image as _PILImage
+                except Exception:
+                    _PILImage = None
+                items = []
+                for mtime, rel, p, sz, folder in page:
+                    w = h = None
+                    if _PILImage is not None and p.suffix.lower() not in (".svg", ".avif"):
+                        try:
+                            with _PILImage.open(p) as im:
+                                w, h = im.size
+                        except Exception:
+                            pass
+                    ws_rel = None
+                    try:
+                        rp = p.resolve()
+                        if rp == ws_root or ws_root in rp.parents:
+                            ws_rel = rp.relative_to(ws_root).as_posix()
+                    except Exception:
+                        pass
+                    items.append({
+                        "rel": rel,
+                        "name": p.name,
+                        "folder": folder,
+                        "size": sz,
+                        "mtime": int(mtime),
+                        "width": w,
+                        "height": h,
+                        "ws_rel": ws_rel,
+                    })
+                return self._send(200, {
+                    "ok": True,
+                    "dir": str(proj),
+                    "total": total,
+                    "folders": sorted(folders_set, key=lambda f: ("" if f == "." else f.lower())),
+                    "items": items,
+                })
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)})
+        if parsed_req.path == "/workspace/image":
+            qs = parse_qs(parsed_req.query)
+            try:
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                raw_p = (qs.get("path") or [""])[0].strip().lstrip("@")
+                if not raw_p or raw_p in (".", "./", "\\"):
+                    return self._send(400, {"error": "Provide an image path"})
+                target = (proj / raw_p).resolve()
+                if target != proj and proj not in target.parents:
+                    return self._send(403, {"error": "Path escapes workspace"})
+                types = {
+                    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                    ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
+                    ".svg": "image/svg+xml", ".avif": "image/avif",
+                }
+                ext = target.suffix.lower()
+                if not target.is_file() or ext not in types or target.stat().st_size > 40_000_000:
+                    return self._send(404, {"error": "No such image"})
+                thumb_px = int((qs.get("thumb") or ["0"])[0] or 0)
+                ctype = types[ext]
+                data = None
+                if thumb_px > 0 and ext not in (".svg", ".gif", ".avif"):
+                    thumb_px = max(64, min(1024, thumb_px))
+                    try:
+                        import io
+                        from PIL import Image as _PILImage
+                        with _PILImage.open(target) as im:
+                            im.thumbnail((thumb_px, thumb_px), _PILImage.Resampling.LANCZOS)
+                            buf = io.BytesIO()
+                            if im.mode in ("RGBA", "LA", "PA"):
+                                im.save(buf, format="WEBP", quality=82, method=4)
+                                ctype = "image/webp"
+                            else:
+                                im.convert("RGB").save(buf, format="WEBP", quality=82, method=4)
+                                ctype = "image/webp"
+                            data = buf.getvalue()
+                    except Exception:
+                        data = None
+                if data is None:
+                    data = target.read_bytes()
+                self.send_response(200)
+                origin = self.headers.get("Origin")
+                if origin and remote_web.origin_ok(self.headers):
+                    self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "private, max-age=120" if thumb_px > 0 else "private, max-age=30")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+                return
+            except Exception as e:
+                return self._send(400, {"error": str(e)})
         if parsed_req.path == "/workspace/context":
             qs = parse_qs(parsed_req.query)
             try:

@@ -1527,6 +1527,7 @@ function paint(el, m, live) {
                 rel: j.rel, prompt: g.prompt || '', width: j.width, height: j.height,
                 secs: j.secs, variant: opts.hires ? 'FLUX.2 Hires 2×' : ('ESRGAN ' + (j.scale || 2) + '×'),
                 upscaled: true,
+                fluxOpts: (g.fluxOpts || m.fluxOpts) ? Object.assign({}, g.fluxOpts || m.fluxOpts, { upscale: j.scale || opts.scale || 2, hires: !!opts.hires }) : null,
               });
               save(); renderAll();
             } catch (e) { ub.textContent = '⚠ Err'; setTimeout(() => { ub.textContent = orig; ub.disabled = false; }, 1800); }
@@ -1538,6 +1539,24 @@ function paint(el, m, live) {
       if (g.prompt) {
         const reroll = document.createElement('button'); reroll.type = 'button'; reroll.textContent = '🎲 Re-roll';
         reroll.onclick = () => {
+          if (ctrl) return;
+          const msgIdx = cur.msgs.indexOf(m);
+          const prevUser = msgIdx > 0 && cur.msgs[msgIdx - 1].role === 'user' ? cur.msgs[msgIdx - 1] : null;
+          const prevImages = (prevUser && prevUser.images && prevUser.images.length) ? prevUser.images.slice(0, 4) : [];
+          if (g.fluxOpts || m.fluxOpts) {
+            const base = Object.assign({}, g.fluxOpts || m.fluxOpts);
+            const rawCmd = base.raw || (prevUser && /^\/imagine\b/i.test(prevUser.text || '') ? prevUser.text : ('/imagine ' + (base.prompt || g.prompt)));
+            executeFluxImagine(Object.assign({}, base, { seed: null, images: prevImages }), { raw: rawCmd, reuseUser: false });
+            return;
+          }
+          if (prevUser && /^\/imagine\s+/i.test((prevUser.text || '').trim())) {
+            const rawCmd = prevUser.text.trim();
+            const parsed = parseImagineCommand(rawCmd.replace(/^\/imagine\b/i, '').trim());
+            if (parsed.prompt) {
+              executeFluxImagine(Object.assign({}, parsed, { seed: null, images: prevImages }), { raw: rawCmd, reuseUser: false });
+              return;
+            }
+          }
           const dimFlag = (g.width === 1248 && g.height === 880) ? ' --duo'
             : (g.width === 880 && g.height === 1248) ? ' --duo-portrait'
             : (g.width === 848 && g.height === 1264) ? ' --duo-cover'
@@ -1545,6 +1564,8 @@ function paint(el, m, live) {
             : (g.width === 1344 && g.height === 768) ? ' --16:9'
             : (g.width === 768 && g.height === 1344) ? ' --9:16'
             : (g.width === 1440 && g.height === 608) ? ' --21:9'
+            : (g.width === 1248 && g.height === 832) ? ' --3:2'
+            : (g.width === 832 && g.height === 1248) ? ' --2:3'
             : (g.width === 1152 && g.height === 864) ? ' --4:3'
             : (g.width === 864 && g.height === 1152) ? ' --3:4' : '';
           runSlashCommand('/imagine ' + g.prompt + dimFlag);
@@ -1869,7 +1890,7 @@ async function send() {
   const text = $('input').value.trim();
   if (ctrl || cctrl || !canSend()) return;
   closeCmdMenu();
-  if (text.startsWith('/') && !pending.length && !pendingDocs.length) {
+  if (text.startsWith('/') && !pendingDocs.length && (!pending.length || /^\/(imagine|live2d)(?:\s|$)/i.test(text))) {
     const handled = await runSlashCommand(text);
     if (handled) return;
   }
@@ -1904,7 +1925,38 @@ async function send() {
   }
   await answer();
 }
-async function regenerate() { if (ctrl) return; while (cur.msgs.length && cur.msgs[cur.msgs.length - 1].role !== 'user') cur.msgs.pop(); if (cur.msgs.length) await answer(); }
+async function regenerate() {
+  if (ctrl) return;
+  let lastAssistant = null;
+  while (cur.msgs.length && cur.msgs[cur.msgs.length - 1].role !== 'user') {
+    const popped = cur.msgs.pop();
+    if (!lastAssistant && popped && popped.role === 'assistant') lastAssistant = popped;
+  }
+  if (!cur.msgs.length) return;
+  const lastUser = cur.msgs[cur.msgs.length - 1];
+  const uText = (lastUser.text || '').trim();
+  if (/^\/imagine(?:\s|$)/i.test(uText) || (lastAssistant && lastAssistant.fluxOpts)) {
+    const arg = uText.replace(/^\/imagine\b/i, '').trim();
+    if ((!arg || arg === '--status' || arg === 'status') && !(lastAssistant && lastAssistant.fluxOpts)) {
+      cur.msgs.pop();
+      await runSlashCommand(uText);
+      return;
+    }
+    const baseOpts = (lastAssistant && lastAssistant.fluxOpts)
+      ? Object.assign({}, lastAssistant.fluxOpts)
+      : parseImagineCommand(arg);
+    const hadError = !!(lastAssistant && lastAssistant.error);
+    const opts = Object.assign({}, baseOpts, {
+      images: (lastUser.images && lastUser.images.length) ? lastUser.images.slice(0, 4) : [],
+      seed: hadError ? (baseOpts.seed ?? null) : null,
+    });
+    if (opts.prompt) {
+      await executeFluxImagine(opts, { raw: uText || baseOpts.raw || ('/imagine ' + opts.prompt), reuseUser: true });
+      return;
+    }
+  }
+  await answer();
+}
 // Detect runaway self-correction spirals inside thinking blocks ("But wait..." / repeated n-grams).
 function detectReasoningLoop(thinkText) {
   if (!thinkText || thinkText.length < 1800) return false;
@@ -2301,6 +2353,77 @@ function appendLocalCard(userCmd, markdownText, builder) {
   }
   save(); toBottom();
 }
+function parseImagineCommand(arg) {
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false;
+  if (/(?:^|\s)--duo-cover-land\b/i.test(prompt)) { width = 1264; height = 848; prompt = prompt.replace(/(?:^|\s)--duo-cover-land\b/ig, ' '); }
+  else if (/(?:^|\s)--(?:duo-cover|cover)\b/i.test(prompt)) { width = 848; height = 1264; prompt = prompt.replace(/(?:^|\s)--(?:duo-cover|cover)\b/ig, ' '); }
+  else if (/(?:^|\s)--(?:duo-portrait|duo-tall)\b/i.test(prompt)) { width = 880; height = 1248; prompt = prompt.replace(/(?:^|\s)--(?:duo-portrait|duo-tall)\b/ig, ' '); }
+  else if (/(?:^|\s)--duo\b/i.test(prompt)) { width = 1248; height = 880; prompt = prompt.replace(/(?:^|\s)--duo\b/ig, ' '); }
+  else if (/(?:^|\s)--21:9\b/i.test(prompt)) { width = 1440; height = 608; prompt = prompt.replace(/(?:^|\s)--21:9\b/ig, ' '); }
+  else if (/(?:^|\s)--(?:16:9|wide)\b/i.test(prompt)) { width = 1344; height = 768; prompt = prompt.replace(/(?:^|\s)--(?:16:9|wide)\b/ig, ' '); }
+  else if (/(?:^|\s)--(?:9:16|tall)\b/i.test(prompt)) { width = 768; height = 1344; prompt = prompt.replace(/(?:^|\s)--(?:9:16|tall)\b/ig, ' '); }
+  else if (/(?:^|\s)--3:2\b/i.test(prompt)) { width = 1248; height = 832; prompt = prompt.replace(/(?:^|\s)--3:2\b/ig, ' '); }
+  else if (/(?:^|\s)--2:3\b/i.test(prompt)) { width = 832; height = 1248; prompt = prompt.replace(/(?:^|\s)--2:3\b/ig, ' '); }
+  else if (/(?:^|\s)--4:3\b/i.test(prompt)) { width = 1152; height = 864; prompt = prompt.replace(/(?:^|\s)--4:3\b/ig, ' '); }
+  else if (/(?:^|\s)--3:4\b/i.test(prompt)) { width = 864; height = 1152; prompt = prompt.replace(/(?:^|\s)--3:4\b/ig, ' '); }
+  else if (/(?:^|\s)--square\b/i.test(prompt)) { width = 1024; height = 1024; prompt = prompt.replace(/(?:^|\s)--square\b/ig, ' '); }
+  const szM = /(?:^|\s)--size=(\d{3,4})x(\d{3,4})\b/i.exec(prompt); if (szM) { width = +szM[1]; height = +szM[2]; prompt = prompt.replace(szM[0], ' '); }
+  if (/(?:^|\s)--4x\b/i.test(prompt)) { upscale = 4; prompt = prompt.replace(/(?:^|\s)--4x\b/ig, ' '); }
+  else if (/(?:^|\s)--2x\b/i.test(prompt)) { upscale = 2; prompt = prompt.replace(/(?:^|\s)--2x\b/ig, ' '); }
+  if (/(?:^|\s)--hires\b/i.test(prompt)) { hires = true; if (!upscale) upscale = 2; prompt = prompt.replace(/(?:^|\s)--hires\b/ig, ' '); }
+  if (/(?:^|\s)--anime\b/i.test(prompt)) { upscale_anime = true; prompt = prompt.replace(/(?:^|\s)--anime\b/ig, ' '); }
+  const stM = /(?:^|\s)--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; prompt = prompt.replace(stM[0], ' '); }
+  const sdM = /(?:^|\s)--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ' '); }
+  const boM = /(?:^|\s)--best=(\d+)\b/i.exec(prompt); if (boM) { best_of = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ' '); }
+  const txM = /(?:^|\s)--text=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (txM) { expected_text = (txM[1] || txM[2] || txM[3] || '').trim(); prompt = prompt.replace(txM[0], ' '); }
+  const lrM = /(?:^|\s)--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ' '); }
+  if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
+  prompt = prompt.replace(/\s{2,}/g, ' ').trim();
+  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires };
+}
+async function executeFluxImagine(opts, { raw = '', reuseUser = false } = {}) {
+  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false } = opts;
+  const refs = (opts.images || []).slice(0, 4);
+  const rawText = raw || ('/imagine ' + prompt);
+  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, raw: rawText };
+  if (!chats.includes(cur)) chats.unshift(cur);
+  if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
+  if (!reuseUser) cur.msgs.push({ role: 'user', text: rawText, images: refs });
+  const am = {
+    role: 'assistant',
+    text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (hires ? ', ✨ Hires ' + (upscale || 2) + '×' : upscale ? (', 🔍 ' + upscale + '×' + (upscale_anime ? ' anime' : '') + ' upscale') : '') + (lora ? ', LoRA `' + lora + '`' : '') + (best_of > 1 ? ', Best-of-' + best_of + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…',
+    modelName: 'FLUX.2 · ComfyUI',
+    fluxOpts: savedOpts,
+  };
+  cur.msgs.push(am); cur.updatedAt = Date.now();
+  renderAll(); toBottom(true);
+  ctrl = new AbortController(); setBusy(true); mascotBusy(true);
+  try {
+    const r = await fetch(BRIDGE + '/flux/generate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal: ctrl.signal,
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of, expected_text, strict, lora, upscale, upscale_anime, hires }),
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    am.modelName = (j.variant || 'FLUX.2 Klein') + (j.upscaled ? (j.upscaled.hires ? ' · Hires ' + (j.upscaled.scale || 2) + '×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
+    let caption = '> ' + prompt;
+    if (j.consistency && j.consistency.winner) {
+      const w = j.consistency.winner;
+      const ocrFound = (w.detected_text || []).slice(0, 6).join(', ') || 'none';
+      caption += `\n\n**Consistency (${j.consistency.passed ? '✅ PASS' : '⚠ BEST EFFORT'} · Best-of-${j.best_of || 1}):** Total \`${w.total.toFixed(2)}\` · Image \`${w.image_score.toFixed(2)}\` · Text \`${w.text_score.toFixed(2)}\` · OCR \`${w.ocr_score.toFixed(2)}\` · Geometry \`${w.geometry_score.toFixed(2)}\` · Detected text: \`${ocrFound}\``;
+    }
+    am.text = caption;
+    am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, fluxOpts: savedOpts }];
+    am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
+  } catch (e) {
+    am.text = '';
+    am.error = e.name === 'AbortError' ? 'FLUX generation stopped.' : ('FLUX generation failed: ' + (e.message || e));
+  } finally {
+    ctrl = null; setBusy(false); mascotBusy(false);
+    cur.updatedAt = Date.now(); save(); renderAll();
+  }
+}
 async function runSlashCommand(raw) {
   const sp = raw.indexOf(' ');
   const cmd = (sp < 0 ? raw : raw.slice(0, sp)).toLowerCase();
@@ -2323,65 +2446,17 @@ async function runSlashCommand(raw) {
           `- **Installed LoRAs:** ${lrs}`,
           `- **Upscalers:** ${(st.upscalers || []).map(u => '`' + u + '`').join(', ') || '*none*'}`,
           `- **Visual Workflows:** ${wfs}`,
-          '- **Aspect Presets:** `--duo` (`1248×880` unfolded), `--duo-portrait` (`880×1248`), `--duo-cover` (`848×1264`), `--duo-cover-land` (`1264×848`), `--16:9`, `--9:16`, `--21:9`, `--4:3`, `--3:4`, `--size=WxH`',
+          '- **Aspect Presets:** `--duo` (`1248×880` unfolded), `--duo-portrait` (`880×1248`), `--duo-cover` (`848×1264`), `--duo-cover-land` (`1264×848`), `--16:9`, `--9:16`, `--21:9`, `--3:2`, `--2:3`, `--4:3`, `--3:4`, `--size=WxH`',
           '- **Upscale Flags:** `--2x` (fast ESRGAN 2×), `--4x` (4×), `--anime` (anime lineart ESRGAN), `--hires` (ESRGAN 2× + FLUX.2 detail refine)',
           '- **Example:** `/imagine cyber-amber rain cityscape --duo --hires`',
         ].join('\n'));
       } catch (e) { appendLocalCard(raw, 'Could not query `/flux/status`: ' + e.message); }
       return true;
     }
-    let prompt = arg, width = 1024, height = 1024, steps = null, seed = null, bestOf = 1, expectedText = '', strict = false, lora = '', upscale = 0, upscaleAnime = false, hires = false;
-    if (/\s--duo-cover-land\b/i.test(prompt)) { width = 1264; height = 848; prompt = prompt.replace(/\s--duo-cover-land\b/ig, ''); }
-    else if (/\s--(?:duo-cover|cover)\b/i.test(prompt)) { width = 848; height = 1264; prompt = prompt.replace(/\s--(?:duo-cover|cover)\b/ig, ''); }
-    else if (/\s--(?:duo-portrait|duo-tall)\b/i.test(prompt)) { width = 880; height = 1248; prompt = prompt.replace(/\s--(?:duo-portrait|duo-tall)\b/ig, ''); }
-    else if (/\s--duo\b/i.test(prompt)) { width = 1248; height = 880; prompt = prompt.replace(/\s--duo\b/ig, ''); }
-    else if (/\s--21:9\b/i.test(prompt)) { width = 1440; height = 608; prompt = prompt.replace(/\s--21:9\b/ig, ''); }
-    else if (/\s--16:9\b/i.test(prompt)) { width = 1344; height = 768; prompt = prompt.replace(/\s--16:9\b/ig, ''); }
-    else if (/\s--9:16\b/i.test(prompt)) { width = 768; height = 1344; prompt = prompt.replace(/\s--9:16\b/ig, ''); }
-    else if (/\s--4:3\b/i.test(prompt)) { width = 1152; height = 864; prompt = prompt.replace(/\s--4:3\b/ig, ''); }
-    else if (/\s--3:4\b/i.test(prompt)) { width = 864; height = 1152; prompt = prompt.replace(/\s--3:4\b/ig, ''); }
-    else if (/\s--square\b/i.test(prompt)) { width = 1024; height = 1024; prompt = prompt.replace(/\s--square\b/ig, ''); }
-    const szM = /\s--size=(\d{3,4})x(\d{3,4})\b/i.exec(prompt); if (szM) { width = +szM[1]; height = +szM[2]; prompt = prompt.replace(szM[0], ''); }
-    if (/\s--hires\b/i.test(prompt)) { hires = true; upscale = 2; prompt = prompt.replace(/\s--hires\b/ig, ''); }
-    if (/\s--4x\b/i.test(prompt)) { upscale = 4; prompt = prompt.replace(/\s--4x\b/ig, ''); }
-    else if (/\s--2x\b/i.test(prompt)) { upscale = 2; prompt = prompt.replace(/\s--2x\b/ig, ''); }
-    if (/\s--anime\b/i.test(prompt)) { upscaleAnime = true; prompt = prompt.replace(/\s--anime\b/ig, ''); }
-    const stM = /\s--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; prompt = prompt.replace(stM[0], ''); }
-    const sdM = /\s--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ''); }
-    const boM = /\s--best=(\d+)\b/i.exec(prompt); if (boM) { bestOf = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ''); }
-    const txM = /\s--text=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (txM) { expectedText = (txM[1] || txM[2] || txM[3] || '').trim(); prompt = prompt.replace(txM[0], ''); }
-    const lrM = /\s--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ''); }
-    if (/\s--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/\s--strict\b/ig, ''); }
-    prompt = prompt.trim();
-    if (!prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--duo|--duo-cover|--16:9|--9:16|--2x|--hires|--best=3|--lora=file:0.8]`'); return true; }
+    const parsed = parseImagineCommand(arg);
+    if (!parsed.prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--duo|--duo-cover|--16:9|--9:16|--2x|--hires|--best=3|--lora=file:0.8]`'); return true; }
     if (refs.length) { pending = []; renderPending(); }
-    if (!chats.includes(cur)) chats.unshift(cur);
-    if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
-    cur.msgs.push({ role: 'user', text: raw, images: refs });
-    const am = { role: 'assistant', text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (hires ? ', ✨ Hires 2×' : upscale ? (', 🔍 ' + upscale + '× upscale') : '') + (lora ? ', LoRA `' + lora + '`' : '') + (bestOf > 1 ? ', Best-of-' + bestOf + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…', modelName: 'FLUX.2 · ComfyUI' };
-    cur.msgs.push(am); cur.updatedAt = Date.now();
-    renderAll();
-    try {
-      const r = await fetch(BRIDGE + '/flux/generate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of: bestOf, expected_text: expectedText, strict, lora, upscale, upscale_anime: upscaleAnime, hires }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-      am.modelName = (j.variant || 'FLUX.2 Klein') + (j.upscaled ? (j.upscaled.hires ? ' · Hires 2×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
-      let caption = '> ' + prompt;
-      if (j.consistency && j.consistency.winner) {
-        const w = j.consistency.winner;
-        const ocrFound = (w.detected_text || []).slice(0, 6).join(', ') || 'none';
-        caption += `\n\n**Consistency (${j.consistency.passed ? '✅ PASS' : '⚠ BEST EFFORT'} · Best-of-${j.best_of || 1}):** Total \`${w.total.toFixed(2)}\` · Image \`${w.image_score.toFixed(2)}\` · Text \`${w.text_score.toFixed(2)}\` · OCR \`${w.ocr_score.toFixed(2)}\` · Geometry \`${w.geometry_score.toFixed(2)}\` · Detected text: \`${ocrFound}\``;
-      }
-      am.text = caption;
-      am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant }];
-      am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
-    } catch (e) {
-      am.text = ''; am.error = 'FLUX generation failed: ' + (e.message || e);
-    }
-    cur.updatedAt = Date.now(); save(); renderAll();
+    await executeFluxImagine(Object.assign({}, parsed, { images: refs }), { raw, reuseUser: false });
     return true;
   }
   if (cmd === '/live2d') {

@@ -187,12 +187,14 @@ def flux_models():
     workflows = sorted(p.name for p in wf_dir.glob("*FLUX*.json")) if wf_dir.is_dir() else []
     lora_dir = COMFY_DIR / "models" / "loras"
     loras = sorted(p.name for p in lora_dir.glob("*.safetensors")) if lora_dir.is_dir() else []
+    up_dir = COMFY_DIR / "models" / "upscale_models"
+    upscalers = sorted(p.name for p in up_dir.iterdir() if p.is_file() and p.suffix.lower() in (".pth", ".safetensors", ".pt")) if up_dir.is_dir() else []
     for label, unet, clip, def_steps, def_cfg in FLUX_PRESETS:
         if (dm / unet).is_file() and (te / clip).is_file() and vae:
             return {
                 "ready": True, "variant": label, "unet": unet, "clip": clip, "vae": vae,
                 "default_steps": def_steps, "default_cfg": def_cfg,
-                "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "missing": [],
+                "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers, "missing": [],
             }
     missing = []
     if not any((dm / u).is_file() for _, u, _, _, _ in FLUX_PRESETS):
@@ -224,6 +226,9 @@ def flux_generate(
     max_retries=2,
     ref_method="index_timestep_zero",
     lora="",
+    upscale=0,
+    upscale_anime=False,
+    hires=False,
 ):
     """Run FLUX.2 Klein Text-to-Image or Reference Image Edit via ComfyUI API, with optional LocalAIConsistencyFilter
     Best-of-N ranking, OCR label verification, reference lock, and strict auto-reroll.
@@ -364,7 +369,114 @@ def flux_generate(
         "grid_path": str(grid_out) if grid_out else None,
         "consistency": best_overall["rep"],
     }
+    up_scale = int(upscale or (2 if hires else 0))
+    if up_scale in (2, 4):
+        up_out, up_secs, up_meta = flux_upscale(
+            out, out, scale=up_scale, anime=bool(upscale_anime), hires=bool(hires),
+            prompt=str(prompt), seed=best_overall["seed"], lora=lora,
+        )
+        total_secs += up_secs
+        meta["width"] = up_meta["width"]
+        meta["height"] = up_meta["height"]
+        meta["upscaled"] = up_meta
+        meta["secs"] = round(total_secs, 2)
     return out, total_secs, meta
+
+
+def _pick_upscaler(anime=False):
+    up_dir = COMFY_DIR / "models" / "upscale_models"
+    if not up_dir.is_dir():
+        return None
+    avail = [p.name for p in up_dir.iterdir() if p.is_file() and p.suffix.lower() in (".pth", ".safetensors", ".pt")]
+    if not avail:
+        return None
+    prefs = (["RealESRGAN_x4plus_anime_6B.pth", "4x-AnimeSharp.pth", "RealESRGAN_x4plus.pth", "4x-UltraSharp.pth"]
+             if anime else ["4x-UltraSharp.pth", "RealESRGAN_x4plus.pth", "RealESRGAN_x4plus_anime_6B.pth"])
+    for p in prefs:
+        if p in avail:
+            return p
+    return avail[0]
+
+
+def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt="", seed=None, lora=""):
+    """Fast neural Real-ESRGAN upscale pass (2x supersampled or 4x native) with optional FLUX.2 Klein low-denoise
+    hires detail refine pass via ComfyUI API. Returns (Path, secs, meta)."""
+    import random
+    from PIL import Image
+    src = Path(image_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Source image not found: {image_path}")
+    up_model = _pick_upscaler(anime=anime)
+    if not up_model:
+        raise RuntimeError("No upscaler model found in ComfyUI/models/upscale_models/")
+
+    im0 = Image.open(src)
+    w0, h0 = im0.size
+    sc = 4 if int(scale or 2) >= 4 else 2
+    if hires:
+        sc = 2  # keep hires latent refine crisp & fast (~2K max)
+    # Target exact multiple-of-16 dimensions for clean hires VAE encoding
+    tw = max(512, int(round((w0 * sc) / 16) * 16))
+    th = max(512, int(round((h0 * sc) / 16) * 16))
+    if hires and max(tw, th) > 2560:
+        ratio = 2560.0 / max(tw, th)
+        tw = int(round((tw * ratio) / 16) * 16)
+        th = int(round((th * ratio) / 16) * 16)
+
+    stamp = int(time.time() * 1000)
+    up_in = _upload(src, f"lmr_up_{stamp}{src.suffix or '.png'}")
+    wf = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": up_in}},
+        "2": {"class_type": "UpscaleModelLoader", "inputs": {"model_name": up_model}},
+        "3": {"class_type": "ImageUpscaleWithModel", "inputs": {"upscale_model": ["2", 0], "image": ["1", 0]}},
+        "4": {"class_type": "ImageScale", "inputs": {"image": ["3", 0], "upscale_method": "lanczos", "width": tw, "height": th, "crop": "disabled"}},
+    }
+    final_img = ["4", 0]
+
+    if hires:
+        info = flux_models()
+        if not info["ready"]:
+            raise RuntimeError("FLUX.2 models required for --hires detail refine pass")
+        sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+        p_txt = str(prompt or "").strip() or "ultra detailed crisp high resolution textures, sharp clean edges, natural lighting"
+        wf["10"] = {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}}
+        wf["11"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}}
+        wf["12"] = {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}}
+        wf["13"] = {"class_type": "CLIPTextEncode", "inputs": {"text": p_txt, "clip": ["11", 0]}}
+        wf["14"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["13", 0]}}
+        wf["15"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["4", 0], "vae": ["12", 0]}}
+        model_ref = ["10", 0]
+        lora_dir = COMFY_DIR / "models" / "loras"
+        if (lora or "").strip():
+            for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
+                parts = raw_l.rsplit(":", 1)
+                lname = parts[0].strip()
+                lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
+                    lname += ".safetensors"
+                if (lora_dir / lname).is_file():
+                    ln = f"hlora_{lidx}"
+                    wf[ln] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
+                    model_ref = [ln, 0]
+        wf["16"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": ["13", 0], "negative": ["14", 0], "cfg": info["default_cfg"]}}
+        wf["17"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}}
+        wf["18"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+        # 6-step FLUX.2 schedule split at step 4 -> light 2-step high-res detail refine (~0.32 denoise)
+        wf["19"] = {"class_type": "Flux2Scheduler", "inputs": {"steps": 6, "width": tw, "height": th}}
+        wf["20"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": ["19", 0], "step": 4}}
+        wf["21"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["17", 0], "guider": ["16", 0], "sampler": ["18", 0], "sigmas": ["20", 1], "latent_image": ["15", 0]}}
+        wf["22"] = {"class_type": "VAEDecode", "inputs": {"samples": ["21", 0], "vae": ["12", 0]}}
+        final_img = ["22", 0]
+
+    wf["30"] = {"class_type": "SaveImage", "inputs": {"images": final_img, "filename_prefix": f"lmrunner/up_{stamp}"}}
+    imgs, secs = _run(wf, timeout=600)
+    if not imgs:
+        raise RuntimeError("Upscale workflow produced no output")
+    src_out = COMFY_DIR / "output" / imgs[0].get("subfolder", "") / imgs[0]["filename"]
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(src_out, out)
+    return out, secs, {"scale": sc, "model": up_model, "hires": bool(hires), "width": tw, "height": th, "secs": round(secs, 2)}
 
 
 MASCOT_DIR = Path(r"D:\LocalAI\mascot")

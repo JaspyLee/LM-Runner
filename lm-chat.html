@@ -1511,10 +1511,42 @@ function paint(el, m, live) {
         const gb = document.createElement('a'); gb.href = gSrc; gb.target = '_blank'; gb.rel = 'noopener'; gb.textContent = '📊 Grid'; gb.title = 'Open ranked Best-of-N consistency comparison grid';
         bar.append(gb);
       }
+      if (g.rel && !g.psdRel && !g.charId && !g.outfitId && !g.upscaled) {
+        const mkUp = (label, opts) => {
+          const ub = document.createElement('button'); ub.type = 'button'; ub.textContent = label;
+          ub.onclick = async () => {
+            ub.disabled = true; const orig = ub.textContent; ub.textContent = '⏳…';
+            try {
+              const r = await fetch(BRIDGE + '/flux/upscale', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(Object.assign({ rel: g.rel, prompt: g.prompt || '' }, opts)),
+              });
+              const j = await r.json();
+              if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+              m.genImages.push({
+                rel: j.rel, prompt: g.prompt || '', width: j.width, height: j.height,
+                secs: j.secs, variant: opts.hires ? 'FLUX.2 Hires 2×' : ('ESRGAN ' + (j.scale || 2) + '×'),
+                upscaled: true,
+              });
+              save(); renderAll();
+            } catch (e) { ub.textContent = '⚠ Err'; setTimeout(() => { ub.textContent = orig; ub.disabled = false; }, 1800); }
+          };
+          return ub;
+        };
+        bar.append(mkUp('🔍 2×', { scale: 2, hires: false }), mkUp('✨ Hires 2×', { scale: 2, hires: true }));
+      }
       if (g.prompt) {
         const reroll = document.createElement('button'); reroll.type = 'button'; reroll.textContent = '🎲 Re-roll';
         reroll.onclick = () => {
-          const dimFlag = (g.width === 1344 && g.height === 768) ? ' --16:9' : (g.width === 768 && g.height === 1344) ? ' --9:16' : (g.width === 1152 && g.height === 864) ? ' --4:3' : (g.width === 864 && g.height === 1152) ? ' --3:4' : '';
+          const dimFlag = (g.width === 1248 && g.height === 880) ? ' --duo'
+            : (g.width === 880 && g.height === 1248) ? ' --duo-portrait'
+            : (g.width === 848 && g.height === 1264) ? ' --duo-cover'
+            : (g.width === 1264 && g.height === 848) ? ' --duo-cover-land'
+            : (g.width === 1344 && g.height === 768) ? ' --16:9'
+            : (g.width === 768 && g.height === 1344) ? ' --9:16'
+            : (g.width === 1440 && g.height === 608) ? ' --21:9'
+            : (g.width === 1152 && g.height === 864) ? ' --4:3'
+            : (g.width === 864 && g.height === 1152) ? ' --3:4' : '';
           runSlashCommand('/imagine ' + g.prompt + dimFlag);
         };
         bar.append(reroll);
@@ -2182,7 +2214,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 
 // ---------- composer, / slash commands & @ mentions ----------
 const SLASH_COMMANDS = [
-  { cmd: '/imagine', arg: '<prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--lora=file:0.8|--strict]', desc: 'Generate or edit with FLUX.2 Klein + LoRA + Consistency Filter (attach a photo to edit)' },
+  { cmd: '/imagine', arg: '<prompt> [--duo|--duo-cover|--16:9|--9:16|--2x|--hires|--best=3|--lora=file:0.8]', desc: 'FLUX.2 Klein image gen/edit + iPhone Duo presets + Real-ESRGAN/Hires upscaler + Consistency Filter' },
   { cmd: '/live2d', arg: '<create [--count=3] | prompt | psd | expr | outfit name : style | review>', desc: 'Live2D Studio: Autonomous Rigged Character Creator, 24-layer Cubism PSD, Expressions, or Haru Outfits' },
   { cmd: '/pose', arg: '<hero_landing | power_up | victory | invent <idea> | list>', desc: 'Perform a dramatic mascot Hero Pose or ask the model to invent a unique animation' },
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
@@ -2289,18 +2321,31 @@ async function runSlashCommand(raw) {
           `- **ComfyUI Server:** ${st.comfy_up ? '🟢 Running at `' + st.comfy_url + '`' : '⚪ On-demand (auto-starts at `127.0.0.1:8188`)'}`,
           `- **Models:** UNet \`${st.unet || '-'}\` · Text Encoder \`${st.clip || '-'}\` · VAE \`${st.vae || '-'}\``,
           `- **Installed LoRAs:** ${lrs}`,
+          `- **Upscalers:** ${(st.upscalers || []).map(u => '`' + u + '`').join(', ') || '*none*'}`,
           `- **Visual Workflows:** ${wfs}`,
-          '- **Usage:** `/imagine a cyber-amber CRT workstation --16:9 --best=3 --lora=my_lora.safetensors:0.8`',
+          '- **Aspect Presets:** `--duo` (`1248×880` unfolded), `--duo-portrait` (`880×1248`), `--duo-cover` (`848×1264`), `--duo-cover-land` (`1264×848`), `--16:9`, `--9:16`, `--21:9`, `--4:3`, `--3:4`, `--size=WxH`',
+          '- **Upscale Flags:** `--2x` (fast ESRGAN 2×), `--4x` (4×), `--anime` (anime lineart ESRGAN), `--hires` (ESRGAN 2× + FLUX.2 detail refine)',
+          '- **Example:** `/imagine cyber-amber rain cityscape --duo --hires`',
         ].join('\n'));
       } catch (e) { appendLocalCard(raw, 'Could not query `/flux/status`: ' + e.message); }
       return true;
     }
-    let prompt = arg, width = 1024, height = 1024, steps = null, seed = null, bestOf = 1, expectedText = '', strict = false, lora = '';
-    if (/\s--16:9\b/i.test(prompt)) { width = 1344; height = 768; prompt = prompt.replace(/\s--16:9\b/ig, ''); }
+    let prompt = arg, width = 1024, height = 1024, steps = null, seed = null, bestOf = 1, expectedText = '', strict = false, lora = '', upscale = 0, upscaleAnime = false, hires = false;
+    if (/\s--duo-cover-land\b/i.test(prompt)) { width = 1264; height = 848; prompt = prompt.replace(/\s--duo-cover-land\b/ig, ''); }
+    else if (/\s--(?:duo-cover|cover)\b/i.test(prompt)) { width = 848; height = 1264; prompt = prompt.replace(/\s--(?:duo-cover|cover)\b/ig, ''); }
+    else if (/\s--(?:duo-portrait|duo-tall)\b/i.test(prompt)) { width = 880; height = 1248; prompt = prompt.replace(/\s--(?:duo-portrait|duo-tall)\b/ig, ''); }
+    else if (/\s--duo\b/i.test(prompt)) { width = 1248; height = 880; prompt = prompt.replace(/\s--duo\b/ig, ''); }
+    else if (/\s--21:9\b/i.test(prompt)) { width = 1440; height = 608; prompt = prompt.replace(/\s--21:9\b/ig, ''); }
+    else if (/\s--16:9\b/i.test(prompt)) { width = 1344; height = 768; prompt = prompt.replace(/\s--16:9\b/ig, ''); }
     else if (/\s--9:16\b/i.test(prompt)) { width = 768; height = 1344; prompt = prompt.replace(/\s--9:16\b/ig, ''); }
     else if (/\s--4:3\b/i.test(prompt)) { width = 1152; height = 864; prompt = prompt.replace(/\s--4:3\b/ig, ''); }
     else if (/\s--3:4\b/i.test(prompt)) { width = 864; height = 1152; prompt = prompt.replace(/\s--3:4\b/ig, ''); }
     else if (/\s--square\b/i.test(prompt)) { width = 1024; height = 1024; prompt = prompt.replace(/\s--square\b/ig, ''); }
+    const szM = /\s--size=(\d{3,4})x(\d{3,4})\b/i.exec(prompt); if (szM) { width = +szM[1]; height = +szM[2]; prompt = prompt.replace(szM[0], ''); }
+    if (/\s--hires\b/i.test(prompt)) { hires = true; upscale = 2; prompt = prompt.replace(/\s--hires\b/ig, ''); }
+    if (/\s--4x\b/i.test(prompt)) { upscale = 4; prompt = prompt.replace(/\s--4x\b/ig, ''); }
+    else if (/\s--2x\b/i.test(prompt)) { upscale = 2; prompt = prompt.replace(/\s--2x\b/ig, ''); }
+    if (/\s--anime\b/i.test(prompt)) { upscaleAnime = true; prompt = prompt.replace(/\s--anime\b/ig, ''); }
     const stM = /\s--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; prompt = prompt.replace(stM[0], ''); }
     const sdM = /\s--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ''); }
     const boM = /\s--best=(\d+)\b/i.exec(prompt); if (boM) { bestOf = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ''); }
@@ -2308,22 +2353,22 @@ async function runSlashCommand(raw) {
     const lrM = /\s--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ''); }
     if (/\s--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/\s--strict\b/ig, ''); }
     prompt = prompt.trim();
-    if (!prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--lora=file:0.8|--strict]`'); return true; }
+    if (!prompt) { appendLocalCard(raw, 'Usage: `/imagine <prompt> [--duo|--duo-cover|--16:9|--9:16|--2x|--hires|--best=3|--lora=file:0.8]`'); return true; }
     if (refs.length) { pending = []; renderPending(); }
     if (!chats.includes(cur)) chats.unshift(cur);
     if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
     cur.msgs.push({ role: 'user', text: raw, images: refs });
-    const am = { role: 'assistant', text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (lora ? ', LoRA `' + lora + '`' : '') + (bestOf > 1 ? ', Best-of-' + bestOf + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…', modelName: 'FLUX.2 · ComfyUI' };
+    const am = { role: 'assistant', text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (hires ? ', ✨ Hires 2×' : upscale ? (', 🔍 ' + upscale + '× upscale') : '') + (lora ? ', LoRA `' + lora + '`' : '') + (bestOf > 1 ? ', Best-of-' + bestOf + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…', modelName: 'FLUX.2 · ComfyUI' };
     cur.msgs.push(am); cur.updatedAt = Date.now();
     renderAll();
     try {
       const r = await fetch(BRIDGE + '/flux/generate', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of: bestOf, expected_text: expectedText, strict, lora }),
+        body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of: bestOf, expected_text: expectedText, strict, lora, upscale, upscale_anime: upscaleAnime, hires }),
       });
       const j = await r.json();
       if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-      am.modelName = (j.variant || 'FLUX.2 Klein') + ' · ComfyUI';
+      am.modelName = (j.variant || 'FLUX.2 Klein') + (j.upscaled ? (j.upscaled.hires ? ' · Hires 2×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
       let caption = '> ' + prompt;
       if (j.consistency && j.consistency.winner) {
         const w = j.consistency.winner;
@@ -2331,7 +2376,7 @@ async function runSlashCommand(raw) {
         caption += `\n\n**Consistency (${j.consistency.passed ? '✅ PASS' : '⚠ BEST EFFORT'} · Best-of-${j.best_of || 1}):** Total \`${w.total.toFixed(2)}\` · Image \`${w.image_score.toFixed(2)}\` · Text \`${w.text_score.toFixed(2)}\` · OCR \`${w.ocr_score.toFixed(2)}\` · Geometry \`${w.geometry_score.toFixed(2)}\` · Detected text: \`${ocrFound}\``;
       }
       am.text = caption;
-      am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, prompt, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant }];
+      am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant }];
       am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
     } catch (e) {
       am.text = ''; am.error = 'FLUX generation failed: ' + (e.message || e);

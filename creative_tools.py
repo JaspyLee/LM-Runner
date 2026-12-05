@@ -278,13 +278,62 @@ async def create_rigged_live2d_character(
             f"(/mascot/review.html). Cubism PSD: /mascot/{res['entry']['psd']}. [FLUX_IMAGE:{sheet_rel}]")
 
 
+async def animate_mascot(
+    pose: str = "",
+    name: str = "",
+    duration: float = 2.6,
+    fx: str = "sparkles",
+    fx_color: str = "#19e6ff",
+    keyframes_json: str = "",
+    save: bool = False,
+) -> str:
+    """Trigger a dramatic hero pose (hero_landing, power_up, victory, salute, dramatic_reveal, float_magic, spin_flourish, bow, battle_ready, shy_fidget)
+    OR perform a unique custom keyframe animation on the active LM Chat mascot."""
+    import json
+    if pose and not keyframes_json:
+        p = str(pose).strip().lower().replace(" ", "_").replace("-", "_")
+        return f"Triggered mascot hero pose '{p}'. [POSE:{p}]"
+    kfs = []
+    if keyframes_json:
+        try:
+            parsed = json.loads(keyframes_json) if isinstance(keyframes_json, str) else keyframes_json
+            kfs = parsed if isinstance(parsed, list) else (parsed.get("keyframes") or [])
+        except Exception as e:
+            return f"Invalid keyframes_json: {e}"
+    anim = {
+        "name": str(name or "Unique Animation")[:48],
+        "duration": max(0.8, min(7.5, float(duration or 2.6))),
+        "fx": str(fx or "sparkles").lower(),
+        "fxColor": str(fx_color or "#19e6ff"),
+        "keyframes": kfs or [
+            {"t": 0.0, "y": 0, "rot": 0},
+            {"t": 0.35, "y": -55, "rot": -12, "scale": 1.08, "armL": -1.2, "armR": 1.4, "smile": 0.9, "wind": 2.2},
+            {"t": 0.72, "y": -25, "rot": 10, "scale": 1.04, "armL": -0.6, "armR": 1.2, "wink": 0.85, "wind": 1.2},
+            {"t": 1.0, "y": 0, "rot": 0, "scale": 1.0, "armL": 0, "armR": 0},
+        ],
+    }
+    if save:
+        cfile = Path(r"D:\LocalAI\mascot\custom-animations.json")
+        try:
+            cur = json.loads(cfile.read_text(encoding="utf-8")) if cfile.is_file() else []
+            if not isinstance(cur, list):
+                cur = []
+            cur = [x for x in cur if x.get("name") != anim["name"]]
+            cur.append(anim)
+            cfile.write_text(json.dumps(cur[-30:], indent=2), encoding="utf-8")
+        except Exception:
+            pass
+    return f"Performed unique mascot animation '{anim['name']}' ({anim['duration']}s, fx={anim['fx']}). [ANIM:{json.dumps(anim, separators=(',', ':'))}]"
+
+
 TOOLS = {"generate_image": generate_image, "create_rigged_live2d_character": create_rigged_live2d_character,
-         "generate_live2d_psd": generate_live2d_psd,
+         "generate_live2d_psd": generate_live2d_psd, "animate_mascot": animate_mascot,
          "generate_live2d_expressions": generate_live2d_expressions, "restyle_mascot_outfit": restyle_mascot_outfit,
          "generate_views": generate_views, "views_to_mesh": views_to_mesh,
          "blender_run": blender_run, "view_image": view_image, "segment_parts": segment_parts}
 ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image", "best_of", "expected_text", "strict", "lora"},
            "create_rigged_live2d_character": {"prompt", "name", "tagline", "auto_design", "resolution", "steps", "seed", "lora"},
+           "animate_mascot": {"pose", "name", "duration", "fx", "fx_color", "keyframes_json", "save"},
            "generate_live2d_psd": {"prompt", "image", "folder", "resolution", "steps", "seed", "lora"},
            "generate_live2d_expressions": {"image", "expressions", "folder", "seed", "lora"},
            "restyle_mascot_outfit": {"prompt", "name", "mascot", "color", "seed", "lora"},

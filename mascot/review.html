@@ -32,6 +32,10 @@
   .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 8px currentColor; }
   .tagline { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.45; }
   .ctrls { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pose-row { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,.1); }
+  .pose-row button { font-size: 11.5px; padding: 4px 8px; }
+  .pose-row button.ai-choreo { background: linear-gradient(135deg, rgba(179,136,255,.22), rgba(25,230,255,.18)); border-color: rgba(179,136,255,.55); color: #eef3ff; font-weight: 600; }
+  .pose-status { font-size: 11.5px; color: var(--accent); min-height: 16px; }
   .links { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
   .empty { text-align: center; padding: 70px 20px; color: var(--muted); }
   .modal { position: fixed; inset: 0; background: rgba(5,8,14,.85); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; z-index: 40; padding: 20px; }
@@ -60,6 +64,7 @@
   </div>
 </div>
 <script src="/mascot/pixi.min.js"></script>
+<script src="/mascot/hero-poses.js"></script>
 <script src="/mascot/rig2d.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -96,9 +101,13 @@ async function mountCard(ch) {
 
   const ctrls = document.createElement('div');
   ctrls.className = 'ctrls';
+  const poseRow = document.createElement('div');
+  poseRow.className = 'pose-row';
+  const poseStatus = document.createElement('div');
+  poseStatus.className = 'pose-status';
   const links = document.createElement('div');
   links.className = 'links';
-  meta.append(ctrls, links);
+  meta.append(ctrls, poseRow, poseStatus, links);
   card.append(stageWrap, meta);
   $('grid').append(card);
 
@@ -146,6 +155,47 @@ async function mountCard(ch) {
   const expBtns = Array.from(ctrls.querySelectorAll('button')).slice(2, 5);
   function syncExpBtns(active, on) { expBtns.forEach(x => x.classList.toggle('on', on && x === active)); }
 
+  // Hero poses + LLM live unique animation choreographer
+  const featuredPoses = ['hero_landing', 'power_up', 'victory', 'salute', 'dramatic_reveal', 'float_magic', 'spin_flourish', 'battle_ready', 'shy_fidget', 'bow'];
+  for (const pid of featuredPoses) {
+    const p = window.HeroPoses && window.HeroPoses.PRESETS[pid];
+    if (!p) continue;
+    const b = document.createElement('button'); b.type = 'button';
+    b.textContent = `${p.icon} ${p.name}`;
+    b.onclick = () => { model.playPose(p); poseStatus.textContent = `Playing ${p.icon} ${p.name} (${p.duration}s · FX: ${p.fx})`; };
+    poseRow.append(b);
+  }
+  // Load any saved LLM-choreographed animations belonging to this character
+  for (const sa of (window._savedAnims || []).filter(x => (x.character || '').toLowerCase() === (ch.name || '').toLowerCase())) {
+    const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'ai-choreo';
+    rb.textContent = `${sa.icon || '🎬'} ${sa.name}`;
+    rb.onclick = () => { const a = model.playPose(sa); poseStatus.textContent = `Playing custom LLM anim: ${a.icon || '🎬'} ${a.name} (${a.duration}s · FX: ${a.fx})`; };
+    poseRow.append(rb);
+  }
+  const aiBtn = document.createElement('button'); aiBtn.type = 'button'; aiBtn.className = 'ai-choreo';
+  aiBtn.textContent = '🤖 Model: Invent Unique Anim';
+  aiBtn.onclick = async () => {
+    aiBtn.disabled = true;
+    poseStatus.textContent = `Asking local LLM to choreograph a unique animation for ${ch.name}…`;
+    try {
+      const r = await fetch('/mascot/choreograph', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character: ch.name, tagline: ch.tagline || '', accent: ch.accent || '#19e6ff' }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      const a = model.playPose(j.animation);
+      poseStatus.textContent = `${a.icon || '🎬'} ${a.name} (by ${j.designed_by} · ${a.keyframes.length} keyframes · FX: ${a.fx})`;
+      // Add a replay button for this newly invented animation
+      const rep = document.createElement('button'); rep.type = 'button';
+      rep.textContent = `${a.icon || '🎬'} ${a.name} ↻`;
+      rep.onclick = () => { model.playPose(a); poseStatus.textContent = `Replaying ${a.name}`; };
+      poseRow.append(rep);
+    } catch (e) { poseStatus.textContent = 'Choreography error: ' + (e.message || e); }
+    aiBtn.disabled = false;
+  };
+  poseRow.append(aiBtn);
+
   const mkView = (label, url) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
     b.onclick = () => showImgModal(ch.name + ' · ' + label, url);
@@ -178,8 +228,9 @@ async function loadAll() {
   for (const c of cards) { try { c.app.destroy(false); } catch { } }
   cards.length = 0;
   $('grid').textContent = '';
-  const r = await fetch('/mascot/custom-chars');
+  const [r, ar] = await Promise.all([fetch('/mascot/custom-chars'), fetch('/mascot/animations').catch(() => null)]);
   const j = await r.json();
+  try { window._savedAnims = ar && ar.ok ? ((await ar.json()).custom || []) : []; } catch { window._savedAnims = []; }
   const list = (j.chars || []).slice().reverse();
   $('countBadge').textContent = list.length + ' Rigged Character' + (list.length === 1 ? '' : 's');
   if (!list.length) {

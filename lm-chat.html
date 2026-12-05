@@ -646,6 +646,9 @@ html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; jus
 .flux-card .fbar .fmeta { flex: 1 1 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flux-card .fbar button, .flux-card .fbar a { padding: 3px 9px; border: 1px solid var(--line); border-radius: 7px; font-size: 11.5px; color: var(--text); text-decoration: none; background: var(--bg); cursor: pointer; white-space: nowrap; }
 .flux-card .fbar button:hover, .flux-card .fbar a:hover { border-color: var(--accent); color: var(--accent); }
+.pose-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pose-pill { font: inherit; font-size: 11.5px; color: var(--accent); background: rgba(25, 230, 255, .10); border: 1px solid rgba(25, 230, 255, .32); border-radius: 999px; padding: 3px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: .15s; }
+.pose-pill:hover { background: rgba(25, 230, 255, .20); color: #fff; border-color: var(--accent); }
 #ctxBadge { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); cursor: pointer; }
 #ctxBadge:hover { color: var(--fg); border-color: var(--accent); }
 /* Doc Viewer / Editor sliding right pane + Full-page expand with Left Live Inference Rail + Mobile/Duo auto-fullscreen */
@@ -1433,8 +1436,30 @@ function paint(el, m, live) {
     }
   }
   const body = el.querySelector('.body');
-  const shown = m.text || (live ? (m._preview || '') : '');
+  const shownRaw = m.text || (live ? (m._preview || '') : '');
+  const extracted = (window.HeroPoses && window.HeroPoses.extractMascotCues)
+    ? window.HeroPoses.extractMascotCues(shownRaw)
+    : { clean: String(shownRaw).replace(/\[POSE:[^\]]+\]/gi, '').replace(/\[ANIM:\{[\s\S]*?\}\]/gi, '').replace(/\[(?:POSE|ANIM):[^\]]*$/i, '').trimEnd(), cues: [] };
+  const shown = extracted.clean;
   body.innerHTML = m.error ? '<p class="err">' + esc(m.error) + '</p>' : md(shown);
+  const allCues = [...(extracted.cues || []), ...(m.poseCues || [])];
+  if (allCues.length) {
+    const row = document.createElement('div'); row.className = 'pose-pills';
+    const seenKeys = new Set();
+    for (const c of allCues) {
+      const a = c.anim || (window.HeroPoses && window.HeroPoses.normalizeAnim(c.pose || c));
+      if (!a) continue;
+      const key = (a.id || '') + '|' + (a.name || '');
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'pose-pill';
+      b.textContent = `${a.icon || '✨'} ${a.name || 'Hero Pose'} ↻`;
+      b.title = 'Click to replay this mascot animation';
+      b.onclick = () => mascotPlayPose(a);
+      row.append(b);
+    }
+    if (row.children.length) body.append(row);
+  }
   if (m.genImages && m.genImages.length) {
     const gal = document.createElement('div'); gal.className = 'flux-gallery';
     for (const g of m.genImages) {
@@ -1546,6 +1571,10 @@ const AGENT_TOOLS = [
   // Creative & FLUX/ComfyUI tools (creative_tools.py in the bridge): FLUX.2 image gen/edit, 3D views & meshes, guarded Blender scripts, viewing images.
   { type: 'function', function: { name: 'generate_image', description: 'Generate a high-quality image (or edit an existing workspace reference image) using local FLUX.2 Klein in ComfyUI (4 steps, fast) with optional LoRA and Image & Text Consistency Filter (Best-of-N ranking, OCR label check, reference lock).',
       parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Detailed visual prompt or edit instruction' }, path: { type: 'string', description: 'Optional relative output path, e.g. "flux/concept.png"' }, width: { type: 'integer', description: 'Width (multiple of 16, default 1024)' }, height: { type: 'integer', description: 'Height (multiple of 16, default 1024)' }, steps: { type: 'integer', description: 'Diffusion steps (default 4 for Klein distilled)' }, seed: { type: 'integer', description: 'Optional seed (-1 for random)' }, image: { type: 'string', description: 'Optional relative workspace path of a reference image to edit' }, lora: { type: 'string', description: 'Optional LoRA filename and strength, e.g. "my_lora.safetensors:0.85"' }, best_of: { type: 'integer', description: 'Generate N candidates (1-4) and pick the highest Image/Text/OCR consistency winner' }, expected_text: { type: 'string', description: 'Comma-separated exact labels/words to verify via OCR (e.g. "L3M, ESC, ENTER")' }, strict: { type: 'boolean', description: 'Auto-reroll up to 2 extra times if candidates fall below consistency thresholds' } }, required: ['prompt'] } } },
+  { type: 'function', function: { name: 'create_rigged_live2d_character', description: 'End-to-end autonomous Live2D character creation: generates illustration (FLUX.2), decomposes into 20+ RGBA pieces (ComfyUI-See-through), exports Cubism .psd, auto-rigs 2.5D skeleton/eyes/mouth/hair physics, and installs live into LM Chat.',
+      parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Character visual description (or leave empty with auto_design=true to invent one)' }, name: { type: 'string' }, tagline: { type: 'string' }, auto_design: { type: 'boolean' }, resolution: { type: 'integer' }, steps: { type: 'integer' }, seed: { type: 'integer' }, lora: { type: 'string' } } } } },
+  { type: 'function', function: { name: 'animate_mascot', description: 'Make the live on-screen mascot perform a dramatic hero pose (hero_landing, power_up, victory, salute, dramatic_reveal, float_magic, spin_flourish, bow, battle_ready, shy_fidget) OR invent a unique custom keyframe animation with PIXI FX.',
+      parameters: { type: 'object', properties: { pose: { type: 'string', description: 'Preset hero pose name (omit when providing keyframes_json)' }, name: { type: 'string', description: 'Name for a unique custom animation' }, duration: { type: 'number', description: 'Seconds (1.2 to 5.0)' }, fx: { type: 'string', enum: ['sparkles', 'aura', 'shockwave', 'speedlines', 'lightning', 'runes', 'hearts'] }, fx_color: { type: 'string', description: 'Hex color like #19e6ff' }, keyframes_json: { type: 'string', description: 'JSON array of keyframes [{t:0..1, x, y, rot, scale, scaleX, scaleY, headX, headY, headZ, armL, armR, eyeOpen, smile, wink, brow, mouthOpen, mouthForm, blush, wind, shake}]' }, save: { type: 'boolean', description: 'Save custom animation for later replay' } } } } },
   { type: 'function', function: { name: 'generate_views', description: 'Generate 6 consistent views of ONE object (front, front_right, right, back, left, front_left) with ComfyUI into a workspace folder. Describe only the object. Optional image: a workspace picture of the object to base the views on. Takes about 1-2 minutes.',
       parameters: { type: 'object', properties: { prompt: { type: 'string' }, folder: { type: 'string' }, seed: { type: 'integer' }, image: { type: 'string' } }, required: ['prompt', 'folder'] } } },
   { type: 'function', function: { name: 'views_to_mesh', description: 'Build an untextured 3D mesh (.glb) from the views in a folder (made by generate_views). quality "standard" takes about 3 minutes; "high" (finer detail, thinner parts) about 5. The mesh is very dense: clean it in Blender with clean_mesh.',
@@ -1610,10 +1639,12 @@ const cutColumn = msg => { const k = /column (\d+)/.exec(msg || ''); return k ? 
 const STEP_ICON = { brave_web_search: '🔎', fetch_page: '🌐', list_files: '📂', read_file: '📄', write_file: '✏️', download_file: '⬇️',
   read_lines: '📄', edit_file: '✏️', list_functions: '🧭', replace_function: '✏️', add_function: '➕', check_code: '🩺', test_page: '🧪',
   repo_map: '🗺️', git_status: '🌿', git_diff: '±', revert_file: '↩️', run_command: '💻',
-  generate_image: '🎨', generate_views: '🖼️', views_to_mesh: '🗿', segment_parts: '🧩', blender_run: '🧊', view_image: '👁️' };
+  generate_image: '🎨', create_rigged_live2d_character: '🎭', animate_mascot: '⚡', generate_views: '🖼️', views_to_mesh: '🗿', segment_parts: '🧩', blender_run: '🧊', view_image: '👁️' };
 const PARALLEL_SAFE_TOOLS = new Set(['brave_web_search', 'fetch_page', 'list_files', 'read_file', 'read_lines', 'list_functions', 'check_code', 'repo_map', 'git_status', 'git_diff']);
 function stepLabel(name, a) {
   if (name === 'generate_image') return (a.image ? 'Editing image with FLUX: ' : 'Generating image with FLUX: ') + String(a.prompt || '').slice(0, 64);
+  if (name === 'create_rigged_live2d_character') return 'Creating & auto-rigging Live2D character: ' + String(a.name || a.prompt || 'autonomous').slice(0, 56);
+  if (name === 'animate_mascot') return 'Animating mascot: ' + String(a.name || a.pose || 'custom choreography').slice(0, 56);
   if (name === 'repo_map') return 'Mapping repo' + (a.path && a.path !== '.' ? ' in ' + a.path : '');
   if (name === 'git_status') return 'Checking git status';
   if (name === 'git_diff') return 'Viewing diff' + (a.path && a.path !== '.' ? ' for ' + a.path : '');
@@ -1898,6 +1929,15 @@ async function answer() {
       const note = 'You have exactly two tools, named brave_web_search (to search the web) and fetch_page (to read one URL); use those exact names. You can search the web with brave_web_search and read a result with fetch_page. Use them for anything recent or that you are unsure of, and cite the URLs you relied on. Today is ' + new Date().toDateString() + '.';
       if (convo[0] && convo[0].role === 'system') convo[0] = { role: 'system', content: convo[0].content + '\n\n' + note }; else convo.unshift({ role: 'system', content: note });
     }
+    if (cfg.mascot && look().emotive !== false) {
+      const mCueNote =
+        `You have a live animated 2D mascot (${charName()}) beside the chat. When a moment calls for flair, celebration, surprise, humor, or drama, you may include a stage-direction tag in your reply (hidden from the user and performed live on screen): ` +
+        `[POSE:hero_landing], [POSE:power_up], [POSE:victory], [POSE:salute], [POSE:dramatic_reveal], [POSE:float_magic], [POSE:spin_flourish], [POSE:bow], [POSE:battle_ready], or [POSE:shy_fidget] — ` +
+        `OR choreograph a brand-new unique animation inline with [ANIM:{"name":"Short Name","icon":"⚡","duration":2.5,"fx":"sparkles|aura|shockwave|speedlines|lightning|runes|hearts","fxColor":"#19e6ff","keyframes":[{"t":0,"y":0,"rot":0},{"t":0.45,"y":-65,"rot":-10,"scale":1.08,"armL":-1.2,"armR":1.4,"smile":0.9,"wind":2.2},{"t":1,"y":0,"rot":0}]}]. ` +
+        `Use poses and custom animations naturally when they fit (especially if asked to strike a pose or animate), without overusing them on mundane replies.`;
+      if (convo[0] && convo[0].role === 'system') convo[0] = { role: 'system', content: convo[0].content + '\n\n' + mCueNote };
+      else convo.unshift({ role: 'system', content: mCueNote });
+    }
     const writerUp = useAgent && pairUp && await fetch(HB + '/health', { signal: AbortSignal.timeout(1500) }).then(r => r.ok, () => false);
     const usePair = useAgent && pairUp && writerUp && (cfg.engine === 'brain' || cfg.engine === 'halobox');
     if (usePair) await runPair(m, () => { dirty = true; });
@@ -2074,6 +2114,17 @@ async function answer() {
           result = String(result).replace(/\s*\[FLUX_IMAGE:[^\]]+\]/, '').trim();
           step.note = relImg;
         }
+        if (window.HeroPoses && /\[(?:POSE|ANIM):/i.test(String(result))) {
+          const ex = window.HeroPoses.extractMascotCues(String(result));
+          if (ex.cues && ex.cues.length) {
+            for (const cue of ex.cues) {
+              mascotPlayPose(cue.anim);
+              (m.poseCues = m.poseCues || []).push(cue);
+            }
+            result = ex.clean;
+            step.note = ex.cues.map(c => (c.anim && c.anim.name) || c.pose).join(', ');
+          }
+        }
         if (/^IMAGE_ATTACHMENT:/.test(result)) {
           try {
             const imgPath = result.slice('IMAGE_ATTACHMENT:'.length).trim() || args.path || '';
@@ -2133,6 +2184,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 const SLASH_COMMANDS = [
   { cmd: '/imagine', arg: '<prompt> [--16:9|--9:16|--best=3|--text="L3M,ESC"|--lora=file:0.8|--strict]', desc: 'Generate or edit with FLUX.2 Klein + LoRA + Consistency Filter (attach a photo to edit)' },
   { cmd: '/live2d', arg: '<create [--count=3] | prompt | psd | expr | outfit name : style | review>', desc: 'Live2D Studio: Autonomous Rigged Character Creator, 24-layer Cubism PSD, Expressions, or Haru Outfits' },
+  { cmd: '/pose', arg: '<hero_landing | power_up | victory | invent <idea> | list>', desc: 'Perform a dramatic mascot Hero Pose or ask the model to invent a unique animation' },
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
   { cmd: '/doc', arg: '[path]', desc: 'Open the Doc Viewer / Editor pane (optionally loading a workspace file)' },
   { cmd: '/review', arg: '', desc: 'Angel Security & Correctness code review on uncommitted git diff' },
@@ -2457,6 +2509,73 @@ async function runSlashCommand(raw) {
       am.stats = `${j.layer_count} layers · ${j.width}×${j.height} · ${j.secs}s`;
     } catch (e) { am.text = ''; am.error = 'Live2D PSD generation failed: ' + (e.message || e); }
     cur.updatedAt = Date.now(); save(); renderAll();
+    return true;
+  }
+  if (cmd === '/pose') {
+    $('input').value = ''; grow();
+    if (!cfg.mascot) { cfg.mascot = true; saveCfg(); }
+    if (!mModel) { try { await mascotStart(); } catch { } }
+    const lowP = arg.toLowerCase();
+    if (!arg || lowP === 'list') {
+      const list = (window.HeroPoses && window.HeroPoses.LIST) || [];
+      let savedCustom = [];
+      try { const j = await (await fetch(BRIDGE + '/mascot/animations')).json(); savedCustom = j.custom || []; } catch { }
+      appendLocalCard(raw, [
+        '### ⚡ Mascot Hero Poses & Unique Animations',
+        '- **Built-in Hero Poses:** ' + list.map(p => `\`${p.id}\``).join(', '),
+        '- **Invent with LLM:** `/pose invent cyber sword flourish with neon lightning`',
+        '- **In Chat:** The model can now trigger `[POSE:...]` or choreograph unique `[ANIM:{...}]` keyframes automatically during conversation!',
+      ].join('\n'), card => {
+        const row = document.createElement('div'); row.className = 'pose-pills';
+        for (const p of list) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'pose-pill';
+          b.textContent = `${p.icon} ${p.name}`;
+          b.onclick = () => mascotPlayPose(p);
+          row.append(b);
+        }
+        for (const ca of savedCustom.slice(-8)) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'pose-pill';
+          b.textContent = `${ca.icon || '🎬'} ${ca.name}`;
+          b.onclick = () => mascotPlayPose(ca);
+          row.append(b);
+        }
+        card.append(row);
+      });
+      return true;
+    }
+    if (lowP === 'invent' || lowP.startsWith('invent ')) {
+      const idea = arg.slice(6).trim() || 'invent a signature dramatic hero pose and expressive animation';
+      if (!chats.includes(cur)) chats.unshift(cur);
+      cur.msgs.push({ role: 'user', text: raw });
+      const am = { role: 'assistant', text: `🎬 Asking your model to choreograph a unique animation for **${charName()}** (“${idea}”)…`, modelName: 'LM-Runner · Choreographer' };
+      cur.msgs.push(am); cur.updatedAt = Date.now(); renderAll();
+      try {
+        const r = await fetch(BRIDGE + '/mascot/choreograph', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ character: charName(), prompt: idea, accent: (CHARS[charId()] && CHARS[charId()].accent) || '#19e6ff' }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        const anim = mascotPlayPose(j.animation);
+        am.text = `### ${anim.icon || '🎬'} Unique Animation: **${anim.name}**\n- Choreographed by \`${j.designed_by}\` · \`${anim.duration}s\` · FX: \`${anim.fx}\` · \`${anim.keyframes.length}\` keyframes (saved for replay).`;
+        am.poseCues = [{ kind: 'anim', anim }];
+      } catch (e) { am.text = ''; am.error = 'Choreography failed: ' + (e.message || e); }
+      cur.updatedAt = Date.now(); save(); renderAll();
+      return true;
+    }
+    let played = null;
+    if (arg.startsWith('{')) { try { played = mascotPlayPose(JSON.parse(arg)); } catch { } }
+    else played = mascotPlayPose(arg);
+    if (played) {
+      appendLocalCard(raw, `Performed **${played.icon || '⚡'} ${played.name}** on **${charName()}**!`, card => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'pose-pill';
+        b.textContent = `${played.icon || '⚡'} Replay ${played.name} ↻`;
+        b.onclick = () => mascotPlayPose(played);
+        card.append(b);
+      });
+    } else {
+      appendLocalCard(raw, 'Unknown pose `' + arg + '`. Run `/pose list` or `/pose invent <description>`.');
+    }
     return true;
   }
   if (cmd === '/doc') { $('input').value = ''; grow(); openDocPane(arg || ''); return true; }
@@ -3949,6 +4068,7 @@ const look = () => {
   return cfg.look;
 };
 let mApp = null, mModel = null, mRaw = null, mLoading = null, mMouth = 0, mTarget = 0, mBusy = false, mLastTalk = 0, docPaneOpen = false;
+let mHeroFX = null, mCubismAnim = null, mCubismAnimT = 0, mBasePose = null;
 let mBack = null, mFront = null, mOver = [], mHide = [], mIdx = {}, lookSeq = 0;
 // A necklace sits on her chest, behind her crossed arms. Live2D draws her in one go, so with a necklace on she is
 // drawn in two passes: everything but her arms, then the necklace, then her arms alone (mPass 1 and 2).
@@ -3984,6 +4104,7 @@ async function mascotStart() {
     if (!window.PIXI) await loadScript(MASCOT + 'pixi.min.js');
     if (!window.Live2DCubismCore) await loadScript(MASCOT + 'live2dcubismcore.min.js');
     if (!PIXI.live2d) await loadScript(MASCOT + 'cubism4.min.js');
+    if (!window.HeroPoses) await loadScript(MASCOT + 'hero-poses.js' + MV);
     if (!window.Rig2DModel) await loadScript(MASCOT + 'rig2d.js' + MV);
     if (!window.HaruLook) await loadScript(MASCOT + 'haru-look.js' + MV);
     const old = $('mascotCanvas'), cv = old.cloneNode(false); old.replaceWith(cv);      // a fresh canvas each start
@@ -4012,7 +4133,11 @@ async function mascotStart() {
     mArmsPass = new PIXI.Container(); mArmsPass.visible = false;
     mArmsPass._render = renderer => { mPass = 2; try { model._render(renderer); } finally { mPass = 0; } };      // her arms again, over the necklace
     mArmsPass.calculateBounds = () => {};
+    mHeroFX = (window.HeroPoses && window.HeroPoses.HeroFXLayer) ? new window.HeroPoses.HeroFXLayer(220, 300) : null;
+    mBasePose = { x: model.x, y: model.y, sx: model.scale.x, sy: model.scale.y };
+    mCubismAnim = null; mCubismAnimT = 0;
     app.stage.addChild(mBack, model, mNeck, mArmsPass, mFront);      // hair pieces behind her, necklace, her arms, then hats and accessories
+    if (mHeroFX) app.stage.addChild(mHeroFX);
     mRaw = model.internalModel.coreModel.getModel();
     const partOf = i => mRaw.parts.ids[mRaw.drawables.parentPartIndices[i]] || '';
     // What is drawn again over neckwear: the suit Haru's crossed arms; for the blouse Haru, whose arms hang at her
@@ -4125,6 +4250,18 @@ async function mascotStart() {
         add('ParamBrowLY', -0.3 * w); add('ParamBrowRY', -0.3 * w);
         mix('ParamMouthForm', -0.75); add('ParamAngleZ', 6 * w);
       }
+      if (mCubismAnim && !model._isRig2D && window.HeroPoses) {
+        const af = window.HeroPoses.evalAnim(mCubismAnim, mCubismAnimT / Math.max(0.2, mCubismAnim.duration));
+        add('ParamAngleX', af.headX); add('ParamAngleY', af.headY); add('ParamAngleZ', af.headZ);
+        add('ParamBodyAngleX', af.rot * 0.4); add('ParamBodyAngleZ', af.rot * 0.35);
+        add('ParamBrowLY', af.brow); add('ParamBrowRY', af.brow);
+        set('ParamEyeLOpen', get('ParamEyeLOpen') * af.eyeOpen * (1 - af.wink * 0.92));
+        set('ParamEyeROpen', get('ParamEyeROpen') * af.eyeOpen);
+        add('ParamEyeLSmile', Math.max(af.smile, af.wink)); add('ParamEyeRSmile', af.smile);
+        if (af.mouthOpen > 0.02) for (const id of mLip) cm.setParameterValueById(id, Math.max(cm.getParameterValueById(id), af.mouthOpen));
+        if (Math.abs(af.mouthForm) > 0.02) set('ParamMouthForm', af.mouthForm);
+        if (mBlushId && af.blush > 0.02) set(mBlushId, Math.max(get(mBlushId), af.blush));
+      }
     });
     // mouthScale: a character whose mouth is too small to read (Hiyori) has it drawn larger: her mouth pieces are
     // scaled about their centre once per frame, after the model has posed them (so lip sync and expressions still work).
@@ -4181,6 +4318,24 @@ async function mascotStart() {
       mMoodW += ((mMood ? 1 : 0) - mMoodW) * 0.12; if (mMoodW < 0.005) mMoodW = 0;
       const think = mThinking && mBusy && !mGotText && emotive() && !mAsleep ? 1 : 0;
       mThinkW += (think - mThinkW) * (think ? 0.07 : 0.12); if (mThinkW < 0.005) mThinkW = 0;
+      const dtSec = Math.min(0.06, Math.max(0.001, app.ticker.deltaMS / 1000));
+      if (mHeroFX) mHeroFX.update(dtSec);
+      if (mCubismAnim && !model._isRig2D && mBasePose && window.HeroPoses) {
+        mCubismAnimT += dtSec;
+        const p = mCubismAnimT / Math.max(0.2, mCubismAnim.duration);
+        if (p >= 1) {
+          mCubismAnim = null; mCubismAnimT = 0;
+          model.x = mBasePose.x; model.y = mBasePose.y; model.scale.set(mBasePose.sx, mBasePose.sy); model.rotation = 0;
+        } else {
+          const af = window.HeroPoses.evalAnim(mCubismAnim, p);
+          const shX = af.shake > 0 ? Math.sin(performance.now() * 0.065) * af.shake * 0.55 : 0;
+          const shY = af.shake > 0 ? Math.cos(performance.now() * 0.055) * af.shake * 0.45 : 0;
+          model.x = mBasePose.x + af.x * 0.45 + shX;
+          model.y = mBasePose.y + af.y * 0.45 + shY;
+          model.scale.set(mBasePose.sx * af.scale * af.scaleX, mBasePose.sy * af.scale * af.scaleY);
+          model.rotation = (af.rot * 0.35 * Math.PI) / 180;
+        }
+      }
       model.update(app.ticker.deltaMS);
       lookPlace();
       if (!mBusy && mLastTalk && Date.now() - mLastTalk > 1500) { mLastTalk = 0; mascotFps(); }
@@ -4806,7 +4961,25 @@ const PERSONALITY = {      // chance a mood gets a gesture, gap between gestures
   cheerful: { p: 0.75, gap: 7000, hold: 1, idleNod: 0.35 },
   expressive: { p: 1, gap: 3500, hold: 1.3, idleNod: 0.6 },
 };
-let mMood = null, mMoodUntil = 0, mLastGesture = 0, mReply = '', mScanned = 0, mThinking = false, mGotText = false, mExplainAt = 0;
+let mMood = null, mMoodUntil = 0, mLastGesture = 0, mReply = '', mScanned = 0, mCueCount = 0, mThinking = false, mGotText = false, mExplainAt = 0;
+function mascotPlayPose(poseOrSpec) {
+  if (!mModel || !window.HeroPoses) return null;
+  const anim = window.HeroPoses.normalizeAnim(poseOrSpec);
+  if (!anim) return null;
+  mascotWake();
+  if (mApp) mApp.ticker.maxFPS = 30;
+  mLastTalk = Date.now() + anim.duration * 1000;
+  if (mModel._isRig2D && typeof mModel.playPose === 'function') {
+    mModel.playPose(anim);
+  } else {
+    mCubismAnim = anim;
+    mCubismAnimT = 0;
+    const g = groupFor(anim.id === 'victory' || anim.id === 'power_up' ? 'Excited' : 'Happy');
+    if (g) try { mModel.motion(g, undefined, 2); } catch { }
+  }
+  if (mHeroFX) mHeroFX.trigger(anim.fx, anim.fxColor || '#19e6ff', anim.duration);
+  return anim;
+}
 let mLastActive = Date.now(), mAsleep = false;
 const pers = () => PERSONALITY[look().personality] || PERSONALITY.cheerful;
 const emotive = () => look().emotive !== false && !!mModel;
@@ -4868,6 +5041,13 @@ function mascotSay(chunk) {
   mThinking = false; mGotText = true; mLastActive = Date.now();
   if (!chunk) return;
   mReply += chunk;
+  if (window.HeroPoses && /\[(?:POSE|ANIM):/i.test(mReply)) {
+    const ex = window.HeroPoses.extractMascotCues(mReply);
+    if (ex.cues && ex.cues.length > mCueCount) {
+      for (let i = mCueCount; i < ex.cues.length; i++) mascotPlayPose(ex.cues[i].anim);
+      mCueCount = ex.cues.length;
+    }
+  }
   if (mReply.length - mScanned >= 160) {      // re-read the latest part of the reply every ~160 characters
     mScanned = mReply.length;
     const mood = moodOf(mReply.slice(-480));
@@ -4877,7 +5057,7 @@ function mascotSay(chunk) {
 }
 function mascotBusy(b, msg) {
   mBusy = b; mascotFps();
-  if (b) { mReply = ''; mScanned = 0; mGotText = false; mThinking = true; mExplainAt = Date.now() + 6000; mascotWake(); mascotGesture('Thinking', 0.6); return; }      // a thinking pose (Haru: sometimes hand to chin)
+  if (b) { mReply = ''; mScanned = 0; mCueCount = 0; mGotText = false; mThinking = true; mExplainAt = Date.now() + 6000; mascotWake(); mascotGesture('Thinking', 0.6); return; }      // a thinking pose (Haru: sometimes hand to chin)
   mThinking = false;
   if (!emotive()) return;
   if (msg && msg.error && !/^Stopped/.test(msg.error)) { mascotMood('worried', true); return; }

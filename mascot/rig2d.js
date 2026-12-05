@@ -147,10 +147,21 @@
       this._skelG.visible = false;
       this.addChild(this._skelG);
 
+      // Active hero pose / custom keyframe animation state + PIXI FX layer
+      this._anim = null;
+      this._animT = 0;
+      this._fxLayer = (global.HeroPoses && global.HeroPoses.HeroFXLayer)
+        ? new global.HeroPoses.HeroFXLayer(rig.canvas.width || 896, rig.canvas.height || 896)
+        : null;
+      if (this._fxLayer) this.addChild(this._fxLayer);
+
       // Anchor property shim for framing compatibility
       this.anchor = { set() {} };
       this._prevHeadX = 0;
       this._prevHeadY = 0;
+      this._baseScale = 1;
+      this._baseX = 0;
+      this._baseY = 0;
       this.update(16);
     }
 
@@ -184,6 +195,16 @@
       this._motionTimer = 0.85;
     }
 
+    playPose(poseOrSpec) {
+      if (!global.HeroPoses) return null;
+      const anim = global.HeroPoses.normalizeAnim(poseOrSpec);
+      if (!anim) return null;
+      this._anim = anim;
+      this._animT = 0;
+      if (this._fxLayer) this._fxLayer.trigger(anim.fx, anim.fxColor || this.rig.accent || '#19e6ff', anim.duration);
+      return anim;
+    }
+
     expression(name) {
       this._expName = name || null;
     }
@@ -194,10 +215,13 @@
       const fh = Math.max(100, b.y1 - b.y0);
       // Fit upper body nicely like Haru (eyes near upper third, full shoulders visible)
       const s = Math.min((canvasW * 1.18) / fw, (canvasH * 1.06) / fh);
+      this._baseScale = s;
       this.scale.set(s);
       const cx = (b.x0 + b.x1) * 0.5;
-      this.x = canvasW * 0.5 - cx * s;
-      this.y = canvasH - b.y1 * s + Math.max(0, (canvasH - fh * s) * 0.15);
+      this._baseX = canvasW * 0.5 - cx * s;
+      this._baseY = canvasH - b.y1 * s + Math.max(0, (canvasH - fh * s) * 0.15);
+      this.x = this._baseX;
+      this.y = this._baseY;
     }
 
     update(dtMs) {
@@ -274,14 +298,40 @@
         this._params.ParamAngleZ -= 6;
       }
 
+      // Evaluate active Hero Pose / Custom Keyframe Animation if playing
+      let animF = null;
+      if (this._anim && global.HeroPoses) {
+        this._animT += dt;
+        const p = this._animT / Math.max(0.2, this._anim.duration);
+        if (p >= 1.0) {
+          this._anim = null;
+          this._animT = 0;
+        } else {
+          animF = global.HeroPoses.evalAnim(this._anim, p);
+          this._params.ParamAngleX += animF.headX;
+          this._params.ParamAngleY += animF.headY;
+          this._params.ParamAngleZ += animF.headZ;
+          this._params.ParamEyeLOpen = Math.min(1.3, this._params.ParamEyeLOpen * animF.eyeOpen * (1 - animF.wink * 0.92));
+          this._params.ParamEyeROpen = Math.min(1.3, this._params.ParamEyeROpen * animF.eyeOpen);
+          this._params.ParamEyeLSmile = Math.max(this._params.ParamEyeLSmile, animF.smile, animF.wink);
+          this._params.ParamEyeRSmile = Math.max(this._params.ParamEyeRSmile, animF.smile);
+          this._params.ParamBrowLY += animF.brow;
+          this._params.ParamBrowRY += animF.brow;
+          this._params.ParamMouthOpenY = Math.max(this._params.ParamMouthOpenY, animF.mouthOpen);
+          if (Math.abs(animF.mouthForm) > 0.01) this._params.ParamMouthForm = animF.mouthForm;
+          this._params.ParamCheek = Math.max(this._params.ParamCheek, animF.blush);
+        }
+      }
+      if (this._fxLayer) this._fxLayer.update(dt);
+
       // Fire LM Chat's beforeModelUpdate hook (lip-sync, moods, cursor follow, blush, thinking!)
       this.internalModel.emit('beforeModelUpdate');
 
       // Apply computed parameters to the hierarchical piece rig
-      this._applyRig(dt, bounceY);
+      this._applyRig(dt, bounceY, animF);
     }
 
-    _applyRig(dt, bounceY) {
+    _applyRig(dt, bounceY, animF) {
       const P = this._params;
       const A = this.rig.anchors;
       const bodyP = A.body;
@@ -291,6 +341,20 @@
       const eyeL = A.eye_l;
       const eyeR = A.eye_r;
       const mouthP = A.mouth;
+
+      const af = animF || { x: 0, y: 0, rot: 0, scale: 1, scaleX: 1, scaleY: 1, armL: 0, armR: 0, wind: 0, shake: 0 };
+      const shakeX = af.shake > 0 ? (Math.sin(this._time * 68) * af.shake * 2.2) : 0;
+      const shakeY = af.shake > 0 ? (Math.cos(this._time * 57) * af.shake * 1.8) : 0;
+
+      // Apply hero-pose stage scale/position/flip cleanly around character center
+      const cw = (this.rig.canvas && this.rig.canvas.width) || 896;
+      const ch = (this.rig.canvas && this.rig.canvas.height) || 896;
+      const cx0 = bodyP.x || cw * 0.5;
+      const cy0 = (bodyP.y + headP.y) * 0.5 || ch * 0.5;
+      this._layerContainer.pivot.set(cx0, cy0);
+      this._layerContainer.position.set(cx0 + af.x * 2.4 + shakeX, cy0 + af.y * 2.4 + shakeY);
+      this._layerContainer.scale.set(af.scale * af.scaleX, af.scale * af.scaleY);
+      this._layerContainer.rotation = (af.rot * Math.PI) / 180;
 
       const bodyAng = (P.ParamBodyAngleZ + P.ParamBodyAngleX * 0.25) * Math.PI / 180;
       const bodyDx = P.ParamBodyAngleX * 0.55;
@@ -302,7 +366,7 @@
       const headAy = P.ParamAngleY / 30.0; // -1..1
       const headRot = (P.ParamAngleZ * 0.65 + P.ParamAngleX * 0.14) * Math.PI / 180;
 
-      // Velocity impulse for spring-damper hair/accessory physics
+      // Velocity impulse + wind gust for spring-damper hair/accessory physics
       const velX = (headAx - this._prevHeadX) / Math.max(0.01, dt);
       const velY = (headAy - this._prevHeadY) / Math.max(0.01, dt);
       this._prevHeadX = headAx;
@@ -310,7 +374,8 @@
 
       const physVal = {};
       for (const [pk, sp] of Object.entries(this._springs)) {
-        const target = -headAx * 0.6 - velX * 0.08 + Math.sin(this._time * 1.4 + pk.length) * 0.18;
+        const windGust = (af.wind || 0) * (0.65 + 0.35 * Math.sin(this._time * 9.5 + pk.length));
+        const target = -headAx * 0.6 - velX * 0.08 + windGust + Math.sin(this._time * 1.4 + pk.length) * 0.18;
         physVal[pk] = sp.step(target, dt);
       }
 
@@ -399,11 +464,11 @@
           sx = breathScaleX;
           sy = breathScaleY;
           if (bone === 'arm_l' && A.arm_l) {
-            const sway = Math.sin(this._time * 1.45) * 0.025 + P.ParamBreath * 0.02;
+            const sway = Math.sin(this._time * 1.45) * 0.025 + P.ParamBreath * 0.02 + (af.armL || 0);
             const [ax, ay] = rotPt(x, y, A.arm_l.x + bodyDx, A.arm_l.y + breathDy, sway);
             x = ax; y = ay; rot += sway;
           } else if (bone === 'arm_r' && A.arm_r) {
-            const sway = -Math.sin(this._time * 1.45) * 0.025 - P.ParamBreath * 0.02;
+            const sway = -Math.sin(this._time * 1.45) * 0.025 - P.ParamBreath * 0.02 + (af.armR || 0);
             const [ax, ay] = rotPt(x, y, A.arm_r.x + bodyDx, A.arm_r.y + breathDy, sway);
             x = ax; y = ay; rot += sway;
           }

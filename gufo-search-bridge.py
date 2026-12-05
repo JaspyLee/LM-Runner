@@ -745,6 +745,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"chars": live2d_autorig.list_custom_chars()})
             except Exception as e:
                 return self._send(500, {"chars": [], "error": str(e)})
+        if self.path == "/mascot/animations":
+            try:
+                cfile = MASCOT / "custom-animations.json"
+                saved = json.loads(cfile.read_text(encoding="utf-8")) if cfile.is_file() else []
+                return self._send(200, {
+                    "presets": ["hero_landing", "power_up", "victory", "salute", "dramatic_reveal",
+                                "float_magic", "spin_flourish", "bow", "battle_ready", "shy_fidget"],
+                    "custom": saved if isinstance(saved, list) else [],
+                })
+            except Exception as e:
+                return self._send(500, {"presets": [], "custom": [], "error": str(e)})
         if self.path.startswith("/mascot/"):
             return self._static()
         if self.path.startswith("/ws-download?path="):
@@ -1160,6 +1171,78 @@ class Handler(BaseHTTPRequestHandler):
                     "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
                     "prompt": prompt, **meta,
                 })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/mascot/choreograph":
+            try:
+                import re, urllib.request
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 50000 else b"{}")
+                char_name = str(req.get("character") or "Mascot").strip()[:40]
+                tagline = str(req.get("tagline") or "").strip()[:160]
+                idea = str(req.get("prompt") or "invent a signature dramatic hero pose and expressive animation matching this character").strip()[:260]
+                accent = str(req.get("accent") or "#19e6ff").strip()
+                sys_msg = (
+                    "You are an anime 2D Live2D motion choreographer. Invent ONE unique, dramatic, expressive keyframe animation. "
+                    "Return ONLY compact valid JSON (no markdown, no explanation) with keys: name (2-4 words), icon (1 emoji), duration (2.0..3.6), "
+                    "fx (sparkles|aura|shockwave|speedlines|lightning|runes|hearts), fxColor (#RRGGBB), keyframes (4 to 5 compact objects from t=0 to t=1). "
+                    "Use ONLY non-zero keys from: t, x, y (-120..50, negative=jump), rot (-360..360), scale (0.85..1.25), scaleX (-1..1), scaleY (0.85..1.15), "
+                    "headX, headY, headZ (-30..30), armL, armR (-1.8..1.8), eyeOpen (0.1..1.25), smile, wink, blush, mouthOpen (0..1), brow, mouthForm (-1..1), wind (-3..3), shake (0..12). "
+                    "Keep keyframes compact (omit unchanged 0 fields) and stop immediately after }."
+                )
+                usr_msg = f"Character: {char_name} ({tagline or 'anime mascot'}, accent {accent}). Direction: {idea}."
+                anim = None
+                designed_by = "fallback"
+                for base_url in ("http://127.0.0.1:8080/v1", "http://127.0.0.1:8000/api/v1"):
+                    try:
+                        with urllib.request.urlopen(base_url + "/models", timeout=3) as mr:
+                            mid = (json.load(mr).get("data") or [{}])[0].get("id") or "local"
+                        body = json.dumps({
+                            "model": mid,
+                            "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
+                            "temperature": 0.92,
+                            "max_tokens": 1400,
+                            "chat_template_kwargs": {"enable_thinking": False},
+                        }).encode("utf-8")
+                        r = urllib.request.Request(base_url + "/chat/completions", body, {"Content-Type": "application/json"})
+                        with urllib.request.urlopen(r, timeout=45) as cr:
+                            msg = json.load(cr)["choices"][0]["message"]
+                            txt = (msg.get("content") or "") or (msg.get("reasoning_content") or "")
+                        txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+                        i0 = txt.find("{")
+                        if i0 >= 0:
+                            d, _ = json.JSONDecoder().raw_decode(txt, i0)
+                            if isinstance(d, dict) and isinstance(d.get("keyframes"), list) and len(d["keyframes"]) >= 2:
+                                anim = d
+                                designed_by = mid
+                                break
+                    except Exception:
+                        continue
+                if not anim:
+                    anim = {
+                        "name": f"{char_name} Starlight Flourish",
+                        "icon": "🌟", "duration": 2.7, "fx": "sparkles", "fxColor": accent,
+                        "keyframes": [
+                            {"t": 0.0, "y": 0, "rot": 0, "armL": 0, "armR": 0},
+                            {"t": 0.25, "y": 14, "scaleY": 0.92, "rot": -8, "armL": 0.4, "armR": -0.4},
+                            {"t": 0.55, "y": -68, "scale": 1.10, "rot": 12, "headZ": 10, "armL": -1.3, "armR": 1.5, "smile": 0.95, "wind": 2.4},
+                            {"t": 0.80, "y": -18, "scale": 1.05, "rot": -4, "wink": 0.9, "armR": 1.2, "blush": 0.6},
+                            {"t": 1.0, "y": 0, "scale": 1.0, "rot": 0, "armL": 0, "armR": 0},
+                        ],
+                    }
+                # Persist into custom-animations.json for replay
+                cfile = MASCOT / "custom-animations.json"
+                try:
+                    cur = json.loads(cfile.read_text(encoding="utf-8")) if cfile.is_file() else []
+                    if not isinstance(cur, list):
+                        cur = []
+                    anim["character"] = char_name
+                    cur = [x for x in cur if x.get("name") != anim.get("name")]
+                    cur.append(anim)
+                    cfile.write_text(json.dumps(cur[-30:], indent=2), encoding="utf-8")
+                except Exception:
+                    pass
+                return self._send(200, {"ok": True, "designed_by": designed_by, "animation": anim})
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/live2d/create":

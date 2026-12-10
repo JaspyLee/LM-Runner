@@ -2074,14 +2074,6 @@ async function send() {
     catch (e) { $('hint').textContent = e.name === 'AbortError' ? 'Compaction stopped; sending the full chat.' : 'Could not compact automatically (' + e.message + '); sending the full chat.'; }
     cctrl = null; setBusy(false);
   }
-  if (/^\/studio(?:\s|$)/i.test(uText) && lastAssistant && lastAssistant.studioOpts) {
-    const so = lastAssistant.studioOpts;
-    if (so.session_id && so.parent_turn != null) {
-      try { await fetch(BRIDGE + '/studio/revert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: so.session_id, turn: so.parent_turn }) }); } catch { }
-    }
-    await executeStudioTurn(Object.assign({}, so, { images: (lastUser.images && lastUser.images.length) ? lastUser.images.slice(0, 4) : [], seed: null }), { raw: uText, reuseUser: true });
-    return;
-  }
   await answer();
 }
 async function regenerate() {

@@ -90,9 +90,10 @@ Set-Location "$root\gufo"
 # --stall-timeout-ms: a hung GPU request ends the server instead of hanging forever (exit 75 = GPU lost; restarted below).
 # --reasoning-effort/-budget: the default (xhigh, unlimited) can think without ever answering.
 $g = "$root\gufo-models\flash-next-q4"
+$fnFirst = "$g\UD-Q4_K_XL\Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf"
 # --max-request-bytes: the default of 8 MB is too small for an agent session with many screenshots in its history
 # (seen 2026-11-20: "request body is too large" after about 25 desktop screenshots).
-$argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model flash-next-q4 --speculative mtp --mtp-model $g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+$argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$fnFirst`" --speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`" --mmproj `"$g\mmproj-BF16.gguf`" --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 if ($Model -eq 'qwen4') {
     $q4 = "$root\gufo-models\qwen4-35b"
     $first = "$q4\UD-Q4_K_XL\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"

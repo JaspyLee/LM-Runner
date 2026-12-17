@@ -241,7 +241,13 @@ def flux_generate(
     h = max(512, min(1536, int(round(int(height) / 16) * 16)))
     st = max(1, min(50, int(steps if steps is not None else info["default_steps"])))
     c = float(cfg if cfg is not None else info["default_cfg"])
-    batch = max(1, min(4, int(best_of or 1)))
+    has_quoted_text = bool((expected_text or "").strip()) or ('"' in str(prompt)) or ('\u201c' in str(prompt))
+    # Auto-enable Best-of-4 + strict OCR ranking whenever explicit text is requested in the scene
+    if has_quoted_text and int(best_of or 1) <= 1:
+        batch = 4
+    else:
+        batch = max(1, min(4, int(best_of or 1)))
+    effective_strict = bool(strict) or has_quoted_text
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     refs = []
@@ -251,9 +257,9 @@ def flux_generate(
         if im:
             refs.append(im)
     refs = refs[:4]
-    use_filter = (batch > 1) or bool((expected_text or "").strip()) or bool(strict) or ('"' in str(prompt))
+    use_filter = (batch > 1) or has_quoted_text or bool(strict)
 
-    attempts = (1 + max(0, int(max_retries))) if strict else 1
+    attempts = (1 + max(0, int(max_retries if strict else 1))) if effective_strict else 1
     base_seed = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
     best_overall = None
     total_secs = 0.0
@@ -320,10 +326,10 @@ def flux_generate(
                 "expected_text": str(expected_text or ""),
                 "min_image_score": 0.55,
                 "min_text_score": 0.45,
-                "min_ocr_score": 0.60,
+                "min_ocr_score": 0.88 if has_quoted_text else 0.60,
                 "image_weight": 0.35,
                 "text_weight": 0.25,
-                "ocr_weight": 0.25,
+                "ocr_weight": 0.55 if has_quoted_text else 0.25,
                 "geometry_weight": 0.15,
                 "save_report_prefix": rep_prefix,
             }

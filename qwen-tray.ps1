@@ -180,11 +180,16 @@ Add-Type -Namespace GufoTray -Name Power -MemberDefinition @'
 '@
 $script:awake = $false
 $script:keepAwakeEnabled = $true
+$awakeAcFile = "$root\keep-awake-ac.txt"
+$script:keepAwakeOnAc = -not ((Test-Path $awakeAcFile) -and (("" + (Get-Content $awakeAcFile -TotalCount 1 -ErrorAction SilentlyContinue)).Trim() -eq 'off'))
+function Test-OnAcPower {
+    try { return ([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq [System.Windows.Forms.PowerLineStatus]::Online) } catch { return $false }
+}
 function Set-Awake([bool]$on) {
-    if (-not $script:keepAwakeEnabled) { $on = $false }
-    if ($on -eq $script:awake) { return }
+    $want = ($script:keepAwakeEnabled -and $on) -or ($script:keepAwakeOnAc -and ($script:state -ne 'stopped') -and (Test-OnAcPower))
+    if ($want -eq $script:awake) { return }
     # 0x80000000 = ES_CONTINUOUS, 0x1 = ES_SYSTEM_REQUIRED, 0x2 = ES_DISPLAY_REQUIRED
-    $flags = if ($on) { [uint32]2147483651 } else { [uint32]2147483648 }
+    $flags = if ($want) { [uint32]2147483651 } else { [uint32]2147483648 }
     $script:awakeResult = [GufoTray.Power]::SetThreadExecutionState($flags)   # 0 = the call failed
     # Wake-up. Measured 2026-11-16 with gpt-oss:
     #  - When the screen times out, Windows enters Modern Standby (even with sleep set to Never). Programs
@@ -197,16 +202,16 @@ function Set-Awake([bool]$on) {
     # work starts; a request that arrives in standby runs at the slower standby speed instead.
     # (Turning the screen off by command or power button is different again: everything freezes
     #  until the PC is woken by hand.)
-    $script:awake = $on
+    $script:awake = $want
 }
 
 function Set-Tray([string]$state, [System.Drawing.Icon]$icon, [string]$tip, [string]$status) {
+    $script:state = $state
     Set-Awake ($state -eq 'loading' -or $state -eq 'busy')
     $tray.Icon = $icon
     if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 63) }   # Windows limit for tray tooltips
     $tray.Text = $tip
     $miStatus.Text = $status
-    $script:state = $state
     if ($StateFile) { Add-Content -Path $StateFile -Value ("{0:HH:mm:ss} [{1}] awake={4} (api={5}) {2} || {3}" -f (Get-Date), $state, $tip, $status, $script:awake, $script:awakeResult) }
 }
 
@@ -523,6 +528,15 @@ $miAwake.add_Click({
     Set-Awake ($script:state -eq 'loading' -or $script:state -eq 'busy')
 })
 [void]$miTools.DropDownItems.Add($miAwake)
+$miAwakeAc = New-Object System.Windows.Forms.ToolStripMenuItem 'Keep PC awake on AC (full speed for remote chat)'
+$miAwakeAc.Checked = $script:keepAwakeOnAc
+$miAwakeAc.CheckOnClick = $true
+$miAwakeAc.add_Click({
+    $script:keepAwakeOnAc = $miAwakeAc.Checked
+    try { Set-Content -Path $awakeAcFile -Value $(if ($script:keepAwakeOnAc) { 'on' } else { 'off' }) -Encoding ascii } catch { }
+    Set-Awake ($script:state -eq 'loading' -or $script:state -eq 'busy')
+})
+[void]$miTools.DropDownItems.Add($miAwakeAc)
 [void]$menu.Items.Add('-')
 $miExit    = $menu.Items.Add('Exit LM-Runner')
 $tray.ContextMenuStrip = $menu

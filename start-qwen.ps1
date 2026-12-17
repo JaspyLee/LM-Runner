@@ -51,26 +51,36 @@ $freeHostGb  = if ($osMem) { [math]::Round($osMem.FreePhysicalMemory / 1MB, 1) }
 $freeCommitGb = if ($osMem) { [math]::Round($osMem.FreeVirtualMemory / 1MB, 1) } else { 100.0 }
 $vramMode64 = (Test-Path "$root\vram-mode.txt") -and ((Get-Content "$root\vram-mode.txt" -TotalCount 1 -ErrorAction SilentlyContinue).Trim() -eq '64')
 
-# XDNA2 NPU offload is strictly for Qwen4-35B models; never engage NPU pinned host-RAM buffers on Flash-Next (104 GB).
-if ($Model -in @('qwen4', 'qwen4heretic')) {
-    if ((Test-Path "$root\gufo\npu-tools\runtime_mk") -and ($env:GUFO_NPU -ne '0') -and ($freeHostGb -ge 9.0)) {
-        $env:GUFO_NPU_DIR = "$root\gufo\npu-tools"
-        if (-not $env:GUFO_TWO_BANK) { $env:GUFO_TWO_BANK = '1' }
-        if (-not $env:GUFO_NPU_WHOLE) { $env:GUFO_NPU_WHOLE = '1' }
-        # Keep prefill scratch compact (~3 GiB vs ~9 GiB) in 64 GB VRAM mode OR when host RAM is 32 GB (96 GB VRAM mode)
-        if (-not $env:GUFO_PREFILL_TILE -and ($vramMode64 -or $totalHostGb -le 36.0)) {
-            $env:GUFO_PREFILL_TILE = '8192'
-        }
-    } else {
-        Remove-Item Env:GUFO_NPU_DIR, Env:GUFO_NPU_WHOLE, Env:GUFO_TWO_BANK -ErrorAction SilentlyContinue
-        $env:GUFO_NPU = '0'
-        if ($freeHostGb -lt 9.0) {
-            [Console]::Error.WriteLine("start-qwen: only ${freeHostGb} GB free host RAM; disabling XDNA2 NPU pinned offload for $Model to avoid host-RAM exhaustion")
-        }
+# XDNA2 NPU offload (runtime-M):
+# Measured 2026-12-16 at full Strix Halo TDP in 96 GB VRAM mode:
+#   - GUFO_TWO_BANK=1 + GUFO_PREFILL_TILE=8192 causes NPU wait runaway -> GPU stall -> Kernel-Power 41 hard reset at pp8192+.
+#   - GUFO_NPU_WHOLE=1 + GUFO_PREFILL_TILE=4096 (NO GUFO_TWO_BANK) runs 100% crash-free with 0 us GPU stall across 540-648 layers,
+#     saves 1.45-3.6 GB GPU VRAM, cuts orca prefill scratch from 3.67 GiB -> 0.37 GiB, and boosts prefill (+2.5-4.4% full TDP, +14-16% power-capped).
+$npuDir = "$root\gufo\npu-tools"
+$hasNpu = Test-Path "$npuDir\runtime_mk"
+$useNpu = $false
+if ($hasNpu -and ($env:GUFO_NPU -ne '0')) {
+    if ($Model -in @('qwen4', 'qwen4heretic')) {
+        if ($freeHostGb -ge 9.0) { $useNpu = $true }
+        else { [Console]::Error.WriteLine("start-qwen: only ${freeHostGb} GB free host RAM; disabling XDNA2 NPU offload for $Model") }
+    } elseif ($Model -eq 'orca' -and $Context -le 131072) {
+        if ($freeHostGb -ge 16.0 -and $freeCommitGb -ge 100.0) { $useNpu = $true }
+        else { [Console]::Error.WriteLine("start-qwen: headroom (${freeHostGb} GB RAM / ${freeCommitGb} GB commit) below orca NPU floor (16/100 GB); using GPU-only") }
     }
+}
+
+Remove-Item Env:GUFO_NPU, Env:GUFO_NPU_DIR, Env:GUFO_NPU_WHOLE, Env:GUFO_TWO_BANK, Env:GUFO_PREFILL_TILE -ErrorAction SilentlyContinue
+if ($useNpu) {
+    $env:GUFO_NPU_DIR      = $npuDir
+    $env:GUFO_NPU_WHOLE    = '1'
+    $env:GUFO_PREFILL_TILE = '4096'
+    # Never enable GUFO_TWO_BANK=1 automatically (triggers full-TDP Kernel-Power 41 hard resets on pp8192+)
 } else {
-    Remove-Item Env:GUFO_NPU_DIR, Env:GUFO_NPU_WHOLE, Env:GUFO_TWO_BANK, Env:GUFO_PREFILL_TILE -ErrorAction SilentlyContinue
     $env:GUFO_NPU = '0'
+    # Keep GPU-only prefill scratch compact on 32 GB host-RAM (96 GB VRAM) and 64 GB VRAM configs
+    if ($vramMode64 -or $totalHostGb -le 36.0) {
+        $env:GUFO_PREFILL_TILE = '8192'
+    }
 }
 
 # Pre-flight commit & host-RAM guard: refuse cleanly instead of triggering a Windows hard reset / DPC watchdog crash.
@@ -107,14 +117,16 @@ if ($Model -eq 'qwen4') {
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$q4\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $vis = if (Test-Path "$q4\vision\mmproj-BF16.gguf") { "--mmproj `"$q4\vision\mmproj-BF16.gguf`"" } else { '' }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $vis --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen4heretic') {
     $qh = "$root\gufo-models\qwen4-35b-heretic"
     $first = "$qh\UD-Q4_K_XL\Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$qh\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $vis = if (Test-Path "$qh\vision\mmproj-BF16.gguf") { "--mmproj `"$qh\vision\mmproj-BF16.gguf`"" } else { '' }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $vis --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'orca') {
     # Community build: NeosQ/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL, a requant of OrcaRouter's abliteration in
     # the same Unsloth recipe as the official file (so Gufo's Flash-Next loader accepts it). Loaded by path.
@@ -128,7 +140,7 @@ if ($Model -eq 'qwen4') {
         'off'      { '--speculative off' }
         default    { "--speculative mtp --mtp-model $g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf" }
     }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model $first $spec --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model $first $spec --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 }
 if ($Extra) { $argLine += ' ' + ($Extra -join ' ') }
 

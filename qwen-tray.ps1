@@ -36,7 +36,7 @@ $models['flashnext'] = 'Unsloth Qwen3.8-Flash-Next UD-Q4_K_XL'
 # Tested 2026-11-21: loads in 23 s, same speed as the official model, image input works.
 # (OrcaRouter's own Q4_K_S files did not load in Gufo 0.35.0: its Flash-Next loader accepts expert weights only as
 # Q4_K/Q5_K/Q6_K/Q5_1/Q8_0, other weights only as Q8_0/BF16/F16/F32 and the n-gram table only as IQ4_NL/Q8_0/BF16.)
-if (Test-Path "$root\gufo-models\flash-next-uncensored-ud\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00003-of-00003.gguf") { $models['orca'] = 'NeosQ Qwen3.8-Flash-Next-Uncensored UD-Q4_K_XL' }
+if (Test-Path "$root\gufo-models\flash-next-uncensored-ud\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00003-of-00003.gguf") { $models['orca'] = 'NeosQ Qwen3.8-Flash-Next-Uncensored UD-Q4_K_XL (+ NPU)' }
 function Get-GufoEstGb([string]$key) { if ($key -and $gufoEstGb.ContainsKey($key)) { return [double]$gufoEstGb[$key] } else { return 92.0 } }
 # Opens an agent (opencode, coding-pair opencode, or Claude Code) on a folder the user picks.
 function Open-Agent([bool]$web, [bool]$claude = $false, [bool]$pair = $false) {

@@ -44,12 +44,56 @@ if ($Port -eq 8080) {
     } catch { [Console]::Error.WriteLine("start-qwen: could not update the opencode context limit: $($_.Exception.Message)") }
 }   # tested 2026-11-19: 100k-token document read fine, about 20 GB RAM left free
 $env:GUFO_MODELS_DIR = "$root\gufo-models"
-$osMem = $null
-try { $osMem = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch { }
-$totalHostGb = if ($osMem) { [math]::Round($osMem.TotalVisibleMemorySize / 1MB, 1) } else { 32.0 }
-$freeHostGb  = if ($osMem) { [math]::Round($osMem.FreePhysicalMemory / 1MB, 1) } else { 16.0 }
-$freeCommitGb = if ($osMem) { [math]::Round($osMem.FreeVirtualMemory / 1MB, 1) } else { 100.0 }
 $vramMode64 = (Test-Path "$root\vram-mode.txt") -and ((Get-Content "$root\vram-mode.txt" -TotalCount 1 -ErrorAction SilentlyContinue).Trim() -eq '64')
+
+# GPU & commit release pause: run BEFORE checking memory headroom so switching from halo-box, Lemonade,
+# ComfyUI, or a previous Gufo model finishes freeing VRAM/pagefile commit instead of tripping a false abort.
+$stopFile = "$root\last-stop.txt"
+function Mark-Stop { try { Set-Content $stopFile "$((Get-Date).ToString('o'))|$Model" -Encoding ascii } catch { } }
+function Wait-GpuRelease {
+    if (-not (Test-Path $stopFile)) { return }
+    try {
+        $parts = ("" + (Get-Content $stopFile -TotalCount 1)).Split('|')
+        $need = 150
+        $remain = [int]($need - ((Get-Date) - [datetime]::Parse($parts[0], $null, 'RoundtripKind')).TotalSeconds)
+        if ($remain -gt 0 -and $remain -le $need) {
+            [Console]::Error.WriteLine("start-qwen: waiting up to $remain s for the GPU to release the previous model")
+            $until = (Get-Date).AddSeconds($remain)
+            while ((Get-Date) -lt $until) {
+                $gb = $null
+                try { $gb = ((Get-Counter '\GPU Adapter Memory(*)\Dedicated Usage' -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Maximum).Maximum / 1GB } catch { }
+                if ($null -ne $gb -and $gb -lt 10) { Start-Sleep 3; break }
+                Start-Sleep 2
+            }
+        }
+    } catch { }
+}
+Wait-GpuRelease
+
+$needCommitGb = if ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } else { 95.0 }
+$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic')) { 4.0 } else { 8.0 }
+$npuFloorRam    = if ($Model -eq 'orca' -and $Context -le 131072) { 16.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 9.0 } else { $needHostGb }
+$npuFloorCommit = if ($Model -eq 'orca' -and $Context -le 131072) { 100.0 } else { $needCommitGb }
+
+# Wait up to 30s if another runner (halo-box / Lemonade / ComfyUI) is still tearing down VRAM or commit.
+$osMem = $null; $totalHostGb = 32.0; $freeHostGb = 16.0; $freeCommitGb = 100.0
+$settleDeadline = (Get-Date).AddSeconds(30)
+$npuWaitUntil   = (Get-Date).AddSeconds(12)
+while ($true) {
+    try { $osMem = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch { $osMem = $null }
+    if (-not $osMem) { break }
+    $totalHostGb  = [math]::Round($osMem.TotalVisibleMemorySize / 1MB, 1)
+    $freeHostGb   = [math]::Round($osMem.FreePhysicalMemory / 1MB, 1)
+    $freeCommitGb = [math]::Round($osMem.FreeVirtualMemory / 1MB, 1)
+    $gpuUsedGb = $null
+    try { $gpuUsedGb = ((Get-Counter '\GPU Adapter Memory(*)\Dedicated Usage' -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Maximum).Maximum / 1GB } catch { }
+    $gpuClear   = ($null -eq $gpuUsedGb -or $gpuUsedGb -lt 10.0)
+    $minReady   = ($freeCommitGb -ge $needCommitGb -and $freeHostGb -ge $needHostGb)
+    $npuReady   = ($freeCommitGb -ge $npuFloorCommit -and $freeHostGb -ge $npuFloorRam)
+    if ($gpuClear -and $minReady -and ($npuReady -or (Get-Date) -ge $npuWaitUntil)) { break }
+    if ((Get-Date) -ge $settleDeadline) { break }
+    Start-Sleep 2
+}
 
 # XDNA2 NPU offload (runtime-M):
 # Measured 2026-12-16 at full Strix Halo TDP in 96 GB VRAM mode:
@@ -84,10 +128,8 @@ if ($useNpu) {
 }
 
 # Pre-flight commit & host-RAM guard: refuse cleanly instead of triggering a Windows hard reset / DPC watchdog crash.
-$needCommitGb = if ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } else { 95.0 }
-$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic')) { 4.0 } else { 8.0 }
 if ($osMem -and ($freeCommitGb -lt $needCommitGb -or $freeHostGb -lt $needHostGb)) {
-    [Console]::Error.WriteLine("start-qwen: ABORTING launch of $Model - insufficient memory headroom (free RAM: ${freeHostGb} GB, need >= ${needHostGb} GB; free commit: ${freeCommitGb} GB, need >= ${needCommitGb} GB). Close VMs or large apps before loading.")
+    [Console]::Error.WriteLine("start-qwen: ABORTING launch of $Model - insufficient memory headroom after waiting (free RAM: ${freeHostGb} GB, need >= ${needHostGb} GB; free commit: ${freeCommitGb} GB, need >= ${needCommitGb} GB). Close VMs or large apps before loading.")
     exit 1
 }
 
@@ -149,32 +191,6 @@ if ($Extra) { $argLine += ' ' + ($Extra -join ' ') }
 # (up to 5 attempts). Watchdog: if it is not answering /ready within $loadTimeout seconds, it is
 # stopped and started again.
 $loadTimeout = 180
-
-# GPU release pause: last-stop.txt ("<time>|<model>") is written here and by the tray's Stop-Server;
-# the next start waits until 150 s have passed since Flash-Next stopped.
-$stopFile = "$root\last-stop.txt"
-function Mark-Stop { try { Set-Content $stopFile "$((Get-Date).ToString('o'))|$Model" -Encoding ascii } catch { } }
-function Wait-GpuRelease {
-    if (-not (Test-Path $stopFile)) { return }
-    try {
-        $parts = ("" + (Get-Content $stopFile -TotalCount 1)).Split('|')
-        $need = 150
-        $remain = [int]($need - ((Get-Date) - [datetime]::Parse($parts[0], $null, 'RoundtripKind')).TotalSeconds)
-        if ($remain -gt 0 -and $remain -le $need) {
-            # Measured 2026-11-24: GPU memory is free within 2 s of a model stopping, so watch it instead of
-            # sleeping the full 150 s; fall back to the timed wait only if the reading is unavailable.
-            [Console]::Error.WriteLine("start-qwen: waiting up to $remain s for the GPU to release the previous model")
-            $until = (Get-Date).AddSeconds($remain)
-            while ((Get-Date) -lt $until) {
-                $gb = $null
-                try { $gb = ((Get-Counter '\GPU Adapter Memory(*)\Dedicated Usage' -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Maximum).Maximum / 1GB } catch { }
-                if ($null -ne $gb -and $gb -lt 10) { Start-Sleep 3; break }   # free; a short margin, then go
-                Start-Sleep 2
-            }
-        }
-    } catch { }
-}
-Wait-GpuRelease
 try { Set-Content "$root\running-model.txt" $Model -Encoding ascii } catch { }
 foreach ($attempt in 1..5) {
     $started = Get-Date

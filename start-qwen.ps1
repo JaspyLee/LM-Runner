@@ -83,7 +83,7 @@ if ($osMem -and ($freeCommitGb -lt $needCommitGb -or $freeHostGb -lt $needHostGb
 
 $q4CacheBytes = if ($totalHostGb -le 36.0) { 1073741824 } else { 4294967296 }
 $exe = "$root\gufo\gufo.exe"; $healthPath = '/ready'
-Set-Location "$root\gufo"
+$exeDir = "$root\gufo"
 # Measured 2026-11-20 (pagefile now 90 GB on C:, commit limit 119.5 GB, about 16 GB commit left once loaded):
 #   MTP drafter 77-89 tok/s on code, 41-44 on prose; no drafter 28-29 tok/s; DFlash2 is refused for this model.
 #   Image input (--mmproj) works and costs no speed. 262144 context also loads (about 13 GB commit left).
@@ -91,9 +91,16 @@ Set-Location "$root\gufo"
 # --reasoning-effort/-budget: the default (xhigh, unlimited) can think without ever answering.
 $g = "$root\gufo-models\flash-next-q4"
 $fnFirst = "$g\UD-Q4_K_XL\Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf"
-# --max-request-bytes: the default of 8 MB is too small for an agent session with many screenshots in its history
-# (seen 2026-11-20: "request body is too large" after about 25 desktop screenshots).
-$argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$fnFirst`" --speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`" --mmproj `"$g\mmproj-BF16.gguf`" --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+# Official 4-shard flash-next-q4 uses a 10.9 MB metadata-only shard 1 resolved via installed.json in gufo-prev (0.36.0);
+# the Dec 3 dev build in gufo\ rejects 0-tensor shard 1, so route official flashnext through gufo-prev when present.
+if ($Model -eq 'flashnext' -and (Test-Path "$root\gufo-prev\gufo.exe")) {
+    $exe = "$root\gufo-prev\gufo.exe"
+    $exeDir = "$root\gufo-prev"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model flash-next-q4 --speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`" --mmproj `"$g\mmproj-BF16.gguf`" --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+} else {
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$fnFirst`" --speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`" --mmproj `"$g\mmproj-BF16.gguf`" --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+}
+Set-Location $exeDir
 if ($Model -eq 'qwen4') {
     $q4 = "$root\gufo-models\qwen4-35b"
     $first = "$q4\UD-Q4_K_XL\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
@@ -129,7 +136,7 @@ if ($Extra) { $argLine += ' ' + ($Extra -join ' ') }
 # in that window dies within seconds. So if the server exits during startup, wait and try again
 # (up to 5 attempts). Watchdog: if it is not answering /ready within $loadTimeout seconds, it is
 # stopped and started again.
-$loadTimeout = 120
+$loadTimeout = 180
 
 # GPU release pause: last-stop.txt ("<time>|<model>") is written here and by the tray's Stop-Server;
 # the next start waits until 150 s have passed since Flash-Next stopped.

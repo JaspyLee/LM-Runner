@@ -44,19 +44,44 @@ if ($Port -eq 8080) {
     } catch { [Console]::Error.WriteLine("start-qwen: could not update the opencode context limit: $($_.Exception.Message)") }
 }   # tested 2026-11-19: 100k-token document read fine, about 20 GB RAM left free
 $env:GUFO_MODELS_DIR = "$root\gufo-models"
-if (Test-Path "$root\gufo\npu-tools\runtime_mk") {
-    if ($env:GUFO_NPU -ne '0') {
+$osMem = $null
+try { $osMem = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch { }
+$totalHostGb = if ($osMem) { [math]::Round($osMem.TotalVisibleMemorySize / 1MB, 1) } else { 32.0 }
+$freeHostGb  = if ($osMem) { [math]::Round($osMem.FreePhysicalMemory / 1MB, 1) } else { 16.0 }
+$freeCommitGb = if ($osMem) { [math]::Round($osMem.FreeVirtualMemory / 1MB, 1) } else { 100.0 }
+$vramMode64 = (Test-Path "$root\vram-mode.txt") -and ((Get-Content "$root\vram-mode.txt" -TotalCount 1 -ErrorAction SilentlyContinue).Trim() -eq '64')
+
+# XDNA2 NPU offload is strictly for Qwen4-35B models; never engage NPU pinned host-RAM buffers on Flash-Next (104 GB).
+if ($Model -in @('qwen4', 'qwen4heretic')) {
+    if ((Test-Path "$root\gufo\npu-tools\runtime_mk") -and ($env:GUFO_NPU -ne '0') -and ($freeHostGb -ge 9.0)) {
         $env:GUFO_NPU_DIR = "$root\gufo\npu-tools"
-        if ($Model -in @('qwen4', 'qwen4heretic')) {
-            if (-not $env:GUFO_TWO_BANK) { $env:GUFO_TWO_BANK = '1' }
-            if (-not $env:GUFO_NPU_WHOLE) { $env:GUFO_NPU_WHOLE = '1' }
-            # Keep prefill scratch compact (~3 GiB vs ~9 GiB) in 64 GB VRAM mode so dual Angel/Devil fits comfortably
-            if (-not $env:GUFO_PREFILL_TILE -and (Test-Path "$root\vram-mode.txt") -and ((Get-Content "$root\vram-mode.txt" -TotalCount 1).Trim() -eq '64')) {
-                $env:GUFO_PREFILL_TILE = '8192'
-            }
+        if (-not $env:GUFO_TWO_BANK) { $env:GUFO_TWO_BANK = '1' }
+        if (-not $env:GUFO_NPU_WHOLE) { $env:GUFO_NPU_WHOLE = '1' }
+        # Keep prefill scratch compact (~3 GiB vs ~9 GiB) in 64 GB VRAM mode OR when host RAM is 32 GB (96 GB VRAM mode)
+        if (-not $env:GUFO_PREFILL_TILE -and ($vramMode64 -or $totalHostGb -le 36.0)) {
+            $env:GUFO_PREFILL_TILE = '8192'
+        }
+    } else {
+        Remove-Item Env:GUFO_NPU_DIR, Env:GUFO_NPU_WHOLE, Env:GUFO_TWO_BANK -ErrorAction SilentlyContinue
+        $env:GUFO_NPU = '0'
+        if ($freeHostGb -lt 9.0) {
+            [Console]::Error.WriteLine("start-qwen: only ${freeHostGb} GB free host RAM; disabling XDNA2 NPU pinned offload for $Model to avoid host-RAM exhaustion")
         }
     }
+} else {
+    Remove-Item Env:GUFO_NPU_DIR, Env:GUFO_NPU_WHOLE, Env:GUFO_TWO_BANK, Env:GUFO_PREFILL_TILE -ErrorAction SilentlyContinue
+    $env:GUFO_NPU = '0'
 }
+
+# Pre-flight commit & host-RAM guard: refuse cleanly instead of triggering a Windows hard reset / DPC watchdog crash.
+$needCommitGb = if ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } else { 95.0 }
+$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic')) { 4.0 } else { 8.0 }
+if ($osMem -and ($freeCommitGb -lt $needCommitGb -or $freeHostGb -lt $needHostGb)) {
+    [Console]::Error.WriteLine("start-qwen: ABORTING launch of $Model - insufficient memory headroom (free RAM: ${freeHostGb} GB, need >= ${needHostGb} GB; free commit: ${freeCommitGb} GB, need >= ${needCommitGb} GB). Close VMs or large apps before loading.")
+    exit 1
+}
+
+$q4CacheBytes = if ($totalHostGb -le 36.0) { 1073741824 } else { 4294967296 }
 $exe = "$root\gufo\gufo.exe"; $healthPath = '/ready'
 Set-Location "$root\gufo"
 # Measured 2026-11-20 (pagefile now 90 GB on C:, commit limit 119.5 GB, about 16 GB commit left once loaded):
@@ -74,14 +99,14 @@ if ($Model -eq 'qwen4') {
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$q4\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b --cache-ram-bytes 4294967296 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen4heretic') {
     $qh = "$root\gufo-models\qwen4-35b-heretic"
     $first = "$qh\UD-Q4_K_XL\Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$qh\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b-heretic --cache-ram-bytes 4294967296 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'orca') {
     # Community build: NeosQ/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL, a requant of OrcaRouter's abliteration in
     # the same Unsloth recipe as the official file (so Gufo's Flash-Next loader accepts it). Loaded by path.

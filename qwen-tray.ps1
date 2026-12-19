@@ -89,7 +89,7 @@ function Test-FitsVram([double]$estGb) {
 $script:vramGb = Get-VramMode
 # Which runner holds the GPU (runner.txt: runner|lemonade model|backend), restored at start-up.
 $script:runner = 'gufo'; $script:lmModel = ''; $script:lmBackend = 'vulkan'; $script:hbModel = ''; $script:hbMode = 'mtp'; $script:hbProc = $null
-if (Test-Path "$root\runner.txt") { $rp = ("" + (Get-Content "$root\runner.txt" -TotalCount 1)).Trim().Split('|'); if ($rp[0] -in 'gufo', 'lemonade', 'halobox', 'pair') { $script:runner = $rp[0] }; if ($rp.Count -gt 3) { $script:hbModel = $rp[3] }; if ($rp.Count -gt 4 -and $rp[4] -in 'mtp', 'ngram', 'plain') { $script:hbMode = $rp[4] }; if ($rp.Count -gt 1) { $script:lmModel = $rp[1] }; if ($rp.Count -gt 2 -and $rp[2] -in 'vulkan', 'rocm') { $script:lmBackend = $rp[2] } }
+if (Test-Path "$root\runner.txt") { $rp = ("" + (Get-Content "$root\runner.txt" -TotalCount 1)).Trim().Split('|'); if ($rp[0] -in 'gufo', 'lemonade', 'halobox', 'pair') { $script:runner = $rp[0] }; if ($rp.Count -gt 3) { $script:hbModel = $rp[3] }; if ($rp.Count -gt 4 -and $rp[4] -in 'mtp', 'dflash', 'dflash2', 'ngram', 'plain') { $script:hbMode = $rp[4] }; if ($rp.Count -gt 1) { $script:lmModel = $rp[1] }; if ($rp.Count -gt 2 -and $rp[2] -in 'vulkan', 'rocm') { $script:lmBackend = $rp[2] } }
 if (Test-Path $modelFile) {
     $saved = (Get-Content $modelFile -TotalCount 1).Trim()
     if ($models.Contains($saved)) { $script:model = $saved }
@@ -281,7 +281,7 @@ $miLarge.add_Click({
 $miRestart = New-Object System.Windows.Forms.ToolStripMenuItem 'Restart model'
 $miLemBackend = New-Object System.Windows.Forms.ToolStripMenuItem 'Use ROCm instead of Vulkan (reloads)'
 $miLemBackend.add_Click({ $script:lmBackend = $(if ($script:lmBackend -eq 'rocm') { 'vulkan' } else { 'rocm' }); Save-Runner; if ($script:lmModel) { Start-LemonadeLoad $script:lmModel } })
-$hbModes = [ordered]@{ mtp = 'Mode: MTP drafting (fastest for new code)'; ngram = 'Mode: n-gram (fastest for edits and rewrites)'; plain = 'Mode: plain (best for prose and long documents)' }
+$hbModes = [ordered]@{ mtp = 'Mode: MTP drafting (fastest for new code)'; dflash = 'Mode: DFlash drafting (Muse Glimmer 1.5)'; ngram = 'Mode: n-gram (fastest for edits and rewrites)'; plain = 'Mode: plain (best for prose and long documents)' }
 
 function Save-Runner { try { Set-Content "$root\runner.txt" ("{0}|{1}|{2}|{3}|{4}" -f $script:runner, $script:lmModel, $script:lmBackend, $script:hbModel, $script:hbMode) -Encoding ascii } catch { } }
 function Get-LemonadeModelsInfo {
@@ -392,6 +392,7 @@ function Get-BestHaloboxMode([string]$file) {
         $fs = [IO.File]::OpenRead($path); $buf = New-Object byte[] (8MB); $n = $fs.Read($buf, 0, $buf.Length); $fs.Close()
         $hasMtp = [Text.Encoding]::ASCII.GetString($buf, 0, $n).Contains('nextn_predict_layers')
     } catch { }
+    if (-not $hasMtp -and $file -match '(?i)muse[-_ ]?glimmer' -and (Test-Path "$root\halobox\mtp\dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")) { return 'dflash' }
     if (-not $hasMtp -and $file -match '(?i)flash-next' -and (Test-Path "$root\halobox\mtp\mtp-Qwen3.8-Flash-Next-Q4_0.gguf")) { $hasMtp = $true }
     elseif (-not $hasMtp -and $file -match '(?i)qwen4' -and (Test-Path "$root\halobox\mtp\mtp-Qwen4-35B-A3B-Q8_0.gguf")) { $hasMtp = $true }
     if ($hasMtp) { return 'mtp' } else { return 'ngram' }
@@ -649,7 +650,7 @@ $timer.add_Tick({
         # halo-box holds the GPU: show its model, and keep the PC awake while it is generating.
         $hbName = [IO.Path]::GetFileNameWithoutExtension($script:hbModel)
         # start-halobox.ps1 may switch MTP to n-gram for models without an MTP head; show what actually runs.
-        try { $hr = ("" + (Get-Content "$root\halobox-running.txt" -TotalCount 1)).Split('|'); if ($hr.Count -gt 1 -and $hr[0] -eq $hbName -and $hr[1] -in 'mtp', 'ngram', 'plain') { $script:hbMode = $hr[1] } } catch { }
+        try { $hr = ("" + (Get-Content "$root\halobox-running.txt" -TotalCount 1)).Split('|'); if ($hr.Count -gt 1 -and $hr[0] -eq $hbName -and $hr[1] -in 'mtp', 'dflash', 'dflash2', 'ngram', 'plain') { $script:hbMode = $hr[1] } } catch { }
         $up = $false; $busyNow = $false
         try { $req = [System.Net.WebRequest]::Create('http://127.0.0.1:8083/health'); $req.Timeout = 700; $req.GetResponse().Close(); $up = $true } catch { }
         if ($up) {

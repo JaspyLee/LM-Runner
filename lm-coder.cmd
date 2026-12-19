@@ -1,2 +1,2 @@
 @echo off
-"%~dp0mcp-venv\Scripts\python.exe" -I "%~dp0lm_coder.py" %*
+"D:\LocalAI\mcp-venv\Scripts\python.exe" -I "D:\LocalAI\lm_coder.py" %*

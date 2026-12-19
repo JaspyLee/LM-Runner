@@ -75,6 +75,19 @@ $needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic')) { 4.0 } else { 8.0 }
 $npuFloorRam    = if ($Model -eq 'orca' -and $Context -le 131072) { 16.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 9.0 } else { $needHostGb }
 $npuFloorCommit = if ($Model -eq 'orca' -and $Context -le 131072) { 100.0 } else { $needCommitGb }
 
+# Before loading 104 GB Flash-Next models, reclaim any ComfyUI process holding reserved PyTorch ROCm VRAM/commit
+# (gufo-search-bridge.py restarts ComfyUI automatically on demand for /imagine and /studio).
+if ($Model -in @('orca', 'flashnext')) {
+    try {
+        $comfyProcs = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'ComfyUI\\main\.py' })
+        if ($comfyProcs.Count -gt 0) {
+            [Console]::Error.WriteLine("start-qwen: stopping idle ComfyUI to free VRAM/commit for $Model")
+            foreach ($cp in $comfyProcs) { Stop-Process -Id $cp.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep 3
+        }
+    } catch { }
+}
+
 # Wait up to 30s if another runner (halo-box / Lemonade / ComfyUI) is still tearing down VRAM or commit.
 $osMem = $null; $totalHostGb = 32.0; $freeHostGb = 16.0; $freeCommitGb = 100.0
 $settleDeadline = (Get-Date).AddSeconds(30)
@@ -175,10 +188,12 @@ if ($Model -eq 'qwen4') {
     $o = "$root\gufo-models\flash-next-uncensored-ud"
     $first = "$o\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00001-of-00003.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing. Download it first (see download-orca.ps1 -FromRepo)."); exit 1 }
+    $dflash = "$g\DFlash2\Qwen3.8-Flash-Next-DFlash2-Q8_0.gguf"
     $spec = switch ($Drafter) {
-        'own'      { "--speculative mtp --mtp-model $o\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-mtp-Q8_0.gguf" }
+        'mtp'      { "--speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`"" }
+        'own'      { "--speculative mtp --mtp-model `"$o\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-mtp-Q8_0.gguf`"" }
         'off'      { '--speculative off' }
-        default    { "--speculative mtp --mtp-model $g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf" }
+        default    { if (Test-Path $dflash) { "--speculative dflash2 --dflash-model `"$dflash`"" } else { "--speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`"" } }
     }
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model $first $spec --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 }

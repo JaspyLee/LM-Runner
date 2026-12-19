@@ -40,6 +40,14 @@ GUFO_RUNNING = Path(r"D:\LocalAI\running-model.txt")
 def gufo_model_info() -> dict:
     """Available Gufo models, their OpenAI served IDs, display labels, and estimated VRAM (GB)."""
     info = {}
+    if (GUFO_MODELS_DIR / "qwen36-35b-heretic" / "Qwen3.6-35B-A3B-heretic.Q4_K_XL.gguf").is_file():
+        info["qwen36heretic"] = {
+            "label": "Qwen3.6 35B Heretic",
+            "served": "qwen36-35b-heretic",
+            "size_gb": 23.4,
+            "est_vram_gb": 28.0,
+            "npu": (Path(r"D:\LocalAI\gufo\npu-tools\runtime_k")).is_dir(),
+        }
     if (GUFO_MODELS_DIR / "qwen4-35b" / "UD-Q4_K_XL" / "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf").is_file():
         info["qwen4"] = {
             "label": "Qwen4 35B",
@@ -70,7 +78,7 @@ def gufo_model_info() -> dict:
             "served": "flash-next",
             "size_gb": 83.0,
             "est_vram_gb": GUFO_EST_VRAM_GB,
-            "npu": False,
+            "npu": (Path(r"D:\LocalAI\gufo\npu-tools\runtime_mk")).is_dir(),
         }
     return info
 

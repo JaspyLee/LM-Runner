@@ -28,7 +28,8 @@ $json   = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $json.MaxJsonLength = 16MB
 
 $models    = [ordered]@{}
-$gufoEstGb = @{ qwen4 = 44.0; qwen4heretic = 44.0; flashnext = 92.0; orca = 92.0 }
+$gufoEstGb = @{ qwen36heretic = 30.0; qwen4 = 44.0; qwen4heretic = 44.0; flashnext = 92.0; orca = 92.0 }
+if (Test-Path "$root\gufo-models\qwen36-35b-heretic\Qwen3.6-35B-A3B-heretic.Q4_K_XL.gguf") { $models['qwen36heretic'] = 'Qwen3.6-35B-A3B Heretic Q4_K_XL (+ NPU + DFlash2/MTP)' }
 if (Test-Path "$root\gufo-models\qwen4-35b\UD-Q4_K_XL\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf") { $models['qwen4'] = 'Unsloth Qwen4-35B-A3B UD-Q4_K_XL (+ NPU)' }
 if (Test-Path "$root\gufo-models\qwen4-35b-heretic\UD-Q4_K_XL\Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf") { $models['qwen4heretic'] = 'Qwen4-35B-A3B Heretic UD-Q4_K_XL (+ NPU)' }
 $models['flashnext'] = 'Unsloth Qwen3.8-Flash-Next UD-Q4_K_XL'
@@ -549,7 +550,7 @@ $miCopy.add_Click({
     if ($script:runner -eq 'pair') { $addr = 'http://127.0.0.1:8083/v1 (writer) and http://127.0.0.1:8084/v1 (planner)'; $name = 'the pair' }
     elseif ($script:runner -eq 'halobox') { $addr = 'http://127.0.0.1:8083/v1'; $name = [IO.Path]::GetFileNameWithoutExtension($script:hbModel) }
     elseif ($script:runner -eq 'lemonade') { $addr = 'http://127.0.0.1:13305/api/v1'; $name = $(if ($script:lmModel) { $script:lmModel } else { 'the loaded model' }) }
-    else { $addr = "$url/v1"; $name = if ($script:model -eq 'qwen4heretic') { 'qwen4-35b-heretic' } elseif ($script:model -eq 'qwen4') { 'qwen4-35b' } else { 'flash-next' } }
+    else { $addr = "$url/v1"; $name = if ($script:model -eq 'qwen36heretic') { 'qwen36-35b-heretic' } elseif ($script:model -eq 'qwen4heretic') { 'qwen4-35b-heretic' } elseif ($script:model -eq 'qwen4') { 'qwen4-35b' } else { 'flash-next' } }
     [System.Windows.Forms.Clipboard]::SetText($addr)
     $tray.ShowBalloonTip(3000, 'LM-Runner', "Copied $addr (model name: $name, any API key)", 'Info')
 })

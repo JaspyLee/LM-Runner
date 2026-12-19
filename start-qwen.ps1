@@ -6,8 +6,8 @@
 #   .\start-qwen.ps1
 #   .\start-qwen.ps1 -Port 8081 -Context 65536 -Extra '--think','off'
 param(
-    [ValidateSet('flashnext', 'orca', 'qwen4', 'qwen4heretic')]
-    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4 = Qwen4-35B-A3B (+ XDNA2 NPU + MTP); qwen4heretic = Qwen4-35B-A3B Heretic (+ XDNA2 NPU + MTP); orca = uncensored Flash-Next
+    [ValidateSet('flashnext', 'orca', 'qwen4', 'qwen4heretic', 'qwen36heretic')]
+    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4/qwen4heretic = Qwen4-35B-A3B (+ NPU + MTP); qwen36heretic = Qwen3.6-35B-A3B Heretic (+ NPU + DFlash2/MTP); orca = uncensored Flash-Next (+ NPU + DFlash2)
     [string]$Drafter = 'official',  # orca only: 'official' = the Unsloth MTP drafter (default; measured a hair faster with the NeosQ build, 2026-11-21), 'own' = NeosQ's drafter, 'off' = none
     [int]$Port = 8080,
     [int]$Context = 0,        # tokens per conversation (prompt + reply); 0 = the default below
@@ -70,9 +70,9 @@ function Wait-GpuRelease {
 }
 Wait-GpuRelease
 
-$needCommitGb = if ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } else { 95.0 }
-$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic')) { 4.0 } else { 8.0 }
-$npuFloorRam    = if ($Model -eq 'orca' -and $Context -le 131072) { 16.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 9.0 } else { $needHostGb }
+$needCommitGb = if ($Model -eq 'qwen36heretic') { 32.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } else { 95.0 }
+$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic')) { 4.0 } else { 8.0 }
+$npuFloorRam    = if ($Model -eq 'orca' -and $Context -le 131072) { 16.0 } elseif ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic')) { 9.0 } else { $needHostGb }
 $npuFloorCommit = if ($Model -eq 'orca' -and $Context -le 131072) { 100.0 } else { $needCommitGb }
 
 # Before loading 104 GB Flash-Next models, reclaim any ComfyUI process holding reserved PyTorch ROCm VRAM/commit
@@ -117,7 +117,7 @@ $npuDir = "$root\gufo\npu-tools"
 $hasNpu = Test-Path "$npuDir\runtime_mk"
 $useNpu = $false
 if ($hasNpu -and ($env:GUFO_NPU -ne '0')) {
-    if ($Model -in @('qwen4', 'qwen4heretic')) {
+    if ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic')) {
         if ($freeHostGb -ge 9.0) { $useNpu = $true }
         else { [Console]::Error.WriteLine("start-qwen: only ${freeHostGb} GB free host RAM; disabling XDNA2 NPU offload for $Model") }
     } elseif ($Model -eq 'orca' -and $Context -le 131072) {
@@ -126,7 +126,7 @@ if ($hasNpu -and ($env:GUFO_NPU -ne '0')) {
     }
 }
 
-Remove-Item Env:GUFO_NPU, Env:GUFO_NPU_DIR, Env:GUFO_NPU_WHOLE, Env:GUFO_TWO_BANK, Env:GUFO_PREFILL_TILE -ErrorAction SilentlyContinue
+Remove-Item Env:GUFO_NPU, Env:GUFO_NPU_DIR, Env:GUFO_NPU_WHOLE, Env:GUFO_TWO_BANK, Env:GUFO_PREFILL_TILE, Env:GUFO_QWEN_SPARSE_ATTN -ErrorAction SilentlyContinue
 if ($useNpu) {
     $env:GUFO_NPU_DIR      = $npuDir
     $env:GUFO_NPU_WHOLE    = '1'
@@ -139,6 +139,7 @@ if ($useNpu) {
         $env:GUFO_PREFILL_TILE = '8192'
     }
 }
+if ($Model -eq 'qwen36heretic') { $env:GUFO_QWEN_SPARSE_ATTN = '1' }
 
 # Pre-flight commit & host-RAM guard: refuse cleanly instead of triggering a Windows hard reset / DPC watchdog crash.
 if ($osMem -and ($freeCommitGb -lt $needCommitGb -or $freeHostGb -lt $needHostGb)) {
@@ -180,6 +181,18 @@ if ($Model -eq 'qwen4') {
     $mtp = "$qh\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+} elseif ($Model -eq 'qwen36heretic') {
+    $q36 = "$root\gufo-models\qwen36-35b-heretic"
+    $first = "$q36\Qwen3.6-35B-A3B-heretic.Q4_K_XL.gguf"
+    if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
+    $df = "$q36\DFlash2\Qwen3.6-35B-A3B-DFlash2-Q8_0.gguf"
+    $spec = switch ($Drafter) {
+        'dflash2' { if (Test-Path $df) { "--speculative dflash2 --dflash-model `"$df`"" } else { '--speculative mtp --mtp-model embedded' } }
+        'mtp'     { '--speculative mtp --mtp-model embedded' }
+        'off'     { '--speculative off' }
+        default   { if (Test-Path $df) { "--speculative auto --dflash-model `"$df`" --mtp-model embedded" } else { '--speculative mtp --mtp-model embedded' } }
+    }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name qwen36-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'orca') {
     # Community build: NeosQ/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL, a requant of OrcaRouter's abliteration in
     # the same Unsloth recipe as the official file (so Gufo's Flash-Next loader accepts it). Loaded by path.

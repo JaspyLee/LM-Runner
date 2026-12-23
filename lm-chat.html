@@ -184,20 +184,21 @@ body.live-open #mdlg { right: 540px; }
 #mdlg .mgroup:last-child { margin-bottom: 0; }
 #mdlg .mgroup-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 #mdlg h4 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 600; }
+#mdlg .mcount { font-size: 10.5px; font-weight: 500; color: var(--muted); opacity: .7; margin-left: 5px; letter-spacing: 0; }
 #mdlg .mgroup-link { font-size: 11.5px; color: var(--accent); text-decoration: none; white-space: nowrap; }
 #mdlg .mgroup-link:hover { text-decoration: underline; }
 #mdlg .mmini-btn { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px; }
 #mdlg .mmini-btn:hover { color: var(--text); border-color: var(--accent); }
-.mopts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.mopts button { border: 1px solid var(--line); border-radius: 99px; padding: 5px 11px; min-height: 32px; font-size: 12.5px; color: var(--muted); background: color-mix(in srgb, var(--panel) 80%, transparent); display: inline-flex; align-items: center; gap: 6px; transition: border-color .15s, color .15s, background .15s; }
-.mopts button:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
-.mopts button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent) inset; font-weight: 500; }
-.mopts button i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255,255,255,.28); flex: none; }
-.mopts button .mbadge { font-size: 10px; padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
-.mopts button.swatch { width: 34px; height: 34px; min-height: 34px; padding: 4px; flex: none; box-sizing: border-box; justify-content: center; align-items: center; }
-.mopts button.swatch i { width: 24px; height: 24px; display: block; flex: none; }
+#mdlg .mopts { display: block; margin: -3px; width: calc(100% + 6px); }
+#mdlg .mopts > button { display: inline-block; vertical-align: middle; margin: 3px; appearance: none; -webkit-appearance: none; border: 1px solid var(--line); border-radius: 99px; padding: 6px 11px; min-height: 32px; line-height: 1.25; font-size: 12.5px; color: var(--text); background: var(--panel); text-align: center; white-space: nowrap; transition: border-color .15s, color .15s, background .15s; }
+#mdlg .mopts > button:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+#mdlg .mopts > button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 22%, var(--panel)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent) inset; font-weight: 600; }
+#mdlg .mopts > button i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; vertical-align: -1px; margin-right: 6px; border: 1px solid rgba(255,255,255,.30); }
+#mdlg .mopts > button .mbadge { display: inline-block; vertical-align: middle; margin-left: 6px; font-size: 10px; line-height: 1.2; padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+#mdlg .mopts > button.swatch { width: 34px; height: 34px; min-height: 34px; padding: 4px; box-sizing: border-box; text-align: center; line-height: 0; }
+#mdlg .mopts > button.swatch i { width: 24px; height: 24px; margin: 0; display: inline-block; vertical-align: middle; }
 #outfitCols, #eyeCols { position: relative; }
-.mopts button.glowbtn[aria-pressed="true"] { color: #19e6ff; border-color: #19e6ff; box-shadow: 0 0 10px rgba(25, 230, 255, .45), 0 0 0 1px #19e6ff inset; }
+#mdlg .mopts > button.glowbtn[aria-pressed="true"] { color: #19e6ff; border-color: #19e6ff; box-shadow: 0 0 10px rgba(25, 230, 255, .45), 0 0 0 1px #19e6ff inset; }
 #outfitCols input.opick, #eyeCols input.opick { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
 .mnote { font-size: 12px; line-height: 1.45; color: var(--muted); margin: 0 0 10px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--bg)); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); }
 .mnote[hidden], #mCustomCharsWrap[hidden], #mLooksGroup[hidden], #restRow[hidden] { display: none; }
@@ -228,9 +229,9 @@ body.live-open #mdlg { right: 540px; }
 @media (max-width: 760px) {
   #mdlg { left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); top: auto; width: auto; max-width: 460px; margin: 0 auto; max-height: min(76dvh, 620px); border-radius: 18px; }
   #mdlg .mdlg-grab { display: block; }
-  #mdlg .mopts button { min-height: 36px; padding: 6px 12px; font-size: 13px; }
-  #mdlg .mopts button.swatch { width: 36px; height: 36px; min-height: 36px; padding: 4px; }
-  #mdlg .mopts button.swatch i { width: 24px; height: 24px; }
+  #mdlg .mopts > button { min-height: 36px; padding: 7px 13px; font-size: 13px; }
+  #mdlg .mopts > button.swatch { width: 38px; height: 38px; min-height: 38px; padding: 5px; }
+  #mdlg .mopts > button.swatch i { width: 26px; height: 26px; }
   #mdlg .mtabs button { min-height: 34px; padding: 5px 8px; font-size: 12px; }
 }
 #pwaReload { display: none; }
@@ -904,7 +905,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Cast</h4></div>
-        <div class="mopts" data-k="character"></div>
+        <div class="mopts" id="mOptCharacter" data-k="character"></div>
       </div>
       <div class="mgroup" id="mLooksGroup">
         <div class="mgroup-head"><h4>Quick Looks</h4></div>
@@ -920,22 +921,22 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Neckwear</h4></div>
-        <div class="mopts" data-k="neck"></div>
+        <div class="mopts" id="mOptNeck" data-k="neck"></div>
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Badge</h4></div>
-        <div class="mopts" data-k="badge"></div>
+        <div class="mopts" id="mOptBadge" data-k="badge"></div>
       </div>
     </section>
 
     <section class="mpane" id="mpane-hair" role="tabpanel" data-mpane="hair" hidden>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Hairstyle</h4></div>
-        <div class="mopts" data-k="hairStyle"></div>
+        <div class="mopts" id="mOptHairStyle" data-k="hairStyle"></div>
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Hair Colour</h4></div>
-        <div class="mopts" data-k="hairColor"></div>
+        <div class="mopts" id="mOptHairColor" data-k="hairColor"></div>
         <div class="htune" id="hairTune">
           <label><span>Hue</span><input type="range" id="hH" min="0" max="360" aria-label="Hair hue"><span id="hHVal">268°</span></label>
           <label><span>Saturation</span><input type="range" id="hS" min="0" max="100" aria-label="Hair saturation"><span id="hSVal">24%</span></label>
@@ -948,34 +949,34 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Fang</h4></div>
-        <div class="mopts" data-k="fang"></div>
+        <div class="mopts" id="mOptFang" data-k="fang"></div>
       </div>
     </section>
 
     <section class="mpane" id="mpane-acc" role="tabpanel" data-mpane="acc" hidden>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Hat</h4></div>
-        <div class="mopts" data-k="hat"></div>
+        <div class="mopts" id="mOptHat" data-k="hat"></div>
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Eyewear</h4></div>
-        <div class="mopts" data-k="eyes"></div>
+        <div class="mopts" id="mOptEyes" data-k="eyes"></div>
         <label class="mrow inline-note" title="Wear the agent shades whenever Agent mode is on"><input type="checkbox" id="mAgentShades"> Auto-wear Agent shades in Agent mode</label>
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Hair Clip</h4></div>
-        <div class="mopts" data-k="clip"></div>
+        <div class="mopts" id="mOptClip" data-k="clip"></div>
       </div>
     </section>
 
     <section class="mpane" id="mpane-display" role="tabpanel" data-mpane="display" hidden>
       <div class="mgroup" id="restRow">
         <div class="mgroup-head"><h4>Resting Face</h4></div>
-        <div class="mopts" data-k="restFace"></div>
+        <div class="mopts" id="mOptRestFace" data-k="restFace"></div>
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Personality</h4></div>
-        <div class="mopts" data-k="personality"></div>
+        <div class="mopts" id="mOptPersonality" data-k="personality"></div>
       </div>
       <div class="mgroup">
         <div class="mgroup-head"><h4>Position &amp; Scale</h4><button type="button" class="mmini-btn" id="mDispReset" title="Reset size and height to default">100% / 0px</button></div>
@@ -4457,7 +4458,7 @@ for (const b of $('vramSeg').querySelectorAll('button')) b.onclick = () => setVr
 // one-off recolour of her textures through a hair mask; hats and accessories are small vector images pinned to
 // her eyes, ears and head each frame (a few arithmetic steps), so they cost nothing measurable.
 const MASCOT = BR + '/mascot/';
-const MV = '?v=43';      // version tag on her files: raise it whenever they change, so browsers do not keep an old copy
+const MV = '?v=44';      // version tag on her files: raise it whenever they change, so browsers do not keep an old copy
 const OUTFITS = [['office', 'Office', '#3d4250'], ['cardigan', 'Cardigan', '#cbbd9f'], ['school', 'School uniform', '#22306a'], ['neon-runner', 'Neon Runner', '#19e6ff'],
   ['sakura', 'Sakura', '#d9a7b6'], ['crimson-noir', 'Crimson Noir', '#8e1f35'], ['arctic', 'Arctic', '#e6edf3'], ['emerald', 'Emerald', '#1f7a52'], ['lofi', 'Lofi knit', '#7e9068'],
   // The second Haru model (live2d.com sample "Haru": long twin tails, white dress): [id, name, colour, model, recolour]
@@ -5318,20 +5319,50 @@ for (const b of document.querySelectorAll('#mdlgTabs [data-mtab]')) {
   b.onclick = async () => {
     mdlgSelectTab(b.dataset.mtab);
     if (!window.HaruLook && b.classList.contains('mharu-tab')) {
-      if (await ensureHaruLook(true)) lookUI();
+      await ensureHaruLook(true);
     }
+    const pane = document.querySelector(`#mdlgBody [data-mpane="${mdlgTab}"]`);
+    const needsFill = !window.HaruLook || (pane && [...pane.querySelectorAll('.mopts')].some(el => !el.querySelector('button')));
+    if (needsFill) lookUI(true);
   };
 }
 if ($('mLookRetry')) $('mLookRetry').onclick = async () => {
   $('mLookRetry').disabled = true;
   await ensureHaruLook(true);
   $('mLookRetry').disabled = false;
-  lookUI();
+  lookUI(true);
 };
-function lookUI() {
+const MOPT_IDS = {
+  character: 'mOptCharacter', neck: 'mOptNeck', badge: 'mOptBadge',
+  hairStyle: 'mOptHairStyle', hairColor: 'mOptHairColor', fang: 'mOptFang',
+  hat: 'mOptHat', eyes: 'mOptEyes', clip: 'mOptClip',
+  restFace: 'mOptRestFace', personality: 'mOptPersonality',
+};
+function mChip(label, opts) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.setAttribute('aria-pressed', String(!!opts.pressed));
+  if (opts.cls) b.className = opts.cls;
+  if (opts.title) { b.title = opts.title; b.setAttribute('aria-label', opts.ariaLabel || opts.title); }
+  if (opts.col) { const dot = document.createElement('i'); dot.style.background = opts.col; b.appendChild(dot); }
+  if (!opts.swatchOnly && label != null) b.appendChild(document.createTextNode(String(label)));
+  if (opts.badge) { const sp = document.createElement('span'); sp.className = 'mbadge'; sp.textContent = String(opts.badge); b.appendChild(sp); }
+  if (opts.onClick) b.onclick = opts.onClick;
+  return b;
+}
+function mSetCount(box, n) {
+  const grp = box && box.closest ? box.closest('.mgroup') : null;
+  const h4 = grp && grp.querySelector('h4');
+  if (!h4) return;
+  let c = h4.querySelector('.mcount');
+  if (!c) { c = document.createElement('span'); c.className = 'mcount'; h4.appendChild(c); }
+  c.textContent = n > 0 ? String(n) : '';
+}
+function lookUI(force) {
   const L = look();
   const haru = isHaru();
   const hasHL = !!window.HaruLook;
+  const errs = [];
   $('mascotHide').textContent = 'Hide ' + charName();
   $('mdlgTitle').textContent = haru ? "Haru's Style" : charName();
   const sub = $('mdlgSub');
@@ -5340,13 +5371,8 @@ function lookUI() {
     sub.textContent = haru ? `${pers} · ${outfitType(L.outfit) === 'blouse' ? 'Blouse' : 'Suit'} · Full Wardrobe` : `${pers} · Custom Live2D`;
   }
   $('mascotBtn').title = charName() + ': style and settings';
-  if (!$('mdlg').open) return;
+  if (!force && !$('mdlg').open) return;
   $('charNote').hidden = haru;
-  const warn = $('mLookWarn');
-  if (warn) {
-    warn.hidden = !haru || hasHL;
-    if (!warn.hidden && $('mLookWarnTxt')) $('mLookWarnTxt').textContent = 'Wardrobe catalog (' + MASCOT + 'haru-look.js) did not load yet.';
-  }
   const looksGrp = $('mLooksGroup');
   if (looksGrp) looksGrp.hidden = !haru || !hasHL;
   const randBtn = $('mRandom');
@@ -5358,19 +5384,21 @@ function lookUI() {
   // Split custom auto-rigged characters into their own clean group above the built-in Live2D cast.
   const customEntries = Object.entries(CHARS).filter(([, c]) => !!c.rig);
   const builtInEntries = Object.entries(CHARS).filter(([, c]) => !c.rig);
-  const customWrap = $('mCustomCharsWrap'), customBox = $('mCustomChars');
-  if (customWrap && customBox) {
-    customWrap.hidden = !customEntries.length;
-    customBox.textContent = '';
-    for (const [id, c] of customEntries) {
-      const b = document.createElement('button'); b.type = 'button';
-      b.setAttribute('aria-pressed', String(charId() === id));
-      if (c.accent) { const dot = document.createElement('i'); dot.style.background = c.accent; b.append(dot); }
-      b.append(c.name);
-      b.onclick = () => mascotSwitch(id);
-      customBox.append(b);
+  try {
+    const customWrap = $('mCustomCharsWrap'), customBox = $('mCustomChars');
+    if (customWrap && customBox) {
+      customWrap.hidden = !customEntries.length;
+      customBox.textContent = '';
+      for (const [id, c] of customEntries) {
+        customBox.appendChild(mChip(c.name, {
+          pressed: charId() === id,
+          col: c.accent || null,
+          onClick: () => mascotSwitch(id),
+        }));
+      }
+      mSetCount(customBox, customEntries.length);
     }
-  }
+  } catch (e) { errs.push('custom:' + (e && e.message || e)); }
 
   const groups = {
     character: builtInEntries.map(([id, c]) => ({ id, name: c.name, badge: id === 'haru' ? 'Wardrobe' : null })),
@@ -5379,44 +5407,63 @@ function lookUI() {
     fang: FANGS,
   };
   if (hasHL) {
-    groups.hairStyle = hairList();
-    groups.hairColor = [...HaruLook.HAIR_COLORS.map(c => ({ id: c.id, name: c.name, col: c.hex })), { id: 'custom', name: 'Custom (use the sliders)', col: 'conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)' }];
-    groups.hat = HaruLook.HATS;
-    groups.eyes = HaruLook.EYEWEAR;
-    groups.clip = HaruLook.CLIPS;
-    groups.neck = HaruLook.NECKWEAR;
-    groups.badge = HaruLook.BADGES || [];
+    try {
+      groups.hairStyle = hairList();
+      groups.hairColor = [...(HaruLook.HAIR_COLORS || []).map(c => ({ id: c.id, name: c.name, col: c.hex })), { id: 'custom', name: 'Custom (use the sliders)', col: 'conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)' }];
+      groups.hat = HaruLook.HATS;
+      groups.eyes = HaruLook.EYEWEAR;
+      groups.clip = HaruLook.CLIPS;
+      groups.neck = HaruLook.NECKWEAR;
+      groups.badge = HaruLook.BADGES || [];
+    } catch (e) { errs.push('hl:' + (e && e.message || e)); }
   }
   for (const [k, opts] of Object.entries(groups)) {
-    const box = document.querySelector(`#mdlg .mopts[data-k="${k}"]`);
-    if (!box || !Array.isArray(opts)) continue;
-    const key = k;
-    box.textContent = '';
-    for (const o of opts) {
-      const b = document.createElement('button'); b.type = 'button';
-      b.setAttribute('aria-pressed', String((key === 'character' ? charId() : L[key]) === o.id));
-      if (o.col) { const dot = document.createElement('i'); dot.style.background = o.col; b.append(dot); }
-      if (k === 'hairColor') { b.title = o.name; b.setAttribute('aria-label', o.name); b.classList.add('swatch'); }
-      else {
-        b.append(o.name);
-        if (o.badge) { const sp = document.createElement('span'); sp.className = 'mbadge'; sp.textContent = o.badge; b.append(sp); }
+    try {
+      const box = (MOPT_IDS[k] && $(MOPT_IDS[k])) || document.querySelector(`#mdlg .mopts[data-k="${k}"]`);
+      if (!box || !Array.isArray(opts)) continue;
+      const key = k;
+      box.textContent = '';
+      for (const o of opts) {
+        const isSwatch = key === 'hairColor';
+        box.appendChild(mChip(o.name, {
+          pressed: (key === 'character' ? charId() : L[key]) === o.id,
+          col: o.col || null,
+          cls: isSwatch ? 'swatch' : '',
+          title: isSwatch ? o.name : '',
+          ariaLabel: isSwatch ? o.name : '',
+          swatchOnly: isSwatch,
+          badge: !isSwatch ? o.badge : null,
+          onClick: key === 'character' ? () => mascotSwitch(o.id) : () => { look()[key] = o.id; lookApply(); },
+        }));
       }
-      b.onclick = k === 'character' ? () => mascotSwitch(o.id) : () => { look()[key] = o.id; lookApply(); };
-      box.append(b);
-    }
+      mSetCount(box, opts.length);
+    } catch (e) { errs.push(k + ':' + (e && e.message || e)); }
   }
   // Outfit & Eye Colour only use inline OUTFITS / EYE_COLORS tables — always render even before HaruLook finishes.
-  outfitUI(L); eyeUI(L);
+  try { outfitUI(L); } catch (e) { errs.push('outfit:' + (e && e.message || e)); }
+  try { eyeUI(L); } catch (e) { errs.push('eye:' + (e && e.message || e)); }
   if (hasHL) {
-    const lb = $('mLooks');
-    if (lb) {
-      lb.textContent = '';
-      for (const p of HaruLook.LOOKS || []) {
-        const b = document.createElement('button'); b.type = 'button'; b.textContent = p.name;
-        b.setAttribute('aria-pressed', String(Object.entries(p.look).every(([k, v]) => JSON.stringify(L[k]) === JSON.stringify(v))));
-        b.onclick = () => { Object.assign(look(), { eyeColor: 'natural', eyeGlow: false, restFace: 'none', fang: 'none', badge: 'none', outfitTint: {} }, p.look); lookApply(); };
-        lb.append(b);
+    try {
+      const lb = $('mLooks');
+      if (lb) {
+        lb.textContent = '';
+        const looks = HaruLook.LOOKS || [];
+        for (const p of looks) {
+          lb.appendChild(mChip(p.name, {
+            pressed: Object.entries(p.look).every(([k, v]) => JSON.stringify(L[k]) === JSON.stringify(v)),
+            onClick: () => { Object.assign(look(), { eyeColor: 'natural', eyeGlow: false, restFace: 'none', fang: 'none', badge: 'none', outfitTint: {} }, p.look); lookApply(); },
+          }));
+        }
+        mSetCount(lb, looks.length);
       }
+    } catch (e) { errs.push('looks:' + (e && e.message || e)); }
+  }
+  const warn = $('mLookWarn');
+  if (warn) {
+    const showWarn = (haru && !hasHL) || errs.length > 0;
+    warn.hidden = !showWarn;
+    if (showWarn && $('mLookWarnTxt')) {
+      $('mLookWarnTxt').textContent = errs.length ? ('Menu error: ' + errs.join('; ')) : ('Wardrobe catalog (' + MASCOT + 'haru-look.js) did not load yet.');
     }
   }
   $('restRow').hidden = !restFacesFor(charId()).length;
@@ -5478,17 +5525,18 @@ function outfitUI(L) {
       if (t === 'blouse' && L2.neck === 'scarf') L2.neck = 'none';      // the scarf belongs to the suit: the blouse starts bare
       lookApply();
     };
-    tb.append(b);
+    tb.appendChild(b);
   }
   const cb = $('outfitCols'), ae = document.activeElement;
   if (ae && ae.type === 'color' && cb.contains(ae)) return;      // the custom picker is open: keep it while she recolours
   cb.textContent = '';
-  for (const [id, name, col] of OUTFITS.filter(o => outfitType(o[0]) === type)) {
+  const list = OUTFITS.filter(o => outfitType(o[0]) === type);
+  for (const [id, name, col] of list) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'swatch'; b.title = name; b.setAttribute('aria-label', name);
     b.setAttribute('aria-pressed', String(!tint && L.outfit === id));
-    const dot = document.createElement('i'); dot.style.background = col; b.append(dot);
+    const dot = document.createElement('i'); dot.style.background = col; b.appendChild(dot);
     b.onclick = () => { const L2 = look(); L2.outfit = id; L2.outfitTint = Object.assign({}, L2.outfitTint, { [type]: null }); lookApply(); };
-    cb.append(b);
+    cb.appendChild(b);
   }
   // The custom swatch is a button like the others; the colour input it opens sits outside the row (out of the layout).
   const lab = document.createElement('button'); lab.type = 'button'; lab.className = 'swatch'; lab.title = 'Custom colour'; lab.setAttribute('aria-label', 'Custom ' + type + ' colour'); lab.setAttribute('aria-pressed', String(!!tint));
@@ -5500,7 +5548,8 @@ function outfitUI(L) {
     dot.style.background = pk.value; for (const s of cb.querySelectorAll('button')) s.setAttribute('aria-pressed', String(s === lab));
     clearTimeout(outfitTimer); outfitTimer = setTimeout(lookApply, 120);
   };
-  lab.append(dot); cb.append(lab, pk);
+  lab.appendChild(dot); cb.appendChild(lab); cb.appendChild(pk);
+  mSetCount(tb, list.length);
 }
 // Eye colour: preset swatches and a custom colour (the rainbow swatch), like the outfit colours.
 let eyeTimer = null;
@@ -5512,9 +5561,9 @@ function eyeUI(L) {
   for (const [id, name, col] of EYE_COLORS) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'swatch'; b.title = name; b.setAttribute('aria-label', name + ' eyes');
     b.setAttribute('aria-pressed', String(!custom && (L.eyeColor || 'natural') === id));
-    const dot = document.createElement('i'); dot.style.background = col; b.append(dot);
+    const dot = document.createElement('i'); dot.style.background = col; b.appendChild(dot);
     b.onclick = () => { look().eyeColor = id; lookApply(); };
-    cb.append(b);
+    cb.appendChild(b);
   }
   const lab = document.createElement('button'); lab.type = 'button'; lab.className = 'swatch'; lab.title = 'Custom colour'; lab.setAttribute('aria-label', 'Custom eye colour'); lab.setAttribute('aria-pressed', String(custom));
   const dot = document.createElement('i'); dot.style.background = custom ? L.eyeColor : 'conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)';
@@ -5525,14 +5574,15 @@ function eyeUI(L) {
     for (const s of cb.querySelectorAll('button')) s.setAttribute('aria-pressed', String(s === lab));
     clearTimeout(eyeTimer); eyeTimer = setTimeout(lookApply, 120);
   };
-  lab.append(dot); cb.append(lab, pk);
+  lab.appendChild(dot); cb.appendChild(lab); cb.appendChild(pk);
   // Glow, in the eye colour picked above (neon cyan for natural eyes): on or off
   const level = L.eyeGlow ? 'glow' : false;
   for (const [id, name] of [['glow', 'Cyber glow']]) {
     const gl = document.createElement('button'); gl.type = 'button'; gl.className = 'glowbtn'; gl.textContent = name;
     gl.setAttribute('aria-pressed', String(level === id)); gl.onclick = () => { look().eyeGlow = level === id ? false : id; lookApply(); };
-    cb.append(gl);
+    cb.appendChild(gl);
   }
+  mSetCount(cb, EYE_COLORS.length);
 }
 // Hair colour sliders: moving one switches to the custom colour and recolours her (debounced while dragging).
 let hairTimer = null;
@@ -5547,7 +5597,19 @@ async function lookOpen() {
   if (d.open) { d.close(); return; }
   await ensureHaruLook(false);
   try { await customCharsReady; } catch { }
-  d.show(); lookUI(); mdlgPlace();
+  d.show(); lookUI(true); mdlgPlace();
+  requestAnimationFrame(() => {
+    if (!d.open) return;
+    const cBox = $('mCustomChars'), kBox = $('mOptCharacter'), lBox = $('mLooks');
+    if ((kBox && !kBox.querySelector('button')) || (window.HaruLook && lBox && !lBox.querySelector('button'))) {
+      lookUI(true);
+    }
+    try {
+      const m = el => el ? `${el.querySelectorAll('button').length}x${Math.round(el.getBoundingClientRect().height)}` : 'na';
+      const diag = `v44_op${d.open ? 1 : 0}_hl${window.HaruLook ? 1 : 0}_c${m(cBox)}_k${m(kBox)}_l${m(lBox)}_b${Math.round($('mdlgBody').getBoundingClientRect().height)}`;
+      fetch(BRIDGE + '/profiles?mdlg=' + encodeURIComponent(diag)).catch(() => { });
+    } catch { }
+  });
 }
 // Where the Style pane goes: beside the character on wide desktop; on mobile / iPhone Duo CSS handles sheet placement cleanly.
 function mdlgPlace() {

@@ -418,10 +418,20 @@ details.think.beat-think .beat-think-txt { white-space: pre-wrap; margin-top: 7p
 :root[data-theme="cyber"] #loopMenu { background: #0c0f18; border-color: rgba(25, 230, 255, .26); box-shadow: 0 0 24px rgba(25, 230, 255, .10), 0 14px 36px rgba(0,0,0,.65); }
 :root[data-theme="amber"] #loopMenu { background: #150e09; border-color: rgba(232, 145, 58, .28); box-shadow: 0 0 24px rgba(232, 145, 58, .10), 0 14px 36px rgba(0,0,0,.65); }
 #loopMenu[hidden] { display: none; }
-#loopMenu .lm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; margin-bottom: 9px; border-bottom: 1px solid var(--line); }
-#loopMenu .lm-head b { font-size: 13.5px; }
-#loopMenu .lm-toggle { padding: 4px 11px; border-radius: 99px; border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--muted); background: var(--bg); }
-#loopMenu .lm-toggle.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+#loopMenu .lm-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; margin-bottom: 9px; border-bottom: 1px solid var(--line); }
+#loopMenu .lm-head b { font-size: 13.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#loopMenu .lm-close { width: 26px; height: 26px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 12px; line-height: 1; background: var(--bg); }
+#loopMenu .lm-close:hover { color: var(--text); border-color: var(--accent); }
+#loopMenu .lm-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 60%, var(--panel)); cursor: pointer; }
+#loopMenu .lm-switch-row.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+#loopMenu .lm-switch-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+#loopMenu .lm-switch-meta b { font-size: 12.5px; color: var(--text); }
+#loopMenu .lm-switch-meta span { font-size: 11px; color: var(--muted); }
+#loopMenu .lm-switch { position: relative; width: 40px; height: 22px; flex: none; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); padding: 0; transition: background .16s ease, border-color .16s ease; }
+#loopMenu .lm-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .16s ease, background .16s ease; }
+#loopMenu .lm-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+#loopMenu .lm-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--accent-text); }
+#loopMenu .lm-body.dimmed { opacity: .58; transition: opacity .15s ease; }
 #loopMenu .lm-sec { margin-bottom: 10px; }
 #loopMenu .lm-sec:last-child { margin-bottom: 0; }
 #loopMenu .lm-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
@@ -4157,17 +4167,38 @@ function renderLoopMenu() {
   const menu = $('loopMenu'); if (!menu) return;
   menu.textContent = '';
   const head = document.createElement('div'); head.className = 'lm-head';
-  const title = document.createElement('b'); title.textContent = '⟳ Looped & Parallel Thought';
+  const title = document.createElement('b'); title.textContent = '⟳ Looped Thought';
   const slotPill = document.createElement('span'); slotPill.className = 'lm-slot-pill' + (runnerSlotsCache.slots >= 2 ? ' ok' : '');
   slotPill.textContent = runnerSlotsCache.slots >= 2 ? `⚡ ${runnerSlotsCache.slots} KV slots` : `${runnerSlotsCache.slots || 1} slot`;
-  const tog = document.createElement('button'); tog.type = 'button'; tog.className = 'lm-toggle' + (cfg.loopThink ? ' on' : '');
-  tog.textContent = cfg.loopThink ? 'Active' : 'Off';
-  tog.onclick = () => {
+  const closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.className = 'lm-close';
+  closeBtn.textContent = '✕'; closeBtn.title = 'Close'; closeBtn.setAttribute('aria-label', 'Close Looped Thought settings');
+  closeBtn.onclick = e => { e.stopPropagation(); menu.hidden = true; };
+  head.append(title, slotPill, closeBtn); menu.appendChild(head);
+
+  // Dedicated master switch row
+  const swRow = document.createElement('div'); swRow.className = 'lm-switch-row' + (cfg.loopThink ? ' on' : '');
+  const swMeta = document.createElement('div'); swMeta.className = 'lm-switch-meta';
+  const swTitle = document.createElement('b'); swTitle.textContent = 'Enable Looped Thought';
+  const swSub = document.createElement('span');
+  swSub.textContent = cfg.loopThink ? 'Active — replies develop loop-by-loop' : 'Off — standard single-pass replies';
+  swMeta.append(swTitle, swSub);
+  const swBtn = document.createElement('button'); swBtn.type = 'button'; swBtn.className = 'lm-switch';
+  swBtn.setAttribute('role', 'switch'); swBtn.setAttribute('aria-checked', String(!!cfg.loopThink));
+  swBtn.setAttribute('aria-label', 'Enable Looped Thought');
+  const toggleLoopOn = e => {
+    if (e) e.stopPropagation();
     cfg.loopThink = !cfg.loopThink;
     if (cfg.loopThink && !cfg.think) { cfg.think = true; $('think').classList.add('on'); }
     saveCfg(); syncLoopBtn(); renderLoopMenu();
   };
-  head.append(title, slotPill, tog); menu.appendChild(head);
+  swRow.onclick = toggleLoopOn;
+  swBtn.onclick = toggleLoopOn;
+  swRow.append(swMeta, swBtn);
+  menu.appendChild(swRow);
+
+  const bodyWrap = document.createElement('div');
+  bodyWrap.className = 'lm-body' + (cfg.loopThink ? '' : ' dimmed');
+  menu.appendChild(bodyWrap);
 
   // Mode: Sequential vs Parallel 2-slot
   const s0 = document.createElement('div'); s0.className = 'lm-sec';
@@ -4189,7 +4220,7 @@ function renderLoopMenu() {
   h0.textContent = isPar
     ? 'Slot 1 streams prose while Slot 2 concurrently thinks ahead for the next loop — near-zero pause between paragraphs.'
     : 'Runs one thought → paragraph cycle at a time on a single slot.';
-  s0.append(l0, c0, h0); menu.appendChild(s0);
+  s0.append(l0, c0, h0); bodyWrap.appendChild(s0);
 
   // Dial 1: Number of thought loops
   const s1 = document.createElement('div'); s1.className = 'lm-sec';
@@ -4223,7 +4254,7 @@ function renderLoopMenu() {
   const autoChk = document.createElement('input'); autoChk.type = 'checkbox'; autoChk.checked = cfg.loopAutoStop !== false;
   autoChk.onchange = () => { cfg.loopAutoStop = autoChk.checked; saveCfg(); };
   autoLab.append(autoChk, document.createTextNode('Allow natural early finish ([[DONE]])'));
-  s1.append(l1, r1, c1, autoLab); menu.appendChild(s1);
+  s1.append(l1, r1, c1, autoLab); bodyWrap.appendChild(s1);
 
   // Dial 2: Progressive Thought / Prose Token Split (50/50 default)
   const spSec = document.createElement('div'); spSec.className = 'lm-sec';
@@ -4246,7 +4277,7 @@ function renderLoopMenu() {
     b.onclick = () => { cfg.loopSplit = v; spr.value = String(v); setSplitLbl(v); saveCfg(); syncLoopBtn(); renderLoopMenu(); };
     spc.appendChild(b);
   }
-  spSec.append(spl, spr, spc); menu.appendChild(spSec);
+  spSec.append(spl, spr, spc); bodyWrap.appendChild(spSec);
 
   // Dial 3: Extent each prior thought is considered
   const s2 = document.createElement('div'); s2.className = 'lm-sec';
@@ -4259,7 +4290,7 @@ function renderLoopMenu() {
   l2.append(l2a, l2v);
   const r2 = document.createElement('input'); r2.type = 'range'; r2.min = '0'; r2.max = '100'; r2.step = '5'; r2.value = String(cfg.loopConsider ?? 65);
   r2.oninput = () => { cfg.loopConsider = +r2.value; setConsiderLbl(cfg.loopConsider); saveCfg(); syncLoopBtn(); };
-  s2.append(l2, r2, h2); menu.appendChild(s2);
+  s2.append(l2, r2, h2); bodyWrap.appendChild(s2);
 
   // Row 4: Per-loop thought depth & paragraph stride
   const s3 = document.createElement('div'); s3.className = 'lm-sec';
@@ -4272,7 +4303,7 @@ function renderLoopMenu() {
     b.onclick = () => { cfg.loopDepth = k; saveCfg(); renderLoopMenu(); };
     c3.appendChild(b);
   }
-  s3.append(l3, c3); menu.appendChild(s3);
+  s3.append(l3, c3); bodyWrap.appendChild(s3);
 
   const s4 = document.createElement('div'); s4.className = 'lm-sec';
   const l4 = document.createElement('div'); l4.className = 'lm-lbl';
@@ -4284,7 +4315,7 @@ function renderLoopMenu() {
     b.onclick = () => { cfg.loopParas = k; saveCfg(); renderLoopMenu(); };
     c4.appendChild(b);
   }
-  s4.append(l4, c4); menu.appendChild(s4);
+  s4.append(l4, c4); bodyWrap.appendChild(s4);
 
   // Row 5: Steer mode
   const s5 = document.createElement('div'); s5.className = 'lm-sec';
@@ -4299,7 +4330,7 @@ function renderLoopMenu() {
   }
   const tip = document.createElement('div'); tip.className = 'lm-hint';
   tip.textContent = 'Each loop gets its own expandable thought drawer inline as paragraphs develop.';
-  s5.append(l5, c5, tip); menu.appendChild(s5);
+  s5.append(l5, c5, tip); bodyWrap.appendChild(s5);
 }
 if ($('loopBtn')) $('loopBtn').onclick = async e => {
   e.stopPropagation();

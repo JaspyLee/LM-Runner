@@ -5275,10 +5275,12 @@ async function mascotSwitch(id) {
   lookOpen();
 }
 let mdlgTab = 'character';
-function mdlgSelectTab(tab) {
+function mdlgSelectTab(tab, keepScroll) {
   const haru = isHaru();
   const valid = haru ? ['character', 'wardrobe', 'hair', 'acc', 'display'] : ['character', 'display'];
-  mdlgTab = valid.includes(tab) ? tab : 'character';
+  const next = valid.includes(tab) ? tab : 'character';
+  const changed = next !== mdlgTab;
+  mdlgTab = next;
   for (const b of document.querySelectorAll('#mdlgTabs [data-mtab]')) {
     const k = b.dataset.mtab;
     const isHaruTab = b.classList.contains('mharu-tab');
@@ -5289,7 +5291,7 @@ function mdlgSelectTab(tab) {
     p.hidden = p.dataset.mpane !== mdlgTab;
   }
   const body = $('mdlgBody');
-  if (body) body.scrollTop = 0;
+  if (body && (changed || !keepScroll)) body.scrollTop = 0;
 }
 for (const b of document.querySelectorAll('#mdlgTabs [data-mtab]')) {
   b.onclick = () => mdlgSelectTab(b.dataset.mtab);
@@ -5313,7 +5315,7 @@ function lookUI() {
   if (randBtn) randBtn.hidden = !haru || !window.HaruLook;
   const revLink = $('mReviewLink');
   if (revLink) revLink.href = BRIDGE + '/mascot/review.html';
-  mdlgSelectTab(mdlgTab);
+  mdlgSelectTab(mdlgTab, true);
 
   // Split custom auto-rigged characters into their own clean group above the built-in Live2D cast.
   const customEntries = Object.entries(CHARS).filter(([, c]) => !!c.rig);

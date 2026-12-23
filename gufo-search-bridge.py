@@ -13,10 +13,14 @@ Started and stopped by the LM-Runner tray (qwen-tray.ps1).
 """
 import asyncio
 import base64
+import concurrent.futures
+import ctypes
 import importlib.util
 import io
 import json
 import re
+import socket
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -35,6 +39,55 @@ HB_RUNNING = Path(r"D:\LocalAI\halobox-running.txt")   # written by start-halobo
 GUFO_EST_VRAM_GB = 92.0   # Flash-Next UD-Q4_K_XL + MTP + vision + KV (needs 96 GB VGM allocation)
 GUFO_MODELS_DIR = Path(r"D:\LocalAI\gufo-models")
 GUFO_RUNNING = Path(r"D:\LocalAI\running-model.txt")
+TRAY_SCRIPT = Path(r"D:\LocalAI\qwen-tray.ps1")
+
+
+def _probe_http_ok(port: int, path: str, timeout: float = 0.35) -> bool:
+    """Fast loopback health probe; avoids Windows 2s+ SYN retry stalls on closed ports."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            pass
+    except OSError:
+        return False
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=1.0) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _is_tray_running() -> bool:
+    """Instant check (<0.1ms) for qwen-tray.ps1's Local\\GufoTrayIcon mutex."""
+    try:
+        h = ctypes.windll.kernel32.OpenMutexW(0x00100000, False, "Local\\GufoTrayIcon")
+        if h:
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _ensure_tray_running() -> bool:
+    """If qwen-tray.ps1 exited while the bridge stayed alive, respawn it so control requests run."""
+    if _is_tray_running():
+        return True
+    if not TRAY_SCRIPT.is_file():
+        return False
+    try:
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(TRAY_SCRIPT)],
+            cwd=str(TRAY_SCRIPT.parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            close_fds=True,
+        )
+        return True
+    except Exception:
+        return False
 
 
 def gufo_model_info() -> dict:
@@ -1047,9 +1100,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"dedicated_gb": gpu_dedicated_gb()})
         if self.path == "/gufo":
             served = None
-            try:
-                urllib.request.urlopen("http://127.0.0.1:8080/ready", timeout=1.5).close()
-                ready = True
+            ready = _probe_http_ok(8080, "/ready", timeout=0.35)
+            if ready:
                 try:
                     with urllib.request.urlopen("http://127.0.0.1:8080/v1/models", timeout=1.5) as mr:
                         mj = json.loads(mr.read())
@@ -1057,8 +1109,6 @@ class Handler(BaseHTTPRequestHandler):
                             served = mj["data"][0].get("id")
                 except Exception:
                     pass
-            except Exception:
-                ready = False
             ginfo = gufo_model_info()
             running = GUFO_RUNNING.read_text(encoding="ascii").strip() if GUFO_RUNNING.exists() else ""
             if running not in ginfo:
@@ -1069,21 +1119,17 @@ class Handler(BaseHTTPRequestHandler):
                 "served_model": served,
                 "models": list(ginfo.keys()),
                 "model_info": ginfo,
+                "tray_running": _is_tray_running(),
                 "pending": CONTROL.read_text(encoding="ascii").strip() if CONTROL.exists() else None,
             })
         if self.path == "/halobox":
             # halo-box's model files and whether its server (port 8083) is up, for LM Chat's engine list.
-            try:
-                with urllib.request.urlopen("http://127.0.0.1:8083/health", timeout=1.5) as r:
-                    ready = r.status == 200
-            except Exception:
-                ready = False
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+                f_ready = ex.submit(_probe_http_ok, 8083, "/health", 0.3)
+                f_brain = ex.submit(_probe_http_ok, 8084, "/health", 0.3)
+                ready = f_ready.result()
+                brain = f_brain.result()
             running = HB_RUNNING.read_text(encoding="ascii").strip() if HB_RUNNING.exists() else ""
-            try:      # the coding pair's planner, if one is running
-                with urllib.request.urlopen("http://127.0.0.1:8084/health", timeout=1.5) as r:
-                    brain = r.status == 200
-            except Exception:
-                brain = False
             b2 = Path(r"D:\LocalAI\halobox-running-8084.txt")
             models = halobox_models()
             minfo = halobox_model_info()
@@ -1971,8 +2017,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not fits_vram(est_gb):
                     return self._send(400, {"error": f"{label} needs ~{est_gb:.0f} GB VRAM (currently in 64 GB mode)."})
                 CONTROL.write_text(f"start|{gmodel}" if gmodel else "start", encoding="ascii")
+                _ensure_tray_running()
                 return self._send(200, {"ok": True, "action": action, "model": gmodel})
             CONTROL.write_text(action, encoding="ascii")
+            _ensure_tray_running()
             return self._send(200, {"ok": True, "action": action})
         if self.path == "/halobox":
             # LM Chat asks the tray to start a halo-box model: {"action": "start", "model": "<file>.gguf", "mode": "mtp"}
@@ -1990,6 +2038,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not fits_vram(pair_est):
                     return self._send(400, {"error": f"The coding pair needs ~{pair_est:.0f} GB VRAM and will not fit in 64 GB mode."})
                 CONTROL.write_text("pair", encoding="ascii")
+                _ensure_tray_running()
                 return self._send(200, {"ok": True, "action": "pair"})
             model = req.get("model")
             if req.get("action") != "start" or model not in minfo:
@@ -1998,6 +2047,7 @@ class Handler(BaseHTTPRequestHandler):
             if not fits_vram(minfo[model]["est_vram_gb"]):
                 return self._send(400, {"error": f"{model} needs ~{minfo[model]['est_vram_gb']:.0f} GB VRAM and will not fit in 64 GB mode."})
             CONTROL.write_text(f"halobox|{model}|{mode}", encoding="ascii")
+            _ensure_tray_running()
             return self._send(200, {"ok": True, "model": model, "mode": mode})
         if self.path == "/pair-agent":
             return self._pair_agent()

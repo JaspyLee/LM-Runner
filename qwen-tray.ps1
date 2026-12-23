@@ -144,9 +144,25 @@ function Start-Server {
 }
 
 function Stop-Server {
+    $stoppedAny = $false
     if ($script:proc -and -not $script:proc.HasExited) {
         # /T also ends gufo.exe, which is a child of the hidden PowerShell.
         & "$env:SystemRoot\System32\taskkill.exe" /PID $script:proc.Id /T /F | Out-Null
+        $stoppedAny = $true
+    }
+    # Also stop any orphaned start-qwen.ps1 / gufo.exe (e.g. adopted after a tray restart).
+    try {
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $PID -and (
+                $_.Name -eq 'gufo.exe' -or
+                ($_.Name -match 'powershell' -and $_.CommandLine -match 'start-qwen\.ps1')
+            )
+        } | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+            $stoppedAny = $true
+        }
+    } catch { }
+    if ($stoppedAny) {
         # Tell start-qwen.ps1 when (and which model) stopped, so the next start waits for the GPU to
         # release it (150 s after Flash-Next). running-model.txt is written by the start
         # script, because $script:model may already be the newly picked model here.
@@ -736,12 +752,30 @@ $timer.add_Tick({
     }
 })
 
-# Don't start a second copy of the model if a server is already answering on this port.
+# If a Gufo server is already answering on this port (e.g. tray died and was auto-revived),
+# adopt its process instead of refusing to start so model switching keeps working seamlessly.
+$adoptedGufo = $false
 if ($null -ne (Get-Slots)) {
-    $tray.Visible = $false; $tray.Dispose()
-    [System.Windows.Forms.MessageBox]::Show("A model server is already running on port $Port (probably in a PowerShell window). Close that first, then start this again.", 'LM-Runner') | Out-Null
-    $mutex.ReleaseMutex()
-    exit
+    try {
+        $existing = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $PID -and $_.Name -match 'powershell' -and $_.CommandLine -match 'start-qwen\.ps1'
+        } | Select-Object -First 1
+        if (-not $existing) {
+            $existing = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+                $_.Name -eq 'gufo.exe'
+            } | Select-Object -First 1
+        }
+        if ($existing) {
+            $script:proc = Get-Process -Id $existing.ProcessId -ErrorAction SilentlyContinue
+            $adoptedGufo = $true
+        }
+    } catch { }
+    if (-not $adoptedGufo) {
+        $tray.Visible = $false; $tray.Dispose()
+        [System.Windows.Forms.MessageBox]::Show("A model server is already running on port $Port (probably in a PowerShell window). Close that first, then start this again.", 'LM-Runner') | Out-Null
+        $mutex.ReleaseMutex()
+        exit
+    }
 }
 
 # Search bridge for the chat page (gufo-search-bridge.py, 127.0.0.1:8089): lets "Web search" in LM Chat
@@ -766,7 +800,13 @@ if (-not (Get-Process lemond -ErrorAction SilentlyContinue)) {
     }
 }
 
-if ($script:runner -eq 'pair') { Start-Pair }
+if ($adoptedGufo) {
+    $script:runner = 'gufo'
+    if (Test-Path "$root\running-model.txt") {
+        $rm = ("" + (Get-Content "$root\running-model.txt" -TotalCount 1 -ErrorAction SilentlyContinue)).Trim()
+        if ($models.Contains($rm)) { $script:model = $rm }
+    }
+} elseif ($script:runner -eq 'pair') { Start-Pair }
 elseif ($script:runner -eq 'halobox') { Start-Halobox $script:hbModel $script:hbMode }
 elseif ($script:runner -eq 'lemonade') { if ($script:lmModel) { Start-LemonadeLoad $script:lmModel } }
 elseif (Test-FitsVram (Get-GufoEstGb $script:model)) { Start-Server }

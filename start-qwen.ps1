@@ -148,6 +148,8 @@ if ($osMem -and ($freeCommitGb -lt $needCommitGb -or $freeHostGb -lt $needHostGb
 }
 
 $q4CacheBytes = if ($totalHostGb -le 36.0) { 1073741824 } else { 4294967296 }
+# 2 concurrent GPU KV slots on 35B models enables pipelined Parallel Thought (Writer + Thinker sharing weights at batch=2).
+$q4Sessions = if ($env:GUFO_SESSIONS -match '^\d+$') { [int]$env:GUFO_SESSIONS } elseif ($Large -or $Context -gt 262144) { 1 } else { 2 }
 $exe = "$root\gufo\gufo.exe"; $healthPath = '/ready'
 $exeDir = "$root\gufo"
 # Measured 2026-11-20 (pagefile now 90 GB on C:, commit limit 119.5 GB, about 16 GB commit left once loaded):
@@ -173,14 +175,14 @@ if ($Model -eq 'qwen4') {
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$q4\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions $q4Sessions --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen4heretic') {
     $qh = "$root\gufo-models\qwen4-35b-heretic"
     $first = "$qh\UD-Q4_K_XL\Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$qh\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions $q4Sessions --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen36heretic') {
     $q36 = "$root\gufo-models\qwen36-35b-heretic"
     $first = "$q36\Qwen3.6-35B-A3B-heretic.Q4_K_XL.gguf"
@@ -192,7 +194,7 @@ if ($Model -eq 'qwen4') {
         'off'     { '--speculative off' }
         default   { if (Test-Path $df) { "--speculative auto --dflash-model `"$df`" --mtp-model embedded" } else { '--speculative mtp --mtp-model embedded' } }
     }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name qwen36-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions $q4Sessions --context $Context --prefill-chunk 4096 --served-model-name qwen36-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'orca') {
     # Community build: NeosQ/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL, a requant of OrcaRouter's abliteration in
     # the same Unsloth recipe as the official file (so Gufo's Flash-Next loader accepts it). Loaded by path.

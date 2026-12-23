@@ -385,6 +385,10 @@ details.think.beat-think .beat-dot { width: 7px; height: 7px; border-radius: 50%
 details.think.beat-think .beat-lbl { color: var(--text); font-weight: 600; }
 details.think.beat-think .beat-meta { font-size: 11px; color: var(--muted); opacity: .88; }
 details.think.beat-think .beat-steer-tag { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent); color: var(--accent); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.think.beat-think.parallel { border-left-color: #19e6ff; }
+:root[data-theme="amber"] details.think.beat-think.parallel { border-left-color: #f3b060; }
+details.think.beat-think .beat-par-tag { font-size: 10.5px; padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, #19e6ff 16%, transparent); border: 1px solid color-mix(in srgb, #19e6ff 42%, transparent); color: #19e6ff; font-weight: 600; }
+:root[data-theme="amber"] details.think.beat-think .beat-par-tag { background: color-mix(in srgb, #f3b060 16%, transparent); border-color: color-mix(in srgb, #f3b060 45%, transparent); color: #f3b060; }
 details.think.beat-think .beat-think-txt { white-space: pre-wrap; margin-top: 7px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); color: var(--muted); font-size: 12.5px; line-height: 1.5; max-height: 280px; overflow-y: auto; }
 .beat-prose > :first-child { margin-top: 0; }
 .beat-prose > :last-child { margin-bottom: 0; }
@@ -396,6 +400,11 @@ details.think.beat-think .beat-think-txt { white-space: pre-wrap; margin-top: 7p
 .steer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .steer-head b { font-size: 12px; color: var(--text); }
 .steer-head span { font-size: 11.5px; color: var(--muted); }
+.steer-split { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.steer-split .sbar { flex: 1; height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; display: flex; }
+.steer-split .sbar i { display: block; height: 100%; background: var(--accent); transition: width .2s ease; }
+.lm-slot-pill { font-size: 10.5px; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.lm-slot-pill.ok { color: #3fae6a; border-color: color-mix(in srgb, #3fae6a 45%, var(--line)); }
 .steer-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .steer-row input { flex: 1 1 180px; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; font: inherit; font-size: 13px; }
 .steer-row input:focus { outline: none; border-color: var(--accent); }
@@ -1384,7 +1393,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
 };
-const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, think: false, loopThink: false, loopCount: 4, loopAutoStop: true, loopConsider: 65, loopDepth: 'balanced', loopParas: '1-2', loopSteer: 'live', web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
+const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, think: false, loopThink: false, loopMode: 'parallel', loopCount: 4, loopAutoStop: true, loopConsider: 65, loopSplit: 50, loopDepth: 'balanced', loopParas: '1-2', loopSteer: 'live', web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
 // Three runners: Gufo (Flash-Next), Lemonade (llama.cpp GGUFs Gufo cannot load) and halo-box (Strix Halo llama.cpp,
 // for ROCmFP4 models such as Chadrock). Only one large model fits in GPU memory, so switching engines pauses one
 // and starts the other (the LM-Runner tray does the Gufo and halo-box sides via the search bridge).
@@ -1772,16 +1781,23 @@ function paint(el, m, live) {
       const isWritingNow = live && b.phase === 'writing';
       det.hidden = !b.think && !isThinkingNow && !b.steer;
       det.classList.toggle('active', isThinkingNow);
-      const sumKey = `${b.n}|${b.total || ''}|${b.phase || ''}|${b.thinkTok || 0}|${b.ms || 0}|${b.considerPct ?? ''}|${b.steer || ''}|${(b.think || '').length}`;
+      det.classList.toggle('parallel', !!b.parallel);
+      const sumKey = `${b.n}|${b.total || ''}|${b.phase || ''}|${b.parallel ? 1 : 0}|${b.thinkTok || 0}|${b.ms || 0}|${b.considerPct ?? ''}|${b.steer || ''}|${(b.think || '').length}`;
       if (sum._lastKey !== sumKey) {
         sum._lastKey = sumKey;
         sum.textContent = '';
         if (isThinkingNow) { const dot = document.createElement('span'); dot.className = 'beat-dot'; sum.appendChild(dot); }
         const lbl = document.createElement('span'); lbl.className = 'beat-lbl';
         lbl.textContent = isThinkingNow
-          ? `Thinking · Loop ${b.n}${b.total ? ' of ' + b.total : ''}…`
+          ? `${b.parallel ? 'Parallel Thinking' : 'Thinking'} · Loop ${b.n}${b.total ? ' of ' + b.total : ''}…`
           : `Thought · Loop ${b.n}${b.total ? ' / ' + b.total : ''}`;
         sum.appendChild(lbl);
+        if (b.parallel) {
+          const pt = document.createElement('span'); pt.className = 'beat-par-tag';
+          pt.textContent = '⚡ Slot 2';
+          pt.title = 'Pre-thought concurrently on the 2nd KV slot while the previous paragraph streamed';
+          sum.appendChild(pt);
+        }
         const metaBits = [];
         const estT = b.thinkTok || (b.think ? Math.max(1, Math.round(b.think.length / 3.8)) : 0);
         if (estT) metaBits.push(`~${estT} tok`);
@@ -2475,12 +2491,39 @@ function cleanBeatProse(txt) {
     .replace(/^\s*(?:\*\*|#{1,4}\s*)?(?:Beat|Loop|Segment|Part)\s+\d+(?:\s*(?:of|\/)\s*\d+)?(?:\s*[:—–-][^\n]*)?(?:\*\*)?\s*\n+/i, '')
     .trim();
 }
+let runnerSlotsCache = { engine: '', slots: 1, at: 0 };
+async function activeRunnerSlots(force) {
+  const key = cfg.engine + ':' + (cfg.engine === 'halobox' ? cfg.hbModel : cfg.gufoModel);
+  if (!force && runnerSlotsCache.engine === key && Date.now() - runnerSlotsCache.at < 8000) return runnerSlotsCache.slots;
+  const url = cfg.engine === 'halobox' ? HB + '/props' : cfg.engine === 'brain' ? BRAIN + '/props' : cfg.engine === 'gufo' ? gufoBase() + '/props' : '';
+  if (!url) return 1;
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(1200) });
+    if (r.ok) {
+      const j = await r.json();
+      const s = Math.max(1, +(j.total_slots || j.slots || 1));
+      runnerSlotsCache = { engine: key, slots: s, at: Date.now() };
+      return s;
+    }
+  } catch { }
+  return runnerSlotsCache.engine === key ? runnerSlotsCache.slots : 1;
+}
 function syncSteerBar(el, m) {
   const slot = el && el.querySelector('.steer-slot');
   if (!slot) return;
   const st = m._steer;
   if (!st) { slot.hidden = true; slot.textContent = ''; slot._lastKey = ''; return; }
-  const key = `${st.mode}|${st.loopN}|${st.total}|${st.queued || ''}|${st.wrapNext ? 1 : 0}`;
+  // Fast in-place update for live split gauge without rebuilding the input bar
+  const splitEl = slot.querySelector('.steer-split');
+  if (splitEl && st.splitInfo) {
+    const th = st.splitInfo.thinkTok || 0, pr = st.splitInfo.proseTok || 0, tot = Math.max(1, th + pr);
+    const pct = Math.round((th / tot) * 100);
+    const l = splitEl.querySelector('.sp-l'), r = splitEl.querySelector('.sp-r'), bar = splitEl.querySelector('.sbar i');
+    if (l) l.textContent = `Thought ${pct}% (${th}t)`;
+    if (r) r.textContent = `Prose ${100 - pct}% (${pr}t)`;
+    if (bar) bar.style.width = pct + '%';
+  }
+  const key = `${st.mode}|${st.loopN}|${st.total}|${st.parallel ? 1 : 0}|${st.queued || ''}|${st.wrapNext ? 1 : 0}`;
   if (slot._lastKey === key) return;
   const prevInp = slot.querySelector('input');
   const prevVal = prevInp ? prevInp.value : '';
@@ -2495,13 +2538,24 @@ function syncSteerBar(el, m) {
   const hs = document.createElement('span');
   if (st.mode === 'pause') {
     hb.textContent = `Loop ${st.loopN - 1} complete — steer Loop ${st.loopN} of ${st.total}?`;
-    hs.textContent = 'Enter to continue (leave blank for natural flow)';
+    hs.textContent = st.parallel ? '⚡ Next thought pre-computed on Slot 2 — Enter to write immediately' : 'Enter to continue (leave blank for natural flow)';
   } else {
-    hb.textContent = `⟳ Running Loop ${st.loopN} of ${st.total}`;
-    hs.textContent = st.loopN < st.total ? `Queue a steer for Loop ${st.loopN + 1}` : 'Final loop in progress';
+    hb.textContent = (st.parallel ? '⚡ Parallel ' : '⟳ ') + `Loop ${st.loopN} of ${st.total}`;
+    hs.textContent = st.loopN < st.total ? (st.parallel ? `Slot 1 writing · Slot 2 thinking ahead` : `Queue a steer for Loop ${st.loopN + 1}`) : 'Final loop in progress';
   }
   head.append(hb, hs);
   bar.appendChild(head);
+  if (st.splitInfo) {
+    const sp = document.createElement('div'); sp.className = 'steer-split';
+    const th = st.splitInfo.thinkTok || 0, pr = st.splitInfo.proseTok || 0, tot = Math.max(1, th + pr);
+    const pct = (th + pr) ? Math.round((th / tot) * 100) : (st.splitInfo.target || 50);
+    const sl = document.createElement('span'); sl.className = 'sp-l'; sl.textContent = `Thought ${pct}% (${th}t)`;
+    const sb = document.createElement('span'); sb.className = 'sbar';
+    const si = document.createElement('i'); si.style.width = pct + '%'; sb.appendChild(si);
+    const sr = document.createElement('span'); sr.className = 'sp-r'; sr.textContent = `Prose ${100 - pct}% (${pr}t)`;
+    sp.append(sl, sb, sr);
+    bar.appendChild(sp);
+  }
   if (st.mode === 'live' && (st.queued || st.wrapNext)) {
     const q = document.createElement('div'); q.className = 'steer-queued';
     q.appendChild(document.createTextNode(st.wrapNext ? '🏁 Wrapping up on next loop' : `🎯 Queued for Loop ${st.loopN + 1}: "${st.queued}"`));
@@ -2554,14 +2608,21 @@ function syncSteerBar(el, m) {
 async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
   const totalLoops = Math.max(2, Math.min(12, Math.round(+cfg.loopCount || 4)));
   const considerPct = Math.max(0, Math.min(100, Math.round(cfg.loopConsider ?? 65)));
+  const splitPct = Math.max(20, Math.min(75, Math.round(cfg.loopSplit ?? 50)));
   const cm = considerMeta(considerPct);
   const depth = cfg.loopDepth || 'balanced';
-  const thinkCap = loopThoughtCap(depth);
   const paras = loopParasInfo(cfg.loopParas || '1-2');
+  const slots = await activeRunnerSlots(false);
+  const useParallel = (cfg.loopMode || 'parallel') === 'parallel' && slots >= 2;
+  // In Parallel/Split mode, scale each loop's thought char cap proportionally to the Thought/Prose split dial (unless Unbounded)
+  const baseThinkCap = loopThoughtCap(depth);
+  const proseEstTok = Math.round(paras.maxTok * 0.58);
+  const splitThinkCap = depth === 'open' ? 0 : Math.max(220, Math.min(1800, Math.round(proseEstTok * (splitPct / Math.max(20, 100 - splitPct)) * 3.6)));
+  const thinkCap = useParallel ? splitThinkCap : baseThinkCap;
   const autoStop = cfg.loopAutoStop !== false;
   let pauseMode = cfg.loopSteer === 'pause';
   m.beats = [];
-  m.loopCfg = { count: totalLoops, consider: considerPct, depth, paras: cfg.loopParas || '1-2', steer: cfg.loopSteer || 'live', autoStop };
+  m.loopCfg = { mode: useParallel ? 'parallel' : 'sequential', slots, count: totalLoops, consider: considerPct, split: splitPct, depth, paras: cfg.loopParas || '1-2', steer: cfg.loopSteer || 'live', autoStop };
 
   const loopSys =
     `You are writing in Looped Thought mode: develop the response progressively across sequential loops, writing ${paras.label} polished paragraph(s) per loop. ` +
@@ -2571,8 +2632,15 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
   if (loopConvo[0] && loopConvo[0].role === 'system') loopConvo[0].content += '\n\n' + loopSys;
   else loopConvo.unshift({ role: 'system', content: loopSys });
 
-  // Stream helper for a single chat-completions call with optional soft thought cap and paragraph stride guard.
-  const streamBeatCall = async (messages, { enableThinking, softThinkCap, maxTok, maxParas, beat }) => {
+  const estTokCount = s => s ? Math.max(1, Math.round(s.length / 3.8)) : 0;
+  const splitTotals = () => {
+    let thinkTok = 0, proseTok = 0;
+    for (const x of m.beats) { thinkTok += estTokCount(x.think); proseTok += estTokCount(x.text); }
+    return { thinkTok, proseTok, target: splitPct };
+  };
+
+  // Stream helper for a single chat-completions call (supports concurrent Slot 1 + Slot 2 execution).
+  const streamBeatCall = async (messages, { enableThinking, softThinkCap, thinkOnly, maxTok, maxParas, beat, extAbort, onProseProgress }) => {
     const body = {
       model, stream: true, stream_options: { include_usage: true },
       messages, max_tokens: maxTok,
@@ -2588,7 +2656,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         messages: messages.map(x => ({ role: x.role, content: typeof x.content === 'string' ? x.content.slice(0, 800) : '[multimodal]' })),
       };
     }
-    const callAbort = new AbortController();
+    const callAbort = extAbort || new AbortController();
     const onUserAbort = () => callAbort.abort();
     ctrl.signal.addEventListener('abort', onUserAbort, { once: true });
     let rawThink = '', rawText = '', cutThink = false, cutParas = false, usage = null, timings = null, fin = '';
@@ -2615,8 +2683,10 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
           if (d.reasoning_content) {
             rawThink += d.reasoning_content;
             beat.think = rawThink;
+            beat.thinkTok = estTokCount(rawThink);
             beat.phase = 'thinking';
             onDirty(); mascotThink();
+            if (m._steer) { m._steer.splitInfo = splitTotals(); syncSteerBar(el, m); }
             if (softThinkCap > 0 && rawThink.length >= softThinkCap) {
               if (/[.!?]\s*$|\n$/.test(rawThink) || rawThink.length >= softThinkCap + 180) {
                 cutThink = true;
@@ -2626,6 +2696,12 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
             }
           }
           if (d.content) {
+            if (thinkOnly) {
+              // Parallel Slot 2 finished </think> naturally: stop immediately so we only keep the thought and never waste tokens writing draft prose in Slot 2!
+              cutThink = true;
+              callAbort.abort();
+              break;
+            }
             const chunk = d.content.replace(/<\/?think>/g, '');
             if (chunk) {
               rawText += chunk;
@@ -2633,6 +2709,8 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
               beat.text = cleanBeatProse(rawText);
               m.text = m.beats.map(x => x.text).filter(Boolean).join('\n\n');
               onDirty(); mascotSay(chunk);
+              if (m._steer) { m._steer.splitInfo = splitTotals(); syncSteerBar(el, m); }
+              if (onProseProgress) onProseProgress(beat.text);
               if (maxParas > 0 && /\n\n\s*$/.test(rawText) && countCompletedParas(rawText) >= maxParas) {
                 cutParas = true;
                 callAbort.abort();
@@ -2644,8 +2722,8 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         if (cutThink || cutParas) break;
       }
     } catch (e) {
-      if ((cutThink || cutParas) && !ctrl.signal.aborted) {
-        // Intentional soft-cap abort
+      if ((cutThink || cutParas || (extAbort && extAbort.signal.aborted)) && !ctrl.signal.aborted) {
+        // Intentional soft-cap or cancelled prefetch abort
       } else {
         throw e;
       }
@@ -2655,114 +2733,216 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
     return { rawThink, rawText, cutThink, cutParas, usage, timings, fin };
   };
 
-  let queuedSteer = '', wrapNext = false, activeSteer = '';
-  for (let b = 1; b <= totalLoops; b++) {
-    if (ctrl.signal.aborted) break;
-    const isFinal = b === totalLoops || wrapNext;
-    const bt0 = performance.now();
-    const beat = { n: b, total: isFinal ? b : totalLoops, phase: 'thinking', think: '', text: '', steer: activeSteer, considerPct, ms: 0, thinkTok: 0 };
-    m.beats.push(beat);
+  let queuedSteer = '', wrapNext = false, activeSteer = '', prefetched = null;
+  const cancelPrefetch = () => {
+    if (!prefetched) return;
+    try { prefetched.abort.abort(); } catch { }
+    const idx = m.beats.indexOf(prefetched.beat);
+    if (idx >= 0 && !prefetched.beat.text) m.beats.splice(idx, 1);
+    prefetched = null;
     onDirty();
+  };
 
-    const refreshLiveSteer = () => {
-      m._steer = {
-        mode: 'live', loopN: b, total: isFinal ? b : totalLoops, queued: queuedSteer, wrapNext,
-        onGo: val => { if (val) { queuedSteer = val; refreshLiveSteer(); } },
-        onWrap: val => { if (val) queuedSteer = val; wrapNext = true; refreshLiveSteer(); },
-        onPauseNext: () => { pauseMode = true; refreshLiveSteer(); },
-        onClear: () => { queuedSteer = ''; wrapNext = false; refreshLiveSteer(); },
-      };
-      syncSteerBar(el, m);
-    };
-    refreshLiveSteer();
+  try {
+    for (let b = 1; b <= totalLoops; b++) {
+      if (ctrl.signal.aborted) break;
+      const isFinal = b === totalLoops || wrapNext;
+      const bt0 = performance.now();
+      const depthCue = depth === 'brief' ? '1–2 crisp sentences' : depth === 'deep' ? 'a thorough reflection' : depth === 'open' ? 'as deeply as needed' : '2–4 concise sentences';
+      const doneCue = (autoStop && !isFinal && b >= 2) ? ' If the entire response is now naturally complete, place [[DONE]] on a new line at the very end.' : '';
+      const finalCue = isFinal ? ' This is the final loop: bring the piece to a strong, satisfying close.' : ` Leave natural momentum for Loop ${b + 1} to keep developing the piece.`;
+      const steerCue = activeSteer ? `\n[USER STEER FOR THIS LOOP: ${activeSteer}]` : '';
 
-    const depthCue = depth === 'brief' ? '1–2 crisp sentences' : depth === 'deep' ? 'a thorough reflection' : depth === 'open' ? 'as deeply as needed' : '2–4 concise sentences';
-    const doneCue = (autoStop && !isFinal && b >= 2) ? ' If the entire response is now naturally complete, place [[DONE]] on a new line at the very end.' : '';
-    const finalCue = isFinal ? ' This is the final loop: bring the piece to a strong, satisfying close.' : ` Leave natural momentum for Loop ${b + 1} to keep developing the piece.`;
-    const steerCue = activeSteer ? `\n[USER STEER FOR THIS LOOP: ${activeSteer}]` : '';
-
-    if (b === 1) {
-      const lastU = loopConvo[loopConvo.length - 1];
-      const beat1Note = `\n\n[Loop 1 of ${totalLoops}: think for ${depthCue}, then write ONLY the opening ${paras.label} paragraph(s) of the response.${finalCue} Do not print any loop/beat headings.]`;
-      if (lastU && lastU.role === 'user') {
-        if (typeof lastU.content === 'string') lastU.content += beat1Note;
-        else if (Array.isArray(lastU.content)) lastU.content = [...lastU.content, { type: 'text', text: beat1Note }];
+      // Check if Slot 2 already pre-thought Loop b concurrently during Loop b-1!
+      let beat = null, preUsed = false;
+      if (prefetched && prefetched.n === b) {
+        const pf = prefetched;
+        prefetched = null;
+        if (activeSteer && activeSteer !== pf.steerUsed) {
+          // User added a brand-new steer after Slot 2 started: cancel stale prefetch and do a fresh steered thought
+          try { pf.abort.abort(); } catch { }
+          beat = pf.beat;
+          beat.steer = activeSteer;
+          beat.parallel = false;
+          beat.think = '';
+          beat.phase = 'thinking';
+        } else {
+          beat = pf.beat;
+          beat.total = isFinal ? b : totalLoops;
+          await pf.promise;
+          beat.think = (beat.think || '').trim();
+          beat.thinkTok = estTokCount(beat.think);
+          preUsed = !!beat.think;
+        }
       }
-    } else {
-      const carry = buildThoughtCarryover(m.beats.slice(0, -1), considerPct);
-      const cue =
-        `${carry}` +
-        `[Loop ${b} of ${isFinal ? b : totalLoops}: ${cm.cue} Think for ${depthCue}, then continue seamlessly from the last paragraph above with ONLY the next ${paras.label} paragraph(s) (never repeat earlier paragraphs or print loop/beat labels).${finalCue}${doneCue}]${steerCue}`;
-      loopConvo.push({ role: 'user', content: cue });
-    }
+      if (!beat) {
+        beat = { n: b, total: isFinal ? b : totalLoops, phase: 'thinking', parallel: false, think: '', text: '', steer: activeSteer, considerPct, ms: 0, thinkTok: 0 };
+        m.beats.push(beat);
+      }
+      onDirty();
 
-    // Phase 1: Think (and stream prose directly if model finishes </think> inside soft cap)
-    const r1 = await streamBeatCall(loopConvo, {
-      enableThinking: true,
-      softThinkCap: thinkCap,
-      maxTok: Math.max(1200, paras.maxTok + 800),
-      maxParas: isFinal ? 0 : paras.maxParas,
-      beat,
-    });
-    beat.think = (r1.rawThink || '').trim();
-    beat.thinkTok = beat.think ? Math.max(1, Math.round(beat.think.length / 3.8)) : 0;
-
-    // Phase 2: If soft-cap paused a long thought (or prose was empty), hand that exact thought into a clean direct prose pass
-    let rawProse = r1.rawText || '';
-    if ((r1.cutThink || !cleanBeatProse(rawProse)) && !ctrl.signal.aborted) {
-      const proseMsg =
-        `[Your thought for Loop ${b}:\n${beat.think || '(proceed directly)'}\n]${steerCue}\n` +
-        `Now write ONLY Loop ${b}'s ${paras.label} polished paragraph(s) immediately based on that thought, continuing seamlessly with no repetition and no loop/beat labels.${finalCue}${doneCue}`;
-      const proseConvo = loopConvo.concat([{ role: 'user', content: proseMsg }]);
-      const r2 = await streamBeatCall(proseConvo, {
-        enableThinking: false,
-        softThinkCap: 0,
-        maxTok: isFinal ? Math.max(paras.maxTok + 240, 720) : paras.maxTok,
-        maxParas: isFinal ? 0 : paras.maxParas,
-        beat,
-      });
-      rawProse = r2.rawText || rawProse;
-    }
-
-    const modelSignaledDone = /\[\[\s*DONE\s*\]\]/i.test(rawProse);
-    beat.text = cleanBeatProse(rawProse);
-    beat.phase = 'done';
-    beat.ms = Math.round(performance.now() - bt0);
-    m.text = m.beats.map(x => x.text).filter(Boolean).join('\n\n');
-    m.think = m.beats.filter(x => x.think).map(x => `[Loop ${x.n}${x.steer ? ' · ' + x.steer : ''}]\n${x.think}`).join('\n\n');
-    trace.rounds.push({ round: b, ms: beat.ms, narration: `Loop ${b} (${beat.thinkTok} think tok${beat.steer ? ', steer: ' + beat.steer : ''}): ` + beat.text.slice(0, 320), tools: [], usage: r1.usage });
-    onDirty();
-
-    if (beat.text) loopConvo.push({ role: 'assistant', content: beat.text });
-    activeSteer = '';
-
-    if (isFinal || !beat.text || (autoStop && b >= 2 && modelSignaledDone)) break;
-    if (b >= totalLoops || ctrl.signal.aborted) break;
-
-    if (pauseMode) {
-      const decision = await new Promise(resolve => {
-        const onAbort = () => resolve({ action: 'done', steer: '' });
-        ctrl.signal.addEventListener('abort', onAbort, { once: true });
-        const finishWait = res => { ctrl.signal.removeEventListener('abort', onAbort); resolve(res); };
+      const refreshLiveSteer = () => {
         m._steer = {
-          mode: 'pause', loopN: b + 1, total: totalLoops, queued: '', wrapNext: false,
-          onGo: val => finishWait({ action: 'continue', steer: val }),
-          onFinal: val => finishWait({ action: 'final', steer: val }),
-          onDone: () => finishWait({ action: 'done', steer: '' }),
+          mode: 'live', loopN: b, total: isFinal ? b : totalLoops, parallel: useParallel,
+          queued: queuedSteer, wrapNext, splitInfo: splitTotals(),
+          onGo: val => { if (val) { queuedSteer = val; refreshLiveSteer(); } },
+          onWrap: val => { if (val) queuedSteer = val; wrapNext = true; refreshLiveSteer(); },
+          onPauseNext: () => { pauseMode = true; refreshLiveSteer(); },
+          onClear: () => { queuedSteer = ''; wrapNext = false; refreshLiveSteer(); },
         };
         syncSteerBar(el, m);
-        toBottom();
-      });
-      if (decision.action === 'done' || ctrl.signal.aborted) break;
-      activeSteer = decision.steer || '';
-      if (decision.action === 'final') wrapNext = true;
-    } else {
-      activeSteer = queuedSteer;
-      queuedSteer = '';
+      };
+      refreshLiveSteer();
+
+      // Build the append-only conversation cue for Loop b
+      if (b === 1) {
+        const lastU = loopConvo[loopConvo.length - 1];
+        const beat1Note = `\n\n[Loop 1 of ${totalLoops}: think for ${depthCue}, then write ONLY the opening ${paras.label} paragraph(s) of the response.${finalCue} Do not print any loop/beat headings.]`;
+        if (lastU && lastU.role === 'user') {
+          if (typeof lastU.content === 'string') lastU.content += beat1Note;
+          else if (Array.isArray(lastU.content)) lastU.content = [...lastU.content, { type: 'text', text: beat1Note }];
+        }
+      } else {
+        const priorCompleted = m.beats.filter(x => x.n < b);
+        const carry = buildThoughtCarryover(priorCompleted, considerPct);
+        const cue =
+          `${carry}` +
+          `[Loop ${b} of ${isFinal ? b : totalLoops}: ${cm.cue} Think for ${depthCue}, then continue seamlessly from the last paragraph above with ONLY the next ${paras.label} paragraph(s) (never repeat earlier paragraphs or print loop/beat labels).${finalCue}${doneCue}]${steerCue}`;
+        loopConvo.push({ role: 'user', content: cue });
+      }
+
+      // Parallel Slot 2 look-ahead launcher: fires concurrently on the 2nd KV slot once Slot 1 streams ~160 chars of Loop b's opening prose!
+      let prefetchStarted = false;
+      const maybeLaunchParallelNext = curProse => {
+        if (!useParallel || prefetchStarted || isFinal || b >= totalLoops || wrapNext || ctrl.signal.aborted) return;
+        if (!curProse || curProse.length < 160) return;
+        prefetchStarted = true;
+        const nextN = b + 1;
+        const nextIsFinal = nextN === totalLoops || wrapNext;
+        const pfSteer = queuedSteer;
+        const nextBeat = { n: nextN, total: nextIsFinal ? nextN : totalLoops, phase: 'thinking', parallel: true, think: '', text: '', steer: pfSteer, considerPct, ms: 0, thinkTok: 0 };
+        m.beats.push(nextBeat);
+        onDirty();
+        const priorForNext = m.beats.filter(x => x.n <= b);
+        const nextCarry = buildThoughtCarryover(priorForNext, considerPct);
+        const pfConvo = loopConvo.concat([
+          { role: 'assistant', content: curProse.slice(0, 650) + ' […]' },
+          { role: 'user', content:
+            `${nextCarry}` +
+            `[Parallel Look-Ahead Thought for Loop ${nextN} of ${nextIsFinal ? nextN : totalLoops}: Loop ${b} is currently opening as shown above. ${cm.cue} ` +
+            `Think for ${depthCue} about how Loop ${nextN} should build on, deepen, or pivot from Loop ${b} (without repeating earlier paragraphs).` +
+            `${nextIsFinal ? ' Plan a strong closing beat.' : ''}]` +
+            (pfSteer ? `\n[USER STEER FOR LOOP ${nextN}: ${pfSteer}]` : '') }
+        ]);
+        const pfAbort = new AbortController();
+        const pfPromise = streamBeatCall(pfConvo, {
+          enableThinking: true,
+          thinkOnly: true,
+          softThinkCap: thinkCap,
+          maxTok: Math.max(500, Math.round((thinkCap || 900) / 2.6)),
+          maxParas: 0,
+          beat: nextBeat,
+          extAbort: pfAbort,
+        }).then(() => {
+          nextBeat.think = (nextBeat.think || '').trim();
+          nextBeat.thinkTok = estTokCount(nextBeat.think);
+          if (nextBeat.phase === 'thinking') nextBeat.phase = 'ready';
+          onDirty();
+        }).catch(() => { });
+        prefetched = { n: nextN, beat: nextBeat, promise: pfPromise, abort: pfAbort, steerUsed: pfSteer, wrapUsed: wrapNext };
+      };
+
+      // Phase 1 & Phase 2 for Loop b
+      let rawProse = '', r1Usage = null;
+      if (preUsed) {
+        // Slot 2 already finished Loop b's thought — go straight to Slot 1 Writer with 0.0s thinking wait!
+        const proseMsg =
+          `[Your pre-thought for Loop ${b}:\n${beat.think}\n]${steerCue}\n` +
+          `Now write ONLY Loop ${b}'s ${paras.label} polished paragraph(s) immediately based on that thought, continuing seamlessly with no repetition and no loop/beat labels.${finalCue}${doneCue}`;
+        const proseConvo = loopConvo.concat([{ role: 'user', content: proseMsg }]);
+        const r2 = await streamBeatCall(proseConvo, {
+          enableThinking: false,
+          softThinkCap: 0,
+          maxTok: isFinal ? Math.max(paras.maxTok + 240, 720) : paras.maxTok,
+          maxParas: isFinal ? 0 : paras.maxParas,
+          beat,
+          onProseProgress: maybeLaunchParallelNext,
+        });
+        rawProse = r2.rawText || '';
+        r1Usage = r2.usage;
+      } else {
+        const r1 = await streamBeatCall(loopConvo, {
+          enableThinking: true,
+          softThinkCap: thinkCap,
+          maxTok: Math.max(1200, paras.maxTok + 800),
+          maxParas: isFinal ? 0 : paras.maxParas,
+          beat,
+          onProseProgress: maybeLaunchParallelNext,
+        });
+        r1Usage = r1.usage;
+        beat.think = (r1.rawThink || '').trim();
+        beat.thinkTok = estTokCount(beat.think);
+        rawProse = r1.rawText || '';
+        if ((r1.cutThink || !cleanBeatProse(rawProse)) && !ctrl.signal.aborted) {
+          const proseMsg =
+            `[Your thought for Loop ${b}:\n${beat.think || '(proceed directly)'}\n]${steerCue}\n` +
+            `Now write ONLY Loop ${b}'s ${paras.label} polished paragraph(s) immediately based on that thought, continuing seamlessly with no repetition and no loop/beat labels.${finalCue}${doneCue}`;
+          const proseConvo = loopConvo.concat([{ role: 'user', content: proseMsg }]);
+          const r2 = await streamBeatCall(proseConvo, {
+            enableThinking: false,
+            softThinkCap: 0,
+            maxTok: isFinal ? Math.max(paras.maxTok + 240, 720) : paras.maxTok,
+            maxParas: isFinal ? 0 : paras.maxParas,
+            beat,
+            onProseProgress: maybeLaunchParallelNext,
+          });
+          rawProse = r2.rawText || rawProse;
+        }
+      }
+
+      const modelSignaledDone = /\[\[\s*DONE\s*\]\]/i.test(rawProse);
+      beat.text = cleanBeatProse(rawProse);
+      beat.phase = 'done';
+      beat.ms = Math.round(performance.now() - bt0);
+      m.text = m.beats.map(x => x.text).filter(Boolean).join('\n\n');
+      m.think = m.beats.filter(x => x.think).map(x => `[Loop ${x.n}${x.parallel ? ' · ⚡ Slot 2' : ''}${x.steer ? ' · ' + x.steer : ''}]\n${x.think}`).join('\n\n');
+      trace.rounds.push({ round: b, ms: beat.ms, narration: `Loop ${b}${beat.parallel ? ' [⚡ parallel]' : ''} (${beat.thinkTok} think tok${beat.steer ? ', steer: ' + beat.steer : ''}): ` + beat.text.slice(0, 320), tools: [], usage: r1Usage });
+      onDirty();
+
+      if (beat.text) loopConvo.push({ role: 'assistant', content: beat.text });
+      activeSteer = '';
+
+      if (isFinal || !beat.text || (autoStop && b >= 2 && modelSignaledDone)) { cancelPrefetch(); break; }
+      if (b >= totalLoops || ctrl.signal.aborted) { cancelPrefetch(); break; }
+
+      if (pauseMode) {
+        const decision = await new Promise(resolve => {
+          const onAbort = () => resolve({ action: 'done', steer: '' });
+          ctrl.signal.addEventListener('abort', onAbort, { once: true });
+          const finishWait = res => { ctrl.signal.removeEventListener('abort', onAbort); resolve(res); };
+          m._steer = {
+            mode: 'pause', loopN: b + 1, total: totalLoops, parallel: !!prefetched,
+            queued: '', wrapNext: false, splitInfo: splitTotals(),
+            onGo: val => finishWait({ action: 'continue', steer: val }),
+            onFinal: val => finishWait({ action: 'final', steer: val }),
+            onDone: () => finishWait({ action: 'done', steer: '' }),
+          };
+          syncSteerBar(el, m);
+          toBottom();
+        });
+        if (decision.action === 'done' || ctrl.signal.aborted) { cancelPrefetch(); break; }
+        activeSteer = decision.steer || '';
+        if (decision.action === 'final') wrapNext = true;
+      } else {
+        activeSteer = queuedSteer;
+        queuedSteer = '';
+      }
     }
+  } finally {
+    cancelPrefetch();
+    m._steer = null;
+    syncSteerBar(el, m);
   }
-  m._steer = null;
-  syncSteerBar(el, m);
 }
 async function answer() {
   mascotBusy(true);
@@ -3075,7 +3255,13 @@ async function answer() {
   m._steer = null; syncSteerBar(el, m);
   if (m.beats && m.beats.length) for (const b of m.beats) b.phase = 'done';
   const secs = (performance.now() - t0) / 1000, parts = [];
-  if (m.beats && m.beats.length) parts.push(`${m.beats.length} loop${m.beats.length === 1 ? '' : 's'}`);
+  if (m.beats && m.beats.length) {
+    const isPar = m.loopCfg && m.loopCfg.mode === 'parallel';
+    parts.push(`${isPar ? '⚡ ' : ''}${m.beats.length} loop${m.beats.length === 1 ? '' : 's'}`);
+    const thT = m.beats.reduce((s, b) => s + (b.think ? Math.round(b.think.length / 3.8) : 0), 0);
+    const prT = m.beats.reduce((s, b) => s + (b.text ? Math.round(b.text.length / 3.8) : 0), 0);
+    if (thT + prT > 0) parts.push(`${Math.round(thT / (thT + prT) * 100)}% think`);
+  }
   const n = totalTokens || (usage && usage.completion_tokens), tps = (timings && timings.predicted_per_second) || (usage && usage.completion_tokens_per_second);
   if (n) parts.push(n + ' tokens'); if (tps) parts.push(tps.toFixed(0) + ' tok/s'); parts.push(secs.toFixed(1) + ' s');
   if (finish === 'length') parts.push('cut off at the token limit');
@@ -3960,14 +4146,20 @@ function syncLoopBtn() {
   b.classList.toggle('on', on);
   if (!on) { b.textContent = '⟳ Loop'; return; }
   const n = Math.max(1, Math.min(12, Math.round(+cfg.loopCount || 4)));
+  const isPar = (cfg.loopMode || 'parallel') === 'parallel';
+  const sp = Math.max(20, Math.min(75, Math.round(cfg.loopSplit ?? 50)));
   const c = Math.max(0, Math.min(100, Math.round(cfg.loopConsider ?? 65)));
-  b.textContent = cfg.loopSteer === 'pause' ? `⟳ ×${n} · Steer` : `⟳ ×${n} · ${c}%`;
+  b.textContent = cfg.loopSteer === 'pause'
+    ? `${isPar ? '⚡' : '⟳'} ×${n} · Steer`
+    : (isPar ? `⚡ ×${n} · ${sp}/${100 - sp}` : `⟳ ×${n} · ${c}%`);
 }
 function renderLoopMenu() {
   const menu = $('loopMenu'); if (!menu) return;
   menu.textContent = '';
   const head = document.createElement('div'); head.className = 'lm-head';
-  const title = document.createElement('b'); title.textContent = '⟳ Looped Thought';
+  const title = document.createElement('b'); title.textContent = '⟳ Looped & Parallel Thought';
+  const slotPill = document.createElement('span'); slotPill.className = 'lm-slot-pill' + (runnerSlotsCache.slots >= 2 ? ' ok' : '');
+  slotPill.textContent = runnerSlotsCache.slots >= 2 ? `⚡ ${runnerSlotsCache.slots} KV slots` : `${runnerSlotsCache.slots || 1} slot`;
   const tog = document.createElement('button'); tog.type = 'button'; tog.className = 'lm-toggle' + (cfg.loopThink ? ' on' : '');
   tog.textContent = cfg.loopThink ? 'Active' : 'Off';
   tog.onclick = () => {
@@ -3975,7 +4167,29 @@ function renderLoopMenu() {
     if (cfg.loopThink && !cfg.think) { cfg.think = true; $('think').classList.add('on'); }
     saveCfg(); syncLoopBtn(); renderLoopMenu();
   };
-  head.append(title, tog); menu.appendChild(head);
+  head.append(title, slotPill, tog); menu.appendChild(head);
+
+  // Mode: Sequential vs Parallel 2-slot
+  const s0 = document.createElement('div'); s0.className = 'lm-sec';
+  const l0 = document.createElement('div'); l0.className = 'lm-lbl';
+  const isPar = (cfg.loopMode || 'parallel') === 'parallel';
+  l0.innerHTML = '<span>Execution mode</span><b>' + (isPar ? '⚡ Parallel (2nd KV slot)' : 'Sequential') + '</b>';
+  const c0 = document.createElement('div'); c0.className = 'lm-chips';
+  for (const [k, nm] of [['parallel', '⚡ Parallel (2-slot)'], ['sequential', 'Sequential']]) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = nm;
+    b.classList.toggle('on', (cfg.loopMode || 'parallel') === k);
+    b.onclick = () => {
+      cfg.loopMode = k;
+      if (!cfg.loopThink) { cfg.loopThink = true; cfg.think = true; $('think').classList.add('on'); }
+      saveCfg(); syncLoopBtn(); renderLoopMenu();
+    };
+    c0.appendChild(b);
+  }
+  const h0 = document.createElement('div'); h0.className = 'lm-hint';
+  h0.textContent = isPar
+    ? 'Slot 1 streams prose while Slot 2 concurrently thinks ahead for the next loop — near-zero pause between paragraphs.'
+    : 'Runs one thought → paragraph cycle at a time on a single slot.';
+  s0.append(l0, c0, h0); menu.appendChild(s0);
 
   // Dial 1: Number of thought loops
   const s1 = document.createElement('div'); s1.className = 'lm-sec';
@@ -4011,7 +4225,30 @@ function renderLoopMenu() {
   autoLab.append(autoChk, document.createTextNode('Allow natural early finish ([[DONE]])'));
   s1.append(l1, r1, c1, autoLab); menu.appendChild(s1);
 
-  // Dial 2: Extent each prior thought is considered
+  // Dial 2: Progressive Thought / Prose Token Split (50/50 default)
+  const spSec = document.createElement('div'); spSec.className = 'lm-sec';
+  const spl = document.createElement('div'); spl.className = 'lm-lbl';
+  const spla = document.createElement('span'); spla.textContent = 'Progressive token split';
+  const splv = document.createElement('b');
+  const setSplitLbl = v => { splv.textContent = `${v}% Thought / ${100 - v}% Prose`; };
+  setSplitLbl(cfg.loopSplit ?? 50);
+  spl.append(spla, splv);
+  const spr = document.createElement('input'); spr.type = 'range'; spr.min = '25'; spr.max = '75'; spr.step = '5'; spr.value = String(cfg.loopSplit ?? 50);
+  spr.oninput = () => {
+    cfg.loopSplit = +spr.value; setSplitLbl(cfg.loopSplit);
+    for (const c of spc.querySelectorAll('button')) c.classList.toggle('on', +c.dataset.sp === cfg.loopSplit);
+    saveCfg(); syncLoopBtn();
+  };
+  const spc = document.createElement('div'); spc.className = 'lm-chips';
+  for (const [v, nm] of [[30, '30/70 Fast'], [50, '50/50 Balanced'], [65, '65/35 Deep']]) {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.sp = String(v); b.textContent = nm;
+    b.classList.toggle('on', (cfg.loopSplit ?? 50) === v);
+    b.onclick = () => { cfg.loopSplit = v; spr.value = String(v); setSplitLbl(v); saveCfg(); syncLoopBtn(); renderLoopMenu(); };
+    spc.appendChild(b);
+  }
+  spSec.append(spl, spr, spc); menu.appendChild(spSec);
+
+  // Dial 3: Extent each prior thought is considered
   const s2 = document.createElement('div'); s2.className = 'lm-sec';
   const l2 = document.createElement('div'); l2.className = 'lm-lbl';
   const l2a = document.createElement('span'); l2a.textContent = 'Prior thought consideration';
@@ -4024,7 +4261,7 @@ function renderLoopMenu() {
   r2.oninput = () => { cfg.loopConsider = +r2.value; setConsiderLbl(cfg.loopConsider); saveCfg(); syncLoopBtn(); };
   s2.append(l2, r2, h2); menu.appendChild(s2);
 
-  // Row 3: Per-loop thought depth & paragraph stride
+  // Row 4: Per-loop thought depth & paragraph stride
   const s3 = document.createElement('div'); s3.className = 'lm-sec';
   const l3 = document.createElement('div'); l3.className = 'lm-lbl';
   l3.innerHTML = '<span>Thought depth per loop</span><b>' + ({ brief: 'Brief', balanced: 'Balanced', deep: 'Deep', open: 'Unbounded' }[cfg.loopDepth || 'balanced']) + '</b>';
@@ -4064,12 +4301,18 @@ function renderLoopMenu() {
   tip.textContent = 'Each loop gets its own expandable thought drawer inline as paragraphs develop.';
   s5.append(l5, c5, tip); menu.appendChild(s5);
 }
-if ($('loopBtn')) $('loopBtn').onclick = e => {
+if ($('loopBtn')) $('loopBtn').onclick = async e => {
   e.stopPropagation();
   if ($('presetMenu')) $('presetMenu').hidden = true;
   const m = $('loopMenu');
-  if (m.hidden) renderLoopMenu();
-  m.hidden = !m.hidden;
+  if (m.hidden) {
+    renderLoopMenu();
+    m.hidden = false;
+    await activeRunnerSlots(true);
+    if (!m.hidden) renderLoopMenu();
+  } else {
+    m.hidden = true;
+  }
 };
 document.addEventListener('click', e => {
   if (!e.target.closest('#presetMenu')) $('presetMenu').hidden = true;

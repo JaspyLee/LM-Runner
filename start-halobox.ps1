@@ -48,11 +48,12 @@ if ($Mode -in 'dflash', 'dflash2' -and -not $Draft) { $Mode = 'ngram' }
 # Qwen3-Coder) or Flash-Next in 64 GB mode get 128k unless -Context says otherwise.
 if (-not $PSBoundParameters.ContainsKey('Context') -and ($isFlashNext -or $isMuseGlimmer -or (-not $isQwen4 -and -not $head.Contains('.ssm.')))) { $Context = 131072 }
 $kvType = if ($isFlashNext) { 'q8_0' } else { 'f16' }
+$hbParallel = if ($isFlashNext) { 1 } else { 2 }
 $reasonArgs = if ($isMuseGlimmer) { @('--reasoning', 'auto', '--reasoning-format', 'auto', '--reasoning-effort', 'low') } else { @('--reasoning', 'off', '--reasoning-format', 'deepseek', '--reasoning-budget', '0') }
 $a = @('-m', "`"$path`"", '--alias', $alias, '--host', '127.0.0.1', '--port', $Port, '--jinja', '-c', $Context) + $reasonArgs + @(
        '--no-context-shift',
        '-ngl', '999', '-fa', 'on', '-sm', 'none', '-b', '2048', '-ub', '512', '-dev', 'Vulkan0', '-t', '16', '-tb', '32',
-       '-ctk', $kvType, '-ctv', $kvType, '--parallel', '1', '--metrics', '--temp', '0.2', '--top-p', '0.9', '--top-k', '20', '--min-p', '0')
+       '-ctk', $kvType, '-ctv', $kvType, '--parallel', $hbParallel, '--metrics', '--temp', '0.2', '--top-p', '0.9', '--top-k', '20', '--min-p', '0')
 if ($isFlashNext) { $a += @('-lm', 'mmap', '--lazy-mode', 'on') }
 if ($Mmproj -and (Test-Path $Mmproj)) {
     $a += @('--mmproj', "`"$Mmproj`"")

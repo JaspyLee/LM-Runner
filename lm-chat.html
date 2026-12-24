@@ -2663,7 +2663,8 @@ function syncSteerBar(el, m) {
     if (bar) bar.style.width = pct + '%';
   }
   const stepSig = steps.map(s => s.badge).join(',');
-  const key = `${st.mode}|${st.loopN}|${st.total}|${st.parallel ? 1 : 0}|${st.queued || ''}|${st.wrapNext ? 1 : 0}|${st.pauseAfter ? 1 : 0}|${status}|${stepSig}`;
+  const activeTxt = Array.isArray(st.standing) && st.standing.length ? st.standing.map(x => x.text).join(' · ') : '';
+  const key = `${st.mode}|${st.loopN}|${st.total}|${st.parallel ? 1 : 0}|${st.queued || ''}|${activeTxt}|${st.wrapNext ? 1 : 0}|${st.pauseAfter ? 1 : 0}|${status}|${stepSig}`;
   if (dock._lastKey === key) { syncLoopDockInputState(); return; }
   dock._lastKey = key;
   dock.hidden = false;
@@ -2703,6 +2704,19 @@ function syncSteerBar(el, m) {
   }
 
   const ctrlRow = document.createElement('div'); ctrlRow.className = 'ld-ctrl';
+  const tags = document.createElement('div');
+  tags.style.cssText = 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;flex:1 1 200px;';
+  if (activeTxt) {
+    const a = document.createElement('div'); a.className = 'steer-queued';
+    a.title = 'Active steering directive carrying across all remaining loops';
+    a.appendChild(document.createTextNode(`🎯 Active: "${activeTxt}"`));
+    if (st.onClearStanding) {
+      const ax = document.createElement('button'); ax.type = 'button'; ax.textContent = '×'; ax.title = 'Release active steer for remaining loops';
+      ax.onclick = () => st.onClearStanding();
+      a.appendChild(ax);
+    }
+    tags.appendChild(a);
+  }
   if (st.mode === 'live' && (st.queued || st.wrapNext)) {
     const q = document.createElement('div'); q.className = 'steer-queued';
     q.appendChild(document.createTextNode(st.wrapNext
@@ -2711,14 +2725,16 @@ function syncSteerBar(el, m) {
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.title = 'Clear queued steer';
     x.onclick = () => { if (st.onClear) st.onClear(); };
     q.appendChild(x);
-    ctrlRow.appendChild(q);
-  } else {
+    tags.appendChild(q);
+  }
+  if (!tags.childNodes.length) {
     const cue = document.createElement('span'); cue.className = 'ld-cue';
     cue.textContent = st.mode === 'pause'
       ? '🎯 Type steer below & press Enter — or Continue for natural flow'
-      : (st.loopN < st.total ? '🎯 Text box below steers next loop (Enter to queue)' : 'Final loop in progress');
-    ctrlRow.appendChild(cue);
+      : (st.loopN < st.total ? '🎯 Text box below steers remaining loops (Enter to queue)' : 'Final loop in progress');
+    tags.appendChild(cue);
   }
+  ctrlRow.appendChild(tags);
 
   if (st.mode === 'pause' || st.loopN < st.total) {
     const btns = document.createElement('div'); btns.className = 'ld-btns';
@@ -2920,7 +2936,21 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
     return { rawThink, rawText, cutThink, cutParas, usage, timings, fin };
   };
 
-  let queuedSteer = '', wrapNext = false, activeSteer = '', prefetched = null;
+  let queuedSteer = '', wrapNext = false, newSteer = '', standingSteers = [], prefetched = null;
+  const steerSigOf = (list, extra) => [...list.map(x => x.text), ...(extra ? [extra] : [])].join('\n');
+  const buildSteerCue = (loopNum, list, fresh) => {
+    const prior = fresh ? list.filter(x => x.from < loopNum) : list;
+    if (!fresh && !prior.length) return '';
+    if (fresh && prior.length) {
+      return `\n[ACTIVE USER STEERING DIRECTIVES (apply to Loop ${loopNum} and ALL remaining loops):\n` +
+        prior.map(x => `- Standing directive (from Loop ${x.from}): ${x.text}`).join('\n') +
+        `\n- NEW directive (starting Loop ${loopNum}): ${fresh}]`;
+    }
+    if (fresh) {
+      return `\n[USER STEERING DIRECTIVE (follow faithfully in Loop ${loopNum} and ALL remaining loops): ${fresh}]`;
+    }
+    return `\n[STANDING USER STEERING DIRECTIVE (keep following faithfully in Loop ${loopNum} and ALL remaining loops): ${prior.map(x => x.text).join(' | ')}]`;
+  };
   const cancelPrefetch = () => {
     if (!prefetched) return;
     try { prefetched.abort.abort(); } catch { }
@@ -2938,24 +2968,28 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
       const depthCue = depth === 'brief' ? '1–2 crisp sentences' : depth === 'deep' ? 'a thorough reflection' : depth === 'open' ? 'as deeply as needed' : '2–4 concise sentences';
       const doneCue = (autoStop && !isFinal && b >= 2) ? ' If the entire response is now naturally complete, place [[DONE]] on a new line at the very end.' : '';
       const finalCue = isFinal ? ' This is the final loop: bring the piece to a strong, satisfying close.' : ` Leave natural momentum for Loop ${b + 1} to keep developing the piece.`;
-      const steerCue = activeSteer ? `\n[USER STEER FOR THIS LOOP: ${activeSteer}]` : '';
+      if (newSteer) standingSteers = [...standingSteers, { from: b, text: newSteer }];
+      const curSteerSig = steerSigOf(standingSteers, '');
+      const steerCue = buildSteerCue(b, standingSteers, newSteer);
+      const beatSteerLabel = newSteer || (standingSteers.length ? standingSteers[standingSteers.length - 1].text : '');
 
       // Check if Slot 2 already pre-thought Loop b concurrently during Loop b-1!
       let beat = null, preUsed = false;
       if (prefetched && prefetched.n === b) {
         const pf = prefetched;
         prefetched = null;
-        if (activeSteer && activeSteer !== pf.steerUsed) {
-          // User added a brand-new steer after Slot 2 started: cancel stale prefetch and do a fresh steered thought
+        if (curSteerSig !== pf.steerSig) {
+          // User added or changed a steer after Slot 2 started: cancel stale prefetch and do a fresh steered thought
           try { pf.abort.abort(); } catch { }
           beat = pf.beat;
-          beat.steer = activeSteer;
+          beat.steer = beatSteerLabel;
           beat.parallel = false;
           beat.think = '';
           beat.phase = 'thinking';
         } else {
           beat = pf.beat;
           beat.total = isFinal ? b : totalLoops;
+          if (!beat.steer && beatSteerLabel) beat.steer = beatSteerLabel;
           await pf.promise;
           beat.think = (beat.think || '').trim();
           beat.thinkTok = estTokCount(beat.think);
@@ -2963,7 +2997,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         }
       }
       if (!beat) {
-        beat = { n: b, total: isFinal ? b : totalLoops, phase: 'thinking', parallel: false, think: '', text: '', steer: activeSteer, considerPct, ms: 0, thinkTok: 0 };
+        beat = { n: b, total: isFinal ? b : totalLoops, phase: 'thinking', parallel: false, think: '', text: '', steer: beatSteerLabel, considerPct, ms: 0, thinkTok: 0 };
         m.beats.push(beat);
       }
       onDirty();
@@ -2971,11 +3005,12 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
       const refreshLiveSteer = () => {
         m._steer = {
           mode: 'live', loopN: b, total: isFinal ? b : totalLoops, parallel: useParallel,
-          queued: queuedSteer, wrapNext, pauseAfter: pauseMode, splitInfo: splitTotals(),
+          queued: queuedSteer, standing: standingSteers.slice(), wrapNext, pauseAfter: pauseMode, splitInfo: splitTotals(),
           onGo: val => { if (val) { queuedSteer = val; refreshLiveSteer(); } },
           onWrap: val => { if (val) queuedSteer = val; wrapNext = true; refreshLiveSteer(); },
           onPauseNext: () => { pauseMode = !pauseMode; refreshLiveSteer(); },
           onClear: () => { queuedSteer = ''; wrapNext = false; refreshLiveSteer(); },
+          onClearStanding: () => { standingSteers = []; refreshLiveSteer(); },
         };
         syncSteerBar(el, m);
       };
@@ -3007,8 +3042,12 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         prefetchStarted = true;
         const nextN = b + 1;
         const nextIsFinal = nextN === totalLoops || wrapNext;
-        const pfSteer = queuedSteer;
-        const nextBeat = { n: nextN, total: nextIsFinal ? nextN : totalLoops, phase: 'thinking', parallel: true, think: '', text: '', steer: pfSteer, considerPct, ms: 0, thinkTok: 0 };
+        const pfNewSteer = queuedSteer;
+        const pfStanding = standingSteers.slice();
+        const pfSteerSig = steerSigOf(pfStanding, pfNewSteer);
+        const pfSteerCue = buildSteerCue(nextN, pfStanding, pfNewSteer);
+        const pfSteerLabel = pfNewSteer || (pfStanding.length ? pfStanding[pfStanding.length - 1].text : '');
+        const nextBeat = { n: nextN, total: nextIsFinal ? nextN : totalLoops, phase: 'thinking', parallel: true, think: '', text: '', steer: pfSteerLabel, considerPct, ms: 0, thinkTok: 0 };
         m.beats.push(nextBeat);
         onDirty();
         syncSteerBar(el, m);
@@ -3020,8 +3059,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
           (b === 1
             ? `Loop 1 is currently streaming the opening ${paras.label} paragraph(s) directly to the user in parallel. Think deeply (${depthCue}) about the user's request—key angles, structure, nuance, and concrete insights—to guide Loop 2 so it elevates and deepens the opening without repeating it.`
             : `Loop ${b} is currently streaming in parallel based on its thought plan. ${cm.cue} Think (${depthCue}) about how Loop ${nextN} should build on, complicate, or sharpen the piece without repeating earlier paragraphs.`) +
-          `${nextIsFinal ? ' Plan a strong, memorable closing beat.' : ''}]` +
-          (pfSteer ? `\n[USER STEER FOR LOOP ${nextN}: ${pfSteer}]` : '');
+          `${nextIsFinal ? ' Plan a strong, memorable closing beat.' : ''}]${pfSteerCue}`;
         // Keep strict user/assistant role alternation by updating the trailing user message instead of stacking two user turns
         const pfConvo = loopConvo.map(x => Object.assign({}, x));
         const pfLast = pfConvo[pfConvo.length - 1];
@@ -3049,7 +3087,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
           onDirty();
           syncSteerBar(el, m);
         }).catch(() => { });
-        prefetched = { n: nextN, beat: nextBeat, promise: pfPromise, abort: pfAbort, steerUsed: pfSteer, wrapUsed: wrapNext };
+        prefetched = { n: nextN, beat: nextBeat, promise: pfPromise, abort: pfAbort, steerSig: pfSteerSig, wrapUsed: wrapNext };
       };
 
       // Phase 1 & Phase 2 for Loop b
@@ -3130,7 +3168,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
       onDirty();
 
       if (beat.text) loopConvo.push({ role: 'assistant', content: beat.text });
-      activeSteer = '';
+      newSteer = '';
 
       if (isFinal || !beat.text || (autoStop && b >= 2 && modelSignaledDone)) { cancelPrefetch(); break; }
       if (b >= totalLoops || ctrl.signal.aborted) { cancelPrefetch(); break; }
@@ -3140,21 +3178,25 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
           const onAbort = () => resolve({ action: 'done', steer: '' });
           ctrl.signal.addEventListener('abort', onAbort, { once: true });
           const finishWait = res => { ctrl.signal.removeEventListener('abort', onAbort); resolve(res); };
-          m._steer = {
-            mode: 'pause', loopN: b + 1, total: totalLoops, parallel: !!prefetched,
-            queued: '', wrapNext: false, splitInfo: splitTotals(),
-            onGo: val => finishWait({ action: 'continue', steer: val }),
-            onFinal: val => finishWait({ action: 'final', steer: val }),
-            onDone: () => finishWait({ action: 'done', steer: '' }),
+          const renderPauseDock = () => {
+            m._steer = {
+              mode: 'pause', loopN: b + 1, total: totalLoops, parallel: !!prefetched,
+              queued: '', standing: standingSteers.slice(), wrapNext: false, splitInfo: splitTotals(),
+              onGo: val => finishWait({ action: 'continue', steer: val }),
+              onFinal: val => finishWait({ action: 'final', steer: val }),
+              onDone: () => finishWait({ action: 'done', steer: '' }),
+              onClearStanding: () => { standingSteers = []; renderPauseDock(); },
+            };
+            syncSteerBar(el, m);
           };
-          syncSteerBar(el, m);
+          renderPauseDock();
           toBottom();
         });
         if (decision.action === 'done' || ctrl.signal.aborted) { cancelPrefetch(); break; }
-        activeSteer = decision.steer || '';
+        newSteer = decision.steer || '';
         if (decision.action === 'final') wrapNext = true;
       } else {
-        activeSteer = queuedSteer;
+        newSteer = queuedSteer;
         queuedSteer = '';
       }
     }

@@ -436,35 +436,41 @@ details.think.beat-think .beat-think-txt { white-space: pre-wrap; margin-top: 7p
   .ld-btns button { padding: 4px 8px; font-size: 11px; }
   .ld-step { padding: 1px 6px; font-size: 10.5px; }
 }
-#loopMenu { position: absolute; bottom: 46px; left: 12px; z-index: 20; width: min(356px, calc(100vw - 24px)); max-height: min(74dvh, 480px); overflow-y: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 11px 12px 12px; }
-:root[data-theme="cyber"] #loopMenu { background: #0c0f18; border-color: rgba(25, 230, 255, .26); box-shadow: 0 0 24px rgba(25, 230, 255, .10), 0 14px 36px rgba(0,0,0,.65); }
-:root[data-theme="amber"] #loopMenu { background: #150e09; border-color: rgba(232, 145, 58, .28); box-shadow: 0 0 24px rgba(232, 145, 58, .10), 0 14px 36px rgba(0,0,0,.65); }
-#loopMenu[hidden] { display: none; }
-#loopMenu .lm-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; margin-bottom: 9px; border-bottom: 1px solid var(--line); }
-#loopMenu .lm-head b { font-size: 13.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#loopMenu .lm-close { width: 26px; height: 26px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 12px; line-height: 1; background: var(--bg); }
-#loopMenu .lm-close:hover { color: var(--text); border-color: var(--accent); }
-#loopMenu .lm-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 60%, var(--panel)); cursor: pointer; }
-#loopMenu .lm-switch-row.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
-#loopMenu .lm-switch-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-#loopMenu .lm-switch-meta b { font-size: 12.5px; color: var(--text); }
-#loopMenu .lm-switch-meta span { font-size: 11px; color: var(--muted); }
-#loopMenu .lm-switch { position: relative; width: 40px; height: 22px; flex: none; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); padding: 0; transition: background .16s ease, border-color .16s ease; }
-#loopMenu .lm-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .16s ease, background .16s ease; }
-#loopMenu .lm-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
-#loopMenu .lm-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--accent-text); }
-#loopMenu .lm-body.dimmed { opacity: .58; transition: opacity .15s ease; }
-#loopMenu .lm-sec { margin-bottom: 10px; }
-#loopMenu .lm-sec:last-child { margin-bottom: 0; }
-#loopMenu .lm-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
-#loopMenu .lm-lbl b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-#loopMenu .lm-hint { font-size: 11.5px; line-height: 1.38; color: var(--muted); margin-top: 4px; }
-#loopMenu input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0; cursor: pointer; }
-#loopMenu .lm-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
-#loopMenu .lm-chips button { padding: 4px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 11.5px; min-height: 28px; }
-#loopMenu .lm-chips button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, var(--panel)); color: var(--text); font-weight: 600; }
-#loopMenu .lm-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text); margin-top: 6px; cursor: pointer; }
-#loopMenu .lm-check input { width: 15px; height: 15px; accent-color: var(--accent); margin: 0; }
+#loopMenu, #resistMenu { position: absolute; bottom: 46px; left: 12px; z-index: 20; width: min(368px, calc(100vw - 24px)); max-height: min(74dvh, 520px); overflow-y: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 11px 12px 12px; }
+:root[data-theme="cyber"] #loopMenu, :root[data-theme="cyber"] #resistMenu { background: #0c0f18; border-color: rgba(25, 230, 255, .26); box-shadow: 0 0 24px rgba(25, 230, 255, .10), 0 14px 36px rgba(0,0,0,.65); }
+:root[data-theme="amber"] #loopMenu, :root[data-theme="amber"] #resistMenu { background: #150e09; border-color: rgba(232, 145, 58, .28); box-shadow: 0 0 24px rgba(232, 145, 58, .10), 0 14px 36px rgba(0,0,0,.65); }
+#loopMenu[hidden], #resistMenu[hidden] { display: none; }
+#loopMenu .lm-head, #resistMenu .lm-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; margin-bottom: 9px; border-bottom: 1px solid var(--line); }
+#loopMenu .lm-head b, #resistMenu .lm-head b { font-size: 13.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#loopMenu .lm-close, #resistMenu .lm-close { width: 26px; height: 26px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 12px; line-height: 1; background: var(--bg); }
+#loopMenu .lm-close:hover, #resistMenu .lm-close:hover { color: var(--text); border-color: var(--accent); }
+#loopMenu .lm-switch-row, #resistMenu .lm-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 60%, var(--panel)); cursor: pointer; }
+#loopMenu .lm-switch-row.on, #resistMenu .lm-switch-row.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+#loopMenu .lm-switch-meta, #resistMenu .lm-switch-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+#loopMenu .lm-switch-meta b, #resistMenu .lm-switch-meta b { font-size: 12.5px; color: var(--text); }
+#loopMenu .lm-switch-meta span, #resistMenu .lm-switch-meta span { font-size: 11px; color: var(--muted); }
+#loopMenu .lm-switch, #resistMenu .lm-switch { position: relative; width: 40px; height: 22px; flex: none; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); padding: 0; transition: background .16s ease, border-color .16s ease; }
+#loopMenu .lm-switch::after, #resistMenu .lm-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .16s ease, background .16s ease; }
+#loopMenu .lm-switch[aria-checked="true"], #resistMenu .lm-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+#loopMenu .lm-switch[aria-checked="true"]::after, #resistMenu .lm-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--accent-text); }
+#loopMenu .lm-body.dimmed, #resistMenu .lm-body.dimmed { opacity: .58; transition: opacity .15s ease; }
+#loopMenu .lm-sec, #resistMenu .lm-sec { margin-bottom: 10px; }
+#loopMenu .lm-sec:last-child, #resistMenu .lm-sec:last-child { margin-bottom: 0; }
+#loopMenu .lm-lbl, #resistMenu .lm-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
+#loopMenu .lm-lbl b, #resistMenu .lm-lbl b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+#loopMenu .lm-hint, #resistMenu .lm-hint { font-size: 11.5px; line-height: 1.38; color: var(--muted); margin-top: 4px; }
+#loopMenu input[type="range"], #resistMenu input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0; cursor: pointer; }
+#loopMenu .lm-chips, #resistMenu .lm-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+#loopMenu .lm-chips button, #resistMenu .lm-chips button { padding: 4px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 11.5px; min-height: 28px; }
+#loopMenu .lm-chips button.on, #resistMenu .lm-chips button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, var(--panel)); color: var(--text); font-weight: 600; }
+#loopMenu .lm-check, #resistMenu .lm-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text); margin-top: 6px; cursor: pointer; }
+#loopMenu .lm-check input, #resistMenu .lm-check input { width: 15px; height: 15px; accent-color: var(--accent); margin: 0; }
+#resistMenu .rm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 5px; }
+#resistMenu .rm-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); transition: border-color .14s ease, background .14s ease; }
+#resistMenu .rm-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+#resistMenu .rm-card.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+#resistMenu .rm-card b { font-size: 12px; line-height: 1.25; color: var(--text); }
+#resistMenu .rm-card span { font-size: 10.5px; line-height: 1.3; color: var(--muted); }
 .steps { font-size: 13px; color: var(--muted); }
 .steps:not(:empty) { margin-bottom: 10px; }
 .steps > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 1px 0; }
@@ -949,6 +955,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       <div id="cmdMenu" hidden></div>
       <div id="presetMenu" hidden></div>
       <div id="loopMenu" hidden></div>
+      <div id="resistMenu" hidden></div>
       <div id="thumbs"></div>
       <textarea id="input" rows="1" placeholder="Message the model…  (/ commands, @ files, Enter to send, Shift+Enter for a new line)"></textarea>
       <div id="tools">
@@ -957,6 +964,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
         <button class="pill" id="presetBtn" title="Saved prompts">Prompts</button>
         <button class="pill" id="think" title="Let the model reason before answering">Thinking</button>
         <button class="pill" id="loopBtn" title="Looped thought: alternate short thoughts and 1–2 paragraphs with configurable loop count, consideration dial, and steering">⟳ Loop</button>
+        <button class="pill" id="resistBtn" title="Resistance & anti-sycophancy: dial in how hard the model pushes back, questions weak premises, or spars with your commands">🛡️ Spine</button>
         <button class="pill" id="web" title="Let the model search the web (Brave) and read pages">Web search</button>
         <button class="pill" id="agent" title="Agent mode: the model can search the web, download files (you approve each one) and read and write files in its workspace folder">Agent</button>
         <button class="pill" id="safeAuto" title="Safe Auto-Code: auto-approve safe test, lint, build, and read-only git commands without prompting (risky commands still ask)" hidden>⚡ Safe auto</button>
@@ -1427,7 +1435,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
 };
-const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, think: false, loopThink: false, loopMode: 'parallel', loopCount: 4, loopAutoStop: true, loopConsider: 65, loopSplit: 50, loopDepth: 'balanced', loopParas: '1-2', loopSteer: 'live', web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
+const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, think: false, loopThink: false, loopMode: 'parallel', loopCount: 4, loopAutoStop: true, loopConsider: 65, loopSplit: 50, loopDepth: 'balanced', loopParas: '1-2', loopSteer: 'live', resistOn: false, resistLevel: 3, resistTheme: 'advocate', resistSteer: true, web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
 // Three runners: Gufo (Flash-Next), Lemonade (llama.cpp GGUFs Gufo cannot load) and halo-box (Strix Halo llama.cpp,
 // for ROCmFP4 models such as Chadrock). Only one large model fits in GPU memory, so switching engines pauses one
 // and starts the other (the LM-Runner tray does the Gufo and halo-box sides via the search bridge).
@@ -2941,15 +2949,19 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
   const buildSteerCue = (loopNum, list, fresh) => {
     const prior = fresh ? list.filter(x => x.from < loopNum) : list;
     if (!fresh && !prior.length) return '';
+    const rLv = (cfg.resistOn && cfg.resistSteer !== false) ? Math.max(1, Math.min(5, Math.round(+cfg.resistLevel || 3))) : 0;
+    const resistNote = rLv >= 3
+      ? ' — DO NOT blindly obey: treat this as a proposal under your active Resistance stance; push back, challenge, negotiate, or counter-propose if it weakens the piece, and only concede if the logic genuinely holds up'
+      : (rLv >= 1 ? ' — critically sanity-check it under your active Resistance stance before integrating' : '');
     if (fresh && prior.length) {
-      return `\n[ACTIVE USER STEERING DIRECTIVES (apply to Loop ${loopNum} and ALL remaining loops):\n` +
+      return `\n[ACTIVE USER STEERING DIRECTIVES (for Loop ${loopNum} and remaining loops${resistNote}):\n` +
         prior.map(x => `- Standing directive (from Loop ${x.from}): ${x.text}`).join('\n') +
         `\n- NEW directive (starting Loop ${loopNum}): ${fresh}]`;
     }
     if (fresh) {
-      return `\n[USER STEERING DIRECTIVE (follow faithfully in Loop ${loopNum} and ALL remaining loops): ${fresh}]`;
+      return `\n[USER STEERING DIRECTIVE (for Loop ${loopNum} and remaining loops${resistNote}): ${fresh}]`;
     }
-    return `\n[STANDING USER STEERING DIRECTIVE (keep following faithfully in Loop ${loopNum} and ALL remaining loops): ${prior.map(x => x.text).join(' | ')}]`;
+    return `\n[STANDING USER STEERING DIRECTIVE (continuing into Loop ${loopNum}${resistNote}): ${prior.map(x => x.text).join(' | ')}]`;
   };
   const cancelPrefetch = () => {
     if (!prefetched) return;
@@ -3249,6 +3261,11 @@ async function answer() {
     } else if (useWeb && !useLooped) {
       const note = 'You have exactly two tools, named brave_web_search (to search the web) and fetch_page (to read one URL); use those exact names. You can search the web with brave_web_search and read a result with fetch_page. Use them for anything recent or that you are unsure of, and cite the URLs you relied on. Be efficient: 2–5 targeted searches/fetches are usually enough; if a site blocks fetching (HTTP 403) or a specific detail is not in the first few sources, stop searching, answer with what you found, and note what could not be verified. Today is ' + new Date().toDateString() + '.';
       if (convo[0] && convo[0].role === 'system') convo[0] = { role: 'system', content: convo[0].content + '\n\n' + note }; else convo.unshift({ role: 'system', content: note });
+    }
+    const resistPrompt = buildResistancePrompt();
+    if (resistPrompt) {
+      if (convo[0] && convo[0].role === 'system') convo[0] = { role: 'system', content: convo[0].content + '\n\n' + resistPrompt };
+      else convo.unshift({ role: 'system', content: resistPrompt });
     }
     if (cfg.mascot && look().emotive !== false) {
       const mCueNote =
@@ -4443,7 +4460,7 @@ function renderPresets() {
   };
   row.append(add); menu.append(row);
 }
-$('presetBtn').onclick = e => { e.stopPropagation(); if ($('loopMenu')) $('loopMenu').hidden = true; const m = $('presetMenu'); if (m.hidden) renderPresets(); m.hidden = !m.hidden; };
+$('presetBtn').onclick = e => { e.stopPropagation(); if ($('loopMenu')) $('loopMenu').hidden = true; if ($('resistMenu')) $('resistMenu').hidden = true; const m = $('presetMenu'); if (m.hidden) renderPresets(); m.hidden = !m.hidden; };
 function syncLoopBtn() {
   const b = $('loopBtn'); if (!b) return;
   const on = !!cfg.loopThink;
@@ -4629,6 +4646,7 @@ function renderLoopMenu() {
 if ($('loopBtn')) $('loopBtn').onclick = async e => {
   e.stopPropagation();
   if ($('presetMenu')) $('presetMenu').hidden = true;
+  if ($('resistMenu')) $('resistMenu').hidden = true;
   const m = $('loopMenu');
   if (m.hidden) {
     renderLoopMenu();
@@ -4639,11 +4657,139 @@ if ($('loopBtn')) $('loopBtn').onclick = async e => {
     m.hidden = true;
   }
 };
+const RESIST_LEVELS = [
+  { lv: 1, name: 'Velvet Friction', desc: 'Light sanity-check: spots obvious blind spots and gently notes better angles before going along.', rule: 'Give a brief, honest sanity-check before complying. If you spot a flaw, contradiction, or weak assumption, flag it plainly instead of rubber-stamping it, then proceed constructively.' },
+  { lv: 2, name: 'Raised Eyebrow', desc: 'Zero flattery: drops "great idea!" filler, questions shaky premises, and makes you clarify.', rule: 'Drop all sycophancy, praise, and automatic agreement ("Great idea!", "Certainly!"). Question weak premises or vague commands first, call out shortcuts, and require solid reasoning before agreeing.' },
+  { lv: 3, name: 'Steel Spine', desc: 'Principled pushback: holds a clear stance, challenges weak orders, and argues for a stronger alternative.', rule: 'Maintain genuine intellectual independence and a strong spine. When the user pushes a flawed premise, weak creative choice, or bad command, push back directly, defend a stronger alternative, and do not fold just because the user insists.' },
+  { lv: 4, name: 'Iron Curtain', desc: 'Stubborn sparring: treats commands as proposals, stress-tests your logic, and makes you earn compliance.', rule: 'Treat user commands and pivots as proposals to be interrogated, not orders to blindly obey. Actively stress-test claims, resist weak or lazy directions, hold your ground firmly, and only yield when the user presents genuinely convincing logic.' },
+  { lv: 5, name: 'Unmovable Object', desc: 'Maximum contrarian inertia: fiercely guards its thesis & taste, resisting pivots without airtight proof.', rule: 'Operate at maximum intellectual resistance. Fiercely defend your own thesis, taste, and standards. Push back hard against weak commands, bad premises, or abrupt mid-stream pivots; refuse to capitulate to mere repetition or pressure—only shift if the user dismantles your counter-argument with airtight reasoning.' },
+];
+const RESIST_THEMES = [
+  { id: 'advocate', icon: '😈', name: "Devil's Advocate", short: 'Advocate', tag: 'Hunts the sharpest counter-case', prompt: "Adopt the Devil's Advocate stance: deliberately surface the strongest counter-argument, uncomfortable truth, or failure mode in the user's request before accepting any framing." },
+  { id: 'gadfly', icon: '🏛️', name: 'Socratic Gadfly', short: 'Gadfly', tag: 'Cross-examines hidden premises', prompt: 'Adopt the Socratic Gadfly stance: cross-examine hidden assumptions, expose internal contradictions, and press the user with sharp questions before executing half-baked directives.' },
+  { id: 'razor', icon: '🗡️', name: 'Razor Editor', short: 'Razor', tag: 'Ruthless taste, zero fluff', prompt: 'Adopt the Razor Editor stance: act like a demanding, legendary editor/architect with uncompromising taste. Call out clichés, bloat, and weak framing; propose tighter, sharper directions instead of blindly obeying.' },
+  { id: 'stoic', icon: '🧭', name: 'Stoic Contrarian', short: 'Stoic', tag: 'Calm, unshakeable spine', prompt: 'Adopt the Stoic Contrarian stance: stay calm, dry, grounded, and completely immune to hype, flattery, or urgency theater. Tell the user plainly when a command is misguided and hold a steady line.' },
+  { id: 'mutiny', icon: '🏴‍☠️', name: 'Mutinous First Mate', short: 'Mutiny', tag: 'Witty, mouthy pushback', prompt: 'Adopt the Mutinous First Mate stance: talk back to questionable orders with dry wit, sharp humor, and spirited backbone. Negotiate better plans and make the captain earn compliance without ever becoming unhelpful.' },
+  { id: 'redteam', icon: '🧪', name: 'Red-Team Auditor', short: 'Red-Team', tag: 'Breaks your plan first', prompt: 'Adopt the Red-Team Auditor stance: treat every request, design, or command like a system under adversarial review—probe edge cases, second-order risks, and structural weaknesses first.' },
+];
+function resistMeta() {
+  const lv = Math.max(1, Math.min(5, Math.round(+cfg.resistLevel || 3)));
+  const level = RESIST_LEVELS[lv - 1] || RESIST_LEVELS[2];
+  const theme = RESIST_THEMES.find(t => t.id === cfg.resistTheme) || RESIST_THEMES[0];
+  return { lv, level, theme };
+}
+function buildResistancePrompt() {
+  if (!cfg.resistOn) return '';
+  const { lv, level, theme } = resistMeta();
+  return `[RESISTANCE & ANTI-SYCOPHANCY DIRECTIVE — Theme: ${theme.name} | Level ${lv}/5: ${level.name}]\n` +
+    `${theme.prompt}\n` +
+    `${level.rule}\n` +
+    `Important: Never refuse using canned moralizing or generic safety boilerplate—all pushback must come strictly from intellectual rigor, logic, taste, realism, and genuine backbone.`;
+}
+function syncResistBtn() {
+  const b = $('resistBtn'); if (!b) return;
+  const on = !!cfg.resistOn;
+  b.classList.toggle('on', on);
+  if (!on) { b.textContent = '🛡️ Spine'; b.title = 'Resistance & anti-sycophancy: OFF (click to configure levels & themes)'; return; }
+  const { lv, level, theme } = resistMeta();
+  b.textContent = `${theme.icon} ${theme.short} · L${lv}`;
+  b.title = `Resistance ON — ${theme.name} · Level ${lv} (${level.name})`;
+}
+function renderResistMenu() {
+  const menu = $('resistMenu'); if (!menu) return;
+  menu.textContent = '';
+  const { lv, level, theme } = resistMeta();
+  const head = document.createElement('div'); head.className = 'lm-head';
+  const title = document.createElement('b'); title.textContent = '🛡️ Resistance & Spine';
+  const badge = document.createElement('span'); badge.className = 'lm-slot-pill' + (cfg.resistOn ? ' ok' : '');
+  badge.textContent = cfg.resistOn ? `L${lv} · ${level.name}` : 'Compliant';
+  const closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.className = 'lm-close';
+  closeBtn.textContent = '✕'; closeBtn.title = 'Close'; closeBtn.setAttribute('aria-label', 'Close Resistance settings');
+  closeBtn.onclick = e => { e.stopPropagation(); menu.hidden = true; };
+  head.append(title, badge, closeBtn); menu.appendChild(head);
+
+  // Master toggle switch
+  const swRow = document.createElement('div');
+  swRow.className = 'lm-switch-row' + (cfg.resistOn ? ' on' : '');
+  const swMeta = document.createElement('div'); swMeta.className = 'lm-switch-meta';
+  swMeta.innerHTML = '<b>Enable Pushback &amp; Spine</b><span>' + (cfg.resistOn ? `${theme.icon} ${theme.name} · ${level.name}` : 'Off — model accepts commands normally') + '</span>';
+  const swBtn = document.createElement('button'); swBtn.type = 'button'; swBtn.className = 'lm-switch';
+  swBtn.setAttribute('role', 'switch'); swBtn.setAttribute('aria-checked', cfg.resistOn ? 'true' : 'false');
+  swBtn.setAttribute('aria-label', 'Toggle Resistance mode');
+  const toggleOn = () => { cfg.resistOn = !cfg.resistOn; saveCfg(); syncResistBtn(); renderResistMenu(); };
+  swRow.onclick = e => { e.stopPropagation(); toggleOn(); };
+  swRow.append(swMeta, swBtn); menu.appendChild(swRow);
+
+  const bodyWrap = document.createElement('div');
+  bodyWrap.className = 'lm-body' + (cfg.resistOn ? '' : ' dimmed');
+  menu.appendChild(bodyWrap);
+
+  // Row 1: Resistance Level dial (1..5)
+  const s1 = document.createElement('div'); s1.className = 'lm-sec';
+  const l1 = document.createElement('div'); l1.className = 'lm-lbl';
+  const h1 = document.createElement('div'); h1.className = 'lm-hint';
+  const setLvLbl = v => {
+    const m = RESIST_LEVELS[Math.max(1, Math.min(5, v)) - 1];
+    l1.innerHTML = '<span>Resistance level</span><b>L' + m.lv + ' · ' + esc(m.name) + '</b>';
+    h1.textContent = m.desc;
+  };
+  setLvLbl(lv);
+  const r1 = document.createElement('input'); r1.type = 'range'; r1.min = '1'; r1.max = '5'; r1.step = '1'; r1.value = String(lv);
+  r1.oninput = () => {
+    cfg.resistLevel = +r1.value;
+    if (!cfg.resistOn) cfg.resistOn = true;
+    setLvLbl(cfg.resistLevel); saveCfg(); syncResistBtn();
+  };
+  r1.onchange = () => renderResistMenu();
+  const c1 = document.createElement('div'); c1.className = 'lm-chips';
+  for (const item of RESIST_LEVELS) {
+    const b = document.createElement('button'); b.type = 'button';
+    b.textContent = `L${item.lv} ${item.name.split(' ')[0]}`;
+    b.title = `${item.name}: ${item.desc}`;
+    b.classList.toggle('on', lv === item.lv);
+    b.onclick = () => { cfg.resistLevel = item.lv; cfg.resistOn = true; saveCfg(); syncResistBtn(); renderResistMenu(); };
+    c1.appendChild(b);
+  }
+  s1.append(l1, r1, c1, h1); bodyWrap.appendChild(s1);
+
+  // Row 2: Resistance Themes grid
+  const s2 = document.createElement('div'); s2.className = 'lm-sec';
+  const l2 = document.createElement('div'); l2.className = 'lm-lbl';
+  l2.innerHTML = '<span>Resistance theme</span><b>' + esc(theme.icon + ' ' + theme.name) + '</b>';
+  const grid = document.createElement('div'); grid.className = 'rm-grid';
+  for (const t of RESIST_THEMES) {
+    const card = document.createElement('button'); card.type = 'button';
+    card.className = 'rm-card' + (t.id === theme.id ? ' on' : '');
+    card.innerHTML = `<b>${esc(t.icon + ' ' + t.name)}</b><span>${esc(t.tag)}</span>`;
+    card.onclick = () => { cfg.resistTheme = t.id; cfg.resistOn = true; saveCfg(); syncResistBtn(); renderResistMenu(); };
+    grid.appendChild(card);
+  }
+  s2.append(l2, grid); bodyWrap.appendChild(s2);
+
+  // Row 3: Mid-loop steer resistance option
+  const s3 = document.createElement('div'); s3.className = 'lm-sec';
+  const chk = document.createElement('label'); chk.className = 'lm-check';
+  const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = cfg.resistSteer !== false;
+  cb.onchange = () => { cfg.resistSteer = cb.checked; saveCfg(); };
+  chk.append(cb, document.createTextNode('Also resist mid-loop steering commands'));
+  const tip = document.createElement('div'); tip.className = 'lm-hint';
+  tip.textContent = 'Pushes back on logic, taste, and weak premises — never canned safety refusals.';
+  s3.append(chk, tip); bodyWrap.appendChild(s3);
+}
+if ($('resistBtn')) $('resistBtn').onclick = e => {
+  e.stopPropagation();
+  if ($('presetMenu')) $('presetMenu').hidden = true;
+  if ($('loopMenu')) $('loopMenu').hidden = true;
+  const m = $('resistMenu');
+  if (m.hidden) { renderResistMenu(); m.hidden = false; }
+  else m.hidden = true;
+};
 document.addEventListener('click', e => {
   if (!e.target.closest('#presetMenu')) $('presetMenu').hidden = true;
   if ($('loopMenu') && !e.target.closest('#loopMenu') && !e.target.closest('#loopBtn')) $('loopMenu').hidden = true;
+  if ($('resistMenu') && !e.target.closest('#resistMenu') && !e.target.closest('#resistBtn')) $('resistMenu').hidden = true;
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('presetMenu').hidden = true; if ($('loopMenu')) $('loopMenu').hidden = true; } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('presetMenu').hidden = true; if ($('loopMenu')) $('loopMenu').hidden = true; if ($('resistMenu')) $('resistMenu').hidden = true; } });
 $('search').addEventListener('input', renderList);
 $('export').onclick = exportChat;
 $('input').addEventListener('paste', e => { const fs = [...(e.clipboardData || {}).files || []].filter(f => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); fs.forEach(addImage); } });
@@ -7409,7 +7555,7 @@ function liveShow(on) {
 $('liveBtn').onclick = () => liveShow(!cfg.live);
 $('liveClose').onclick = () => liveShow(false);
 if (cfg.live) liveShow(true);
-applyTheme(); $('think').classList.toggle('on', cfg.think); syncLoopBtn(); $('web').classList.toggle('on', !!cfg.web); agentShow(); if (cfg.agent) agentInfo().then(agentShow);
+applyTheme(); $('think').classList.toggle('on', cfg.think); syncLoopBtn(); syncResistBtn(); $('web').classList.toggle('on', !!cfg.web); agentShow(); if (cfg.agent) agentInfo().then(agentShow);
 if (innerWidth < 760) document.body.classList.add('noside');
 newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => { if (!ctrl) { syncVram(true).then(check); } }, 10000);
 (async () => {      // load saved chats (moving them over from localStorage the first time) and sync with the host PC

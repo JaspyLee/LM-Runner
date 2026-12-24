@@ -175,6 +175,7 @@ if ($Model -eq 'qwen4') {
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$q4\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
+    # Note: Gufo's Qwen3.8/Qwen4 loader currently rejects 2048-dim mmproj ("vision sidecar does not match the Qwen3.8 model"); use Halo-Box for Qwen4 vision.
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions $q4Sessions --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen4heretic') {
     $qh = "$root\gufo-models\qwen4-35b-heretic"
@@ -182,6 +183,7 @@ if ($Model -eq 'qwen4') {
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$qh\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
+    # Note: Gufo's Qwen3.8/Qwen4 loader currently rejects 2048-dim mmproj ("vision sidecar does not match the Qwen3.8 model"); use Halo-Box for Qwen4 vision.
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions $q4Sessions --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen36heretic') {
     $q36 = "$root\gufo-models\qwen36-35b-heretic"

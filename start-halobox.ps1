@@ -41,6 +41,9 @@ if ($isMuseGlimmer -and -not $Mmproj) {
     $mtmdPath = "$root\vulkan\mtmd.dll"
     $mtmdSupports15 = (Test-Path $mtmdPath) -and ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($mtmdPath)).Contains('muse-glimmer-1.5'))
     if ($mtmdSupports15 -and (Test-Path $autoMm)) { $Mmproj = $autoMm }
+} elseif ($isQwen4 -and -not $Mmproj) {
+    $autoMm = if (Test-Path "$root\models\mmproj-Qwen4-35B-A3B-BF16.gguf") { "$root\models\mmproj-Qwen4-35B-A3B-BF16.gguf" } else { "D:\LocalAI\gufo-models\qwen4-35b-heretic\vision\mmproj-BF16.gguf" }
+    if (Test-Path $autoMm) { $Mmproj = $autoMm }
 }
 if ($Mode -eq 'mtp' -and -not $Draft -and -not $head.Contains('nextn_predict_layers')) { $Mode = 'ngram' }
 if ($Mode -in 'dflash', 'dflash2' -and -not $Draft) { $Mode = 'ngram' }
@@ -49,7 +52,7 @@ if ($Mode -in 'dflash', 'dflash2' -and -not $Draft) { $Mode = 'ngram' }
 if (-not $PSBoundParameters.ContainsKey('Context') -and ($isFlashNext -or $isMuseGlimmer -or (-not $isQwen4 -and -not $head.Contains('.ssm.')))) { $Context = 131072 }
 $kvType = if ($isFlashNext) { 'q8_0' } else { 'f16' }
 $hbParallel = if ($isFlashNext) { 1 } else { 2 }
-$reasonArgs = if ($isMuseGlimmer) { @('--reasoning', 'auto', '--reasoning-format', 'auto', '--reasoning-effort', 'low') } else { @('--reasoning', 'off', '--reasoning-format', 'deepseek', '--reasoning-budget', '0') }
+$reasonArgs = if ($isMuseGlimmer) { @('--reasoning', 'auto', '--reasoning-format', 'auto', '--reasoning-effort', 'low') } elseif ($isQwen4) { @('--reasoning', 'auto', '--reasoning-format', 'deepseek') } else { @('--reasoning', 'off', '--reasoning-format', 'deepseek', '--reasoning-budget', '0') }
 $a = @('-m', "`"$path`"", '--alias', $alias, '--host', '127.0.0.1', '--port', $Port, '--jinja', '-c', $Context) + $reasonArgs + @(
        '--no-context-shift',
        '-ngl', '999', '-fa', 'on', '-sm', 'none', '-b', '2048', '-ub', '512', '-dev', 'Vulkan0', '-t', '16', '-tb', '32',
@@ -58,6 +61,7 @@ if ($isFlashNext) { $a += @('-lm', 'mmap', '--lazy-mode', 'on') }
 if ($Mmproj -and (Test-Path $Mmproj)) {
     $a += @('--mmproj', "`"$Mmproj`"")
     if ($isMuseGlimmer) { $a += @('--image-max-tokens', '4096') }
+    elseif ($isQwen4) { $a += @('--image-min-tokens', '1024') }
 } else {
     $a += @('--no-mmproj')
 }

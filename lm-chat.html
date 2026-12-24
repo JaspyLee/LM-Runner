@@ -393,27 +393,49 @@ details.think.beat-think .beat-think-txt { white-space: pre-wrap; margin-top: 7p
 .beat-prose > :first-child { margin-top: 0; }
 .beat-prose > :last-child { margin-bottom: 0; }
 .msg.beats-clean details.think.beat-think { display: none; }
-.steer-slot { margin-top: 10px; }
+.steer-slot { display: none; }
 .steer-slot[hidden] { display: none; }
-.steer-bar { display: flex; flex-direction: column; gap: 7px; padding: 9px 11px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); font-size: 12.5px; }
-.steer-bar.paused { border-color: var(--accent); box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 14%, transparent); }
-.steer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.steer-head b { font-size: 12px; color: var(--text); }
-.steer-head span { font-size: 11.5px; color: var(--muted); }
+#loopDock { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 9px 12px 8px; border-radius: 16px 16px 0 0; border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line)); border-bottom: 1px dashed color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); box-shadow: 0 -2px 18px color-mix(in srgb, var(--accent) 8%, transparent); font-size: 12.5px; }
+#loopDock[hidden] { display: none; }
+:root[data-theme="cyber"] #loopDock { background: linear-gradient(180deg, rgba(25, 230, 255, .10), rgba(12, 15, 24, .96)); border-color: rgba(25, 230, 255, .42); box-shadow: 0 0 20px rgba(25, 230, 255, .10); }
+:root[data-theme="amber"] #loopDock { background: linear-gradient(180deg, rgba(232, 145, 58, .12), rgba(20, 13, 8, .96)); border-color: rgba(232, 145, 58, .45); box-shadow: 0 0 20px rgba(232, 145, 58, .10); }
+#composer.loop-active #box { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; border-color: color-mix(in srgb, var(--accent) 44%, var(--line)); }
+#composer.loop-paused #loopDock, #composer.loop-paused #box { border-color: var(--accent); }
+#composer.loop-paused #loopDock { box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 18%, transparent); }
+.ld-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ld-title { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 220px; flex-wrap: wrap; }
+.ld-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: ldPulse 1.3s ease-in-out infinite; }
+#composer.loop-paused .ld-dot { animation: none; background: #f3b060; box-shadow: 0 0 8px #f3b060; }
+@keyframes ldPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.82); } }
+.ld-title b { font-size: 12px; color: var(--text); white-space: nowrap; }
+.ld-status { font-size: 11.5px; color: var(--muted); }
+.ld-steps { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ld-step { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; border: 1px solid var(--line); background: var(--bg); color: var(--muted); }
+.ld-step.done { border-color: color-mix(in srgb, #3fae6a 50%, var(--line)); background: color-mix(in srgb, #3fae6a 14%, var(--bg)); color: #3fae6a; }
+.ld-step.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--text); }
+.ld-step.prefetch { border-color: color-mix(in srgb, #19e6ff 55%, var(--line)); background: color-mix(in srgb, #19e6ff 12%, var(--bg)); color: #19e6ff; }
+:root[data-theme="amber"] .ld-step.prefetch { border-color: color-mix(in srgb, #f3b060 55%, var(--line)); background: color-mix(in srgb, #f3b060 12%, var(--bg)); color: #f3b060; }
+.ld-step.paused { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
 .steer-split { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .steer-split .sbar { flex: 1; height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; display: flex; }
 .steer-split .sbar i { display: block; height: 100%; background: var(--accent); transition: width .2s ease; }
 .lm-slot-pill { font-size: 10.5px; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
 .lm-slot-pill.ok { color: #3fae6a; border-color: color-mix(in srgb, #3fae6a 45%, var(--line)); }
-.steer-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.steer-row input { flex: 1 1 180px; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; font: inherit; font-size: 13px; }
-.steer-row input:focus { outline: none; border-color: var(--accent); }
-.steer-row button { flex: none; padding: 6px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.steer-row button:hover { border-color: var(--accent); color: var(--accent); }
-.steer-row button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
-.steer-queued { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent); color: var(--text); font-size: 11.5px; align-self: flex-start; }
+.ld-ctrl { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.ld-cue { font-size: 11.5px; color: var(--muted); }
+.ld-btns { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.ld-btns button { flex: none; padding: 4px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.ld-btns button:hover { border-color: var(--accent); color: var(--accent); }
+.ld-btns button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+.ld-btns button.armed { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel)); color: var(--text); }
+.steer-queued { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent); color: var(--text); font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .steer-queued button { padding: 0 4px; color: var(--muted); font-size: 12px; }
 .steer-queued button:hover { color: var(--danger); }
+@media (max-width: 720px) {
+  #loopDock { padding: 7px 10px 7px; gap: 5px; }
+  .ld-btns button { padding: 4px 8px; font-size: 11px; }
+  .ld-step { padding: 1px 6px; font-size: 10.5px; }
+}
 #loopMenu { position: absolute; bottom: 46px; left: 12px; z-index: 20; width: min(356px, calc(100vw - 24px)); max-height: min(74dvh, 480px); overflow-y: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 11px 12px 12px; }
 :root[data-theme="cyber"] #loopMenu { background: #0c0f18; border-color: rgba(25, 230, 255, .26); box-shadow: 0 0 24px rgba(25, 230, 255, .10), 0 14px 36px rgba(0,0,0,.65); }
 :root[data-theme="amber"] #loopMenu { background: #150e09; border-color: rgba(232, 145, 58, .28); box-shadow: 0 0 24px rgba(232, 145, 58, .10), 0 14px 36px rgba(0,0,0,.65); }
@@ -922,6 +944,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
   <div id="scroll"><div id="msgs"></div></div>
   <div id="composer">
     <div id="nudge" hidden><span></span><button class="go">Compact…</button><button class="no" title="Don't remind me again in this chat">Not now</button></div>
+    <div id="loopDock" hidden></div>
     <div id="box">
       <div id="cmdMenu" hidden></div>
       <div id="presetMenu" hidden></div>
@@ -2519,43 +2542,154 @@ async function activeRunnerSlots(force) {
   } catch { }
   return runnerSlotsCache.engine === key ? runnerSlotsCache.slots : 1;
 }
+let activeLoopSteer = null;
+const DEFAULT_INPUT_PH = $('input') ? $('input').placeholder : '';
+function syncLoopDockInputState() {
+  const dock = $('loopDock');
+  if (!dock || dock.hidden || !activeLoopSteer) return;
+  const goBtn = dock.querySelector('.ld-go');
+  if (!goBtn) return;
+  const hasTxt = $('input').value.trim() !== '';
+  goBtn.classList.toggle('primary', activeLoopSteer.mode === 'pause' || hasTxt);
+}
+function submitComposerSteer(kind) {
+  const st = activeLoopSteer;
+  if (!st) return false;
+  const inp = $('input');
+  const val = inp.value.trim();
+  if (kind === 'go') {
+    if (st.mode === 'live' && (st.loopN >= st.total || !val)) return false;
+    inp.value = ''; grow();
+    if (st.onGo) st.onGo(val);
+    return true;
+  }
+  if (kind === 'wrap') {
+    inp.value = ''; grow();
+    if (st.onWrap) st.onWrap(val);
+    return true;
+  }
+  if (kind === 'final') {
+    inp.value = ''; grow();
+    if (st.onFinal) st.onFinal(val);
+    return true;
+  }
+  return false;
+}
+function describeLoopDock(m, st) {
+  const beats = Array.isArray(m && m.beats) ? m.beats : [];
+  const curBeat = beats.find(x => x.n === st.loopN);
+  const nextBeat = beats.find(x => x.n === st.loopN + 1);
+  const steps = [];
+  for (let i = 1; i <= st.total; i++) {
+    const b = beats.find(x => x.n === i);
+    let cls = 'pending', badge = String(i), tip = `Loop ${i}: pending`;
+    if (b && b.phase === 'done') { cls = 'done'; badge = `✓${i}`; tip = `Loop ${i}: complete`; }
+    else if (st.mode === 'pause' && i === st.loopN) {
+      cls = 'paused'; badge = `${i} ⏸`;
+      tip = (b && b.phase === 'ready') ? `Loop ${i}: paused (Slot 2 thought ready)` : `Loop ${i}: paused for steering`;
+    } else if (i === st.loopN) {
+      cls = 'active';
+      const ph = (b && b.phase) || 'thinking';
+      badge = ph === 'writing' ? `${i} ✎` : `${i} 💭`;
+      tip = `Loop ${i}: ${ph === 'writing' ? 'writing prose' : 'thinking'}`;
+    } else if (b && b.parallel && (b.phase === 'thinking' || b.phase === 'ready')) {
+      cls = 'prefetch';
+      badge = b.phase === 'ready' ? `${i} ⚡✓` : `${i} ⚡`;
+      tip = `Loop ${i}: Slot 2 ${b.phase === 'ready' ? 'thought ready' : 'thinking ahead'}`;
+    }
+    steps.push({ i, cls, badge, tip });
+  }
+  let status = '';
+  if (st.mode === 'pause') {
+    const readyBeat = beats.find(x => x.n === st.loopN && x.phase === 'ready');
+    status = readyBeat
+      ? `Loop ${st.loopN - 1} done · Slot 2 thought for Loop ${st.loopN} ready`
+      : `Loop ${st.loopN - 1} done · waiting for direction on Loop ${st.loopN}`;
+  } else {
+    const curPh = (curBeat && curBeat.phase) || 'thinking';
+    const isLast = st.loopN >= st.total;
+    const s1 = curPh === 'writing'
+      ? (isLast ? `Slot 1: Writing final loop` : `Slot 1: Writing Loop ${st.loopN}`)
+      : `Slot 1: Thinking Loop ${st.loopN}`;
+    if (st.parallel && !isLast) {
+      const s2 = nextBeat && nextBeat.parallel
+        ? (nextBeat.phase === 'ready' ? `Slot 2: Loop ${nextBeat.n} ready ✓` : `Slot 2: Thinking Loop ${nextBeat.n}`)
+        : (curPh === 'writing' ? `Slot 2: Queuing Loop ${st.loopN + 1}` : `Slot 2: Standby`);
+      status = `${s1} · ${s2}`;
+    } else {
+      status = curPh === 'writing'
+        ? (isLast ? `Writing final loop…` : `Writing Loop ${st.loopN}…`)
+        : `Thinking Loop ${st.loopN}…`;
+    }
+  }
+  return { status, steps };
+}
 function syncSteerBar(el, m) {
-  const slot = el && el.querySelector('.steer-slot');
-  if (!slot) return;
-  const st = m._steer;
-  if (!st) { slot.hidden = true; slot.textContent = ''; slot._lastKey = ''; return; }
-  // Fast in-place update for live split gauge without rebuilding the input bar
-  const splitEl = slot.querySelector('.steer-split');
+  // Hide any legacy inline message steer-slot; looping controls now bolt onto the top of the composer
+  const legacySlot = el && el.querySelector('.steer-slot');
+  if (legacySlot) { legacySlot.hidden = true; legacySlot.textContent = ''; legacySlot._lastKey = ''; }
+  const dock = $('loopDock'), comp = $('composer'), inp = $('input');
+  if (!dock || !comp || !inp) return;
+  const st = m && m._steer;
+  if (!st) {
+    activeLoopSteer = null;
+    dock.hidden = true;
+    dock.textContent = '';
+    dock._lastKey = '';
+    comp.classList.remove('loop-active', 'loop-paused');
+    if (DEFAULT_INPUT_PH && inp.placeholder !== DEFAULT_INPUT_PH) inp.placeholder = DEFAULT_INPUT_PH;
+    return;
+  }
+  const prevMode = activeLoopSteer ? activeLoopSteer.mode : '';
+  activeLoopSteer = st;
+  comp.classList.add('loop-active');
+  comp.classList.toggle('loop-paused', st.mode === 'pause');
+  const targetPh = st.mode === 'pause'
+    ? `Steer Loop ${st.loopN} of ${st.total}…  (Enter to continue, leave blank for natural flow)`
+    : (st.loopN < st.total
+      ? `Steer Loop ${st.loopN + 1} of ${st.total} while streaming…  (Enter to queue steer)`
+      : `Final loop (${st.loopN} of ${st.total}) streaming…`);
+  if (inp.placeholder !== targetPh) inp.placeholder = targetPh;
+
+  const { status, steps } = describeLoopDock(m, st);
+  // Fast in-place update for live split gauge + status text without rebuilding buttons
+  const splitEl = dock.querySelector('.steer-split');
   if (splitEl && st.splitInfo) {
     const th = st.splitInfo.thinkTok || 0, pr = st.splitInfo.proseTok || 0, tot = Math.max(1, th + pr);
-    const pct = Math.round((th / tot) * 100);
+    const pct = (th + pr) ? Math.round((th / tot) * 100) : (st.splitInfo.target || 50);
     const l = splitEl.querySelector('.sp-l'), r = splitEl.querySelector('.sp-r'), bar = splitEl.querySelector('.sbar i');
     if (l) l.textContent = `Thought ${pct}% (${th}t)`;
     if (r) r.textContent = `Prose ${100 - pct}% (${pr}t)`;
     if (bar) bar.style.width = pct + '%';
   }
-  const key = `${st.mode}|${st.loopN}|${st.total}|${st.parallel ? 1 : 0}|${st.queued || ''}|${st.wrapNext ? 1 : 0}`;
-  if (slot._lastKey === key) return;
-  const prevInp = slot.querySelector('input');
-  const prevVal = prevInp ? prevInp.value : '';
-  const hadFocus = prevInp && document.activeElement === prevInp;
-  slot._lastKey = key;
-  slot.hidden = false;
-  slot.textContent = '';
-  const bar = document.createElement('div');
-  bar.className = 'steer-bar' + (st.mode === 'pause' ? ' paused' : '');
-  const head = document.createElement('div'); head.className = 'steer-head';
+  const stepSig = steps.map(s => s.badge).join(',');
+  const key = `${st.mode}|${st.loopN}|${st.total}|${st.parallel ? 1 : 0}|${st.queued || ''}|${st.wrapNext ? 1 : 0}|${st.pauseAfter ? 1 : 0}|${status}|${stepSig}`;
+  if (dock._lastKey === key) { syncLoopDockInputState(); return; }
+  dock._lastKey = key;
+  dock.hidden = false;
+  dock.textContent = '';
+
+  const top = document.createElement('div'); top.className = 'ld-top';
+  const title = document.createElement('div'); title.className = 'ld-title';
+  const dot = document.createElement('span'); dot.className = 'ld-dot';
   const hb = document.createElement('b');
-  const hs = document.createElement('span');
-  if (st.mode === 'pause') {
-    hb.textContent = `Loop ${st.loopN - 1} complete — steer Loop ${st.loopN} of ${st.total}?`;
-    hs.textContent = st.parallel ? '⚡ Next thought pre-computed on Slot 2 — Enter to write immediately' : 'Enter to continue (leave blank for natural flow)';
-  } else {
-    hb.textContent = (st.parallel ? '⚡ Parallel ' : '⟳ ') + `Loop ${st.loopN} of ${st.total}`;
-    hs.textContent = st.loopN < st.total ? (st.parallel ? `Slot 1 writing · Slot 2 thinking ahead` : `Queue a steer for Loop ${st.loopN + 1}`) : 'Final loop in progress';
+  hb.textContent = st.mode === 'pause'
+    ? `Paused · Loop ${st.loopN} of ${st.total}`
+    : (st.parallel ? '⚡ Parallel ' : '⟳ ') + `Loop ${st.loopN} of ${st.total}`;
+  const hs = document.createElement('span'); hs.className = 'ld-status'; hs.textContent = status;
+  title.append(dot, hb, hs);
+
+  const stepBox = document.createElement('div'); stepBox.className = 'ld-steps';
+  for (const s of steps) {
+    const sp = document.createElement('span');
+    sp.className = 'ld-step ' + s.cls;
+    sp.textContent = s.badge;
+    sp.title = s.tip;
+    stepBox.appendChild(sp);
   }
-  head.append(hb, hs);
-  bar.appendChild(head);
+  top.append(title, stepBox);
+  dock.appendChild(top);
+
   if (st.splitInfo) {
     const sp = document.createElement('div'); sp.className = 'steer-split';
     const th = st.splitInfo.thinkTok || 0, pr = st.splitInfo.proseTok || 0, tot = Math.max(1, th + pr);
@@ -2565,55 +2699,62 @@ function syncSteerBar(el, m) {
     const si = document.createElement('i'); si.style.width = pct + '%'; sb.appendChild(si);
     const sr = document.createElement('span'); sr.className = 'sp-r'; sr.textContent = `Prose ${100 - pct}% (${pr}t)`;
     sp.append(sl, sb, sr);
-    bar.appendChild(sp);
+    dock.appendChild(sp);
   }
+
+  const ctrlRow = document.createElement('div'); ctrlRow.className = 'ld-ctrl';
   if (st.mode === 'live' && (st.queued || st.wrapNext)) {
     const q = document.createElement('div'); q.className = 'steer-queued';
-    q.appendChild(document.createTextNode(st.wrapNext ? '🏁 Wrapping up on next loop' : `🎯 Queued for Loop ${st.loopN + 1}: "${st.queued}"`));
+    q.appendChild(document.createTextNode(st.wrapNext
+      ? (st.queued ? `🏁 Wrapping on Loop ${st.loopN + 1}: "${st.queued}"` : `🏁 Wrapping up on Loop ${st.loopN + 1}`)
+      : `🎯 Queued for Loop ${st.loopN + 1}: "${st.queued}"`));
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.title = 'Clear queued steer';
     x.onclick = () => { if (st.onClear) st.onClear(); };
     q.appendChild(x);
-    bar.appendChild(q);
+    ctrlRow.appendChild(q);
+  } else {
+    const cue = document.createElement('span'); cue.className = 'ld-cue';
+    cue.textContent = st.mode === 'pause'
+      ? '🎯 Type steer below & press Enter — or Continue for natural flow'
+      : (st.loopN < st.total ? '🎯 Text box below steers next loop (Enter to queue)' : 'Final loop in progress');
+    ctrlRow.appendChild(cue);
   }
+
   if (st.mode === 'pause' || st.loopN < st.total) {
-    const row = document.createElement('div'); row.className = 'steer-row';
-    const inp = document.createElement('input'); inp.type = 'text';
-    inp.placeholder = st.mode === 'pause'
-      ? `Direction for Loop ${st.loopN} (e.g. "add an example", "shift tone", "go deeper")…`
-      : `Nudge Loop ${st.loopN + 1} while this streams…`;
-    inp.value = prevVal;
-    const go = document.createElement('button'); go.type = 'button'; go.className = st.mode === 'pause' ? 'primary' : '';
-    go.textContent = st.mode === 'pause' ? 'Continue →' : 'Queue steer';
-    const submit = () => {
-      const val = inp.value.trim();
-      inp.value = '';
-      if (st.onGo) st.onGo(val);
-    };
-    go.onclick = submit;
-    inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } };
-    row.append(inp, go);
+    const btns = document.createElement('div'); btns.className = 'ld-btns';
+    const go = document.createElement('button'); go.type = 'button';
+    go.className = 'ld-go' + (st.mode === 'pause' || inp.value.trim() ? ' primary' : '');
+    go.textContent = st.mode === 'pause' ? 'Continue →' : '🎯 Queue steer';
+    go.onclick = () => submitComposerSteer('go');
+    btns.appendChild(go);
     if (st.mode === 'pause') {
-      const fin = document.createElement('button'); fin.type = 'button'; fin.textContent = 'Final loop';
-      fin.title = 'Run one final concluding loop and finish';
-      fin.onclick = () => { const val = inp.value.trim(); inp.value = ''; if (st.onFinal) st.onFinal(val); };
-      const done = document.createElement('button'); done.type = 'button'; done.textContent = 'Done here';
+      const fin = document.createElement('button'); fin.type = 'button'; fin.textContent = '🏁 Final loop';
+      fin.title = 'Run one final concluding loop (using any steer typed below) and finish';
+      fin.onclick = () => submitComposerSteer('final');
+      const done = document.createElement('button'); done.type = 'button'; done.textContent = '✓ Done here';
       done.title = 'Keep everything written so far and finish now';
       done.onclick = () => { if (st.onDone) st.onDone(); };
-      row.append(fin, done);
-    } else if (!st.wrapNext) {
-      const wrap = document.createElement('button'); wrap.type = 'button'; wrap.textContent = 'Wrap next';
-      wrap.title = 'Tell the next loop to conclude cleanly';
-      wrap.onclick = () => { if (st.onWrap) st.onWrap(inp.value.trim()); inp.value = ''; };
-      const pause = document.createElement('button'); pause.type = 'button'; pause.textContent = '⏸ Pause after';
-      pause.title = 'Pause after this loop finishes so you can read and steer';
+      btns.append(fin, done);
+    } else {
+      if (!st.wrapNext) {
+        const wrap = document.createElement('button'); wrap.type = 'button'; wrap.textContent = '🏁 Wrap next';
+        wrap.title = 'Tell the next loop to conclude cleanly (with any steer typed below)';
+        wrap.onclick = () => submitComposerSteer('wrap');
+        btns.appendChild(wrap);
+      }
+      const pause = document.createElement('button'); pause.type = 'button';
+      pause.className = st.pauseAfter ? 'armed' : '';
+      pause.textContent = st.pauseAfter ? `⏸ Pausing after ${st.loopN} ✓` : '⏸ Pause after';
+      pause.title = st.pauseAfter ? 'Click to cancel pause after this loop' : 'Pause after this loop finishes so you can read and steer';
       pause.onclick = () => { if (st.onPauseNext) st.onPauseNext(); };
-      row.append(wrap, pause);
+      btns.appendChild(pause);
     }
-    bar.appendChild(row);
-    slot.appendChild(bar);
-    if (hadFocus || st.mode === 'pause') setTimeout(() => { try { inp.focus(); } catch { } }, 0);
-  } else {
-    slot.appendChild(bar);
+    ctrlRow.appendChild(btns);
+  }
+  dock.appendChild(ctrlRow);
+  syncLoopDockInputState();
+  if (st.mode === 'pause' && prevMode !== 'pause' && !matchMedia('(pointer: coarse)').matches) {
+    setTimeout(() => { try { inp.focus(); } catch { } }, 0);
   }
 }
 async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
@@ -2623,6 +2764,14 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
   const cm = considerMeta(considerPct);
   const depth = cfg.loopDepth || 'balanced';
   const paras = loopParasInfo(cfg.loopParas || '1-2');
+  // Bolt the loop dock onto the top of the composer immediately at t=0ms
+  m.beats = [];
+  m._steer = {
+    mode: 'live', loopN: 1, total: totalLoops, parallel: (cfg.loopMode || 'parallel') === 'parallel',
+    queued: '', wrapNext: false, pauseAfter: cfg.loopSteer === 'pause',
+    splitInfo: { thinkTok: 0, proseTok: 0, target: splitPct },
+  };
+  syncSteerBar(el, m);
   const slots = await activeRunnerSlots(false);
   const useParallel = (cfg.loopMode || 'parallel') === 'parallel' && slots >= 2;
   // Calibrate thought cap to match actual paragraph length so Slot 2 finishes inside Slot 1's prose window
@@ -2632,7 +2781,6 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
   const thinkCap = useParallel ? splitThinkCap : baseThinkCap;
   const autoStop = cfg.loopAutoStop !== false;
   let pauseMode = cfg.loopSteer === 'pause';
-  m.beats = [];
   m.loopCfg = { mode: useParallel ? 'parallel' : 'sequential', slots, count: totalLoops, consider: considerPct, split: splitPct, depth, paras: cfg.loopParas || '1-2', steer: cfg.loopSteer || 'live', autoStop };
 
   const loopSys =
@@ -2823,10 +2971,10 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
       const refreshLiveSteer = () => {
         m._steer = {
           mode: 'live', loopN: b, total: isFinal ? b : totalLoops, parallel: useParallel,
-          queued: queuedSteer, wrapNext, splitInfo: splitTotals(),
+          queued: queuedSteer, wrapNext, pauseAfter: pauseMode, splitInfo: splitTotals(),
           onGo: val => { if (val) { queuedSteer = val; refreshLiveSteer(); } },
           onWrap: val => { if (val) queuedSteer = val; wrapNext = true; refreshLiveSteer(); },
-          onPauseNext: () => { pauseMode = true; refreshLiveSteer(); },
+          onPauseNext: () => { pauseMode = !pauseMode; refreshLiveSteer(); },
           onClear: () => { queuedSteer = ''; wrapNext = false; refreshLiveSteer(); },
         };
         syncSteerBar(el, m);
@@ -2863,6 +3011,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         const nextBeat = { n: nextN, total: nextIsFinal ? nextN : totalLoops, phase: 'thinking', parallel: true, think: '', text: '', steer: pfSteer, considerPct, ms: 0, thinkTok: 0 };
         m.beats.push(nextBeat);
         onDirty();
+        syncSteerBar(el, m);
         const priorForNext = m.beats.filter(x => x.n <= b);
         const nextCarry = buildThoughtCarryover(priorForNext, considerPct);
         const pfDirective =
@@ -2898,6 +3047,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
           nextBeat.thinkTok = estTokCount(nextBeat.think);
           if (nextBeat.phase === 'thinking') nextBeat.phase = 'ready';
           onDirty();
+          syncSteerBar(el, m);
         }).catch(() => { });
         prefetched = { n: nextN, beat: nextBeat, promise: pfPromise, abort: pfAbort, steerUsed: pfSteer, wrapUsed: wrapNext };
       };
@@ -2910,6 +3060,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         beat.parallel = false;
         onDirty();
         launchParallelNext();
+        syncSteerBar(el, m);
         const rOpen = await streamBeatCall(loopConvo, {
           enableThinking: false,
           softThinkCap: 0,
@@ -2924,6 +3075,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         beat.phase = 'writing';
         onDirty();
         launchParallelNext();
+        syncSteerBar(el, m);
         const proseMsg =
           `[Your parallel thought for Loop ${b}:\n${beat.think}\n]${steerCue}\n` +
           `Now write ONLY Loop ${b}'s ${paras.label} polished paragraph(s) immediately based on that thought and the paragraphs already written above—continuing seamlessly with no repetition and no loop/beat labels.${finalCue}${doneCue}`;
@@ -4112,8 +4264,19 @@ async function refreshCtxBadge() {
 }
 if ($('ctxBadge')) $('ctxBadge').onclick = () => { $('input').value = '/memory'; send(); };
 function grow() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 240) + 'px'; if (!ctrl) $('send').disabled = !canSend(); }
-$('input').addEventListener('input', () => { grow(); updateCmdMenu(); });
+$('input').addEventListener('input', () => {
+  grow();
+  if (activeLoopSteer) { closeCmdMenu(); syncLoopDockInputState(); }
+  else updateCmdMenu();
+});
 $('input').addEventListener('keydown', e => {
+  if (activeLoopSteer) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      submitComposerSteer('go');
+    }
+    return;
+  }
   const m = $('cmdMenu');
   if (m && !m.hidden && cmdMenuItems.length) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

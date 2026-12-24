@@ -2671,9 +2671,24 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
     ctrl.signal.addEventListener('abort', onUserAbort, { once: true });
     let rawThink = '', rawText = '', cutThink = false, cutParas = false, usage = null, timings = null, fin = '';
     try {
-      const r = await fetch(chatURL(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: callAbort.signal });
+      const hasImg = messages.some(x => Array.isArray(x.content) && x.content.some(p => p && p.type === 'image_url'));
+      let r = await fetch(chatURL(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: callAbort.signal });
+      if (r.status === 502 || r.status === 503 || r.status === 504) {
+        const prevUrl = chatURL();
+        await check();
+        if (chatURL() !== prevUrl) {
+          body.model = model;
+          m.model = engineKey(); m.modelName = modelLabel(engineKey());
+          cur.model = m.model; cur.modelName = m.modelName;
+          r = await fetch(chatURL(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: callAbort.signal });
+        }
+      }
       if (r.status === 401 && IS_WEB) { location.replace('/'); return { rawThink, rawText, cutThink, cutParas, usage, timings, fin }; }
-      if (!r.ok) throw new Error('Server answered ' + r.status + ': ' + (await r.text()).slice(0, 300));
+      if (!r.ok) {
+        const errTxt = (await r.text()).slice(0, 300);
+        const visHint = (r.status === 400 && cfg.engine === 'gufo' && hasImg) ? ' — Gufo\'s Qwen4/Qwen3.6 build does not support vision; switch to "Qwen4 35B Heretic · Halo-Box" or "Flash-Next" for images.' : '';
+        throw new Error('Server answered ' + r.status + ': ' + errTxt + visHint);
+      }
       const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
       for (;;) {
         const { done, value } = await rd.read(); if (done) break;
@@ -3088,9 +3103,25 @@ async function answer() {
         roundAbort = new AbortController();
         const onUserAbort = () => roundAbort.abort();
         ctrl.signal.addEventListener('abort', onUserAbort, { once: true });
-        const r = await fetch(chatURL(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: roundAbort.signal });
+        const hasImg = convo.some(x => Array.isArray(x.content) && x.content.some(p => p && p.type === 'image_url'));
+        let r = await fetch(chatURL(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: roundAbort.signal });
+        if ((r.status === 502 || r.status === 503 || r.status === 504) && round === 0) {
+          const prevUrl = chatURL();
+          await check();
+          if (chatURL() !== prevUrl) {
+            body.model = model;
+            m.model = engineKey(); m.modelName = modelLabel(engineKey());
+            cur.model = m.model; cur.modelName = m.modelName;
+            if (trace.requestSample) { trace.requestSample.url = chatURL(); trace.requestSample.model = body.model; }
+            r = await fetch(chatURL(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: roundAbort.signal });
+          }
+        }
         if (r.status === 401 && IS_WEB) { location.replace('/'); return; }
-        if (!r.ok) throw new Error('Server answered ' + r.status + ': ' + (await r.text()).slice(0, 300));
+        if (!r.ok) {
+          const errTxt = (await r.text()).slice(0, 300);
+          const visHint = (r.status === 400 && cfg.engine === 'gufo' && hasImg) ? ' — Gufo\'s Qwen4/Qwen3.6 build does not support vision; switch to "Qwen4 35B Heretic · Halo-Box" or "Flash-Next" for images.' : '';
+          throw new Error('Server answered ' + r.status + ': ' + errTxt + visHint);
+        }
         const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', nextLoopCheck = 1800;
         for (;;) {
           const { done, value } = await rd.read(); if (done) break;
@@ -4070,8 +4101,9 @@ $('input').addEventListener('keydown', e => {
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
+const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 function addImage(file) {
-  if (!file || !file.type.startsWith('image/')) return;
+  if (!file || (!file.type.startsWith('image/') && !IMG_EXT.test(file.name || ''))) return;
   const url = URL.createObjectURL(file), im = new Image();
   im.onload = () => {   // downscale so pictures stay small in the request and in saved history
     const k = Math.min(1, 1568 / Math.max(im.width, im.height)), c = document.createElement('canvas');
@@ -4120,7 +4152,7 @@ async function readDoc(file, name) {      // -> text, or throws an Error with a 
 async function addFiles(files) {
   const problems = [];
   for (const f of files) {
-    if (f.type.startsWith('image/')) { addImage(f); continue; }
+    if (f.type.startsWith('image/') || IMG_EXT.test(f.name || '')) { addImage(f); continue; }
     try { const text = await readDoc(f, f.name); if (!text.trim()) throw new Error('there is no text in it'); pendingDocs.push({ name: f.name, text }); }
     catch (e) { problems.push(f.name + ': ' + e.message.replace(/\.$/, '')); }
   }
@@ -5047,59 +5079,71 @@ $('dlgSave').onclick = () => { cfg.sys = $('sys').value; cfg.temp = $('temp').va
 let switching = false, lmModels = [];
 const setCtx = n => { if (n && n !== ctxLen) { ctxLen = n; updateMeter(); if (pendingDocs.length) renderPending(); } };
 const say = (text, ok) => { $('dot').className = 'dot ' + (ok === true ? 'ok' : ok === false ? 'bad' : ''); $('status').textContent = text; };
-async function check() {
-  if (switching) return;
+async function check(depth = 0) {
+  if (switching || depth > 3) return;
   if (cfg.engine === 'brain') {
     try {
-      const p = await (await fetch(BRAIN + '/props', { signal: AbortSignal.timeout(2500) })).json();
+      const r = await fetch(BRAIN + '/props', { signal: AbortSignal.timeout(2500) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const p = await r.json();
       model = brainAlias || model; setCtx((p.default_generation_settings && p.default_generation_settings.n_ctx) || 262144);
       say(prettyModel(model) + ' ready · coding-pair planner · ' + Math.round(ctxLen / 1024) + 'k context', true);
-    } catch { cfg.engine = 'halobox'; saveCfg(); await fillEngines(); return check(); }      // the pair stopped: fall back
+    } catch { cfg.engine = 'halobox'; saveCfg(); await fillEngines(); return check(depth + 1); }      // the pair stopped: fall back
     return;
   }
   if (cfg.engine === 'halobox') {
     if (await hbReady()) {
       model = hbName(cfg.hbModel);
-      try { const p = await (await fetch(HB + '/props', { signal: AbortSignal.timeout(2500) })).json(); const n = p.default_generation_settings && p.default_generation_settings.n_ctx; setCtx(n || 131072); } catch { }
+      try { const pr = await fetch(HB + '/props', { signal: AbortSignal.timeout(2500) }); if (pr.ok) { const p = await pr.json(); const n = p.default_generation_settings && p.default_generation_settings.n_ctx; setCtx(n || 131072); } } catch { }
       const run = await hbInfo(); const [alias, mode] = String((run && run.running) || '').split('|');
-      if (alias && alias !== model && run.models.includes(alias + '.gguf')) { cfg.hbModel = alias + '.gguf'; saveCfg(); await fillEngines(); return check(); }   // switched in the LM-Runner menu
+      if (alias && alias !== model && run.models.includes(alias + '.gguf')) { cfg.hbModel = alias + '.gguf'; saveCfg(); await fillEngines(); return check(depth + 1); }   // switched in the LM-Runner menu
       if (mode && HB_MODES[mode] && mode !== cfg.hbMode) { cfg.hbMode = mode; saveCfg(); showBackend(); }
       say(hbDisplay(model) + ' ready · halo-box ' + HB_MODES[cfg.hbMode] + ' · ' + Math.round(ctxLen / 1024) + 'k context', true);
-    } else if ((await gufoReady()) === true) { const gi = await gufoInfo(); cfg.engine = 'gufo'; if (gi && gi.model) cfg.gufoModel = gi.model; saveCfg(); await fillEngines(); return check(); }
+    } else if ((await gufoReady()) === true) { const gi = await gufoInfo(); cfg.engine = 'gufo'; if (gi && gi.model) cfg.gufoModel = gi.model; saveCfg(); await fillEngines(); return check(depth + 1); }
     else {
-      try { const h = await (await fetch(LM + '/api/v1/health', { signal: AbortSignal.timeout(2500) })).json(); if (h.model_loaded) { cfg.engine = 'lemonade'; cfg.lmModel = String(h.model_loaded).replace(/^(user|extra|builtin)\./, ''); saveCfg(); await fillEngines(); return check(); } } catch { }
+      try { const lr = await fetch(LM + '/api/v1/health', { signal: AbortSignal.timeout(2500) }); if (lr.ok) { const h = await lr.json(); if (h.model_loaded) { cfg.engine = 'lemonade'; cfg.lmModel = String(h.model_loaded).replace(/^(user|extra|builtin)\./, ''); saveCfg(); await fillEngines(); return check(depth + 1); } } } catch { }
       say(hbDisplay(cfg.hbModel) + ' not running on halo-box (still loading, or pick it again above)', false);
     }
     return;
   }
   if (cfg.engine === 'lemonade') {
     try {
-      const h = await (await fetch(LM + '/api/v1/health', { signal: AbortSignal.timeout(2500) })).json();
+      const lr = await fetch(LM + '/api/v1/health', { signal: AbortSignal.timeout(2500) });
+      if (!lr.ok) throw new Error('HTTP ' + lr.status);
+      const h = await lr.json();
       const loaded = String(h.model_loaded || '');
       model = cfg.lmModel;
       // The size actually loaded comes from Lemonade's internal llama-server (port 8001); fall back to the model's maximum.
       const m = lmModels.find(x => x.id === cfg.lmModel); let n = 0;
-      try { const p = await (await fetch(LM_SLOTS + '/props', { signal: AbortSignal.timeout(2000) })).json(); n = p.default_generation_settings && p.default_generation_settings.n_ctx; } catch { }
+      try { const pr = await fetch(LM_SLOTS + '/props', { signal: AbortSignal.timeout(2000) }); if (pr.ok) { const p = await pr.json(); n = p.default_generation_settings && p.default_generation_settings.n_ctx; } } catch { }
       if (n) setCtx(n); else if (m) setCtx(m.max_context_window || m.context_length);
       if (loaded && (loaded === cfg.lmModel || loaded.endsWith('.' + cfg.lmModel))) say(cfg.lmModel + ' ready · ' + (cfg.lmBackend === 'rocm' ? 'ROCm' : 'Vulkan') + ' · ' + Math.round(ctxLen / 1024) + 'k context', true);
-      else if (loaded) { cfg.lmModel = loaded.replace(/^(user|extra|builtin)\./, ''); saveCfg(); await fillEngines(); return check(); }   // switched in the LM-Runner menu
-      else if ((await gufoReady()) === true) { const gi = await gufoInfo(); cfg.engine = 'gufo'; if (gi && gi.model) cfg.gufoModel = gi.model; saveCfg(); await fillEngines(); return check(); }
-      else if (await hbReady()) { await followHalobox(); return check(); }
+      else if (loaded) { cfg.lmModel = loaded.replace(/^(user|extra|builtin)\./, ''); saveCfg(); await fillEngines(); return check(depth + 1); }   // switched in the LM-Runner menu
+      else if ((await gufoReady()) === true) { const gi = await gufoInfo(); cfg.engine = 'gufo'; if (gi && gi.model) cfg.gufoModel = gi.model; saveCfg(); await fillEngines(); return check(depth + 1); }
+      else if (await hbReady()) { await followHalobox(); return check(depth + 1); }
       else say(cfg.lmModel + ' not loaded: pick it again above', false);
-    } catch { say('Lemonade not running (start LM-Runner)', false); }
+    } catch {
+      if ((await gufoReady()) === true) { const gi = await gufoInfo(); cfg.engine = 'gufo'; if (gi && gi.model) cfg.gufoModel = gi.model; saveCfg(); await fillEngines(); return check(depth + 1); }
+      if (await hbReady()) { await followHalobox(); return check(depth + 1); }
+      say('Lemonade not running (start LM-Runner)', false);
+    }
     return;
   }
   try {
-    const r = await fetch(gufoBase() + '/v1/models', { signal: AbortSignal.timeout(2500) }); const j = await r.json();
-    const d = j.data && j.data[0]; if (d) { model = d.id; setCtx(d.context_length); }
+    const r = await fetch(gufoBase() + '/v1/models', { signal: AbortSignal.timeout(2500) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    const d = Array.isArray(j.data) && j.data[0];
+    if (!d) throw new Error('no models');
+    model = d.id; setCtx(d.context_length);
     const gi = await gufoInfo();
     if (gi && gi.model && gi.model !== cfg.gufoModel && gufoModels.includes(gi.model)) { cfg.gufoModel = gi.model; saveCfg(); await fillEngines(); }
     const npuTag = (gufoModelInfo[cfg.gufoModel] && gufoModelInfo[cfg.gufoModel].npu) ? ' · Gufo + NPU' : ' · Gufo';
     say(prettyModel(model) + ' ready' + npuTag + (d && d.context_length ? ' · ' + Math.round(d.context_length / 1024) + 'k context' : ''), true);
   } catch {
-    // Flash-Next is down: if the LM-Runner menu put a halo-box or Lemonade model on the GPU instead, follow it.
-    if (await hbReady()) { await followHalobox(); return check(); }
-    try { const h = await (await fetch(LM + '/api/v1/health', { signal: AbortSignal.timeout(2500) })).json(); if (h.model_loaded) { cfg.engine = 'lemonade'; cfg.lmModel = String(h.model_loaded).replace(/^(user|extra|builtin)\./, ''); saveCfg(); await fillEngines(); return check(); } } catch { }
+    // Gufo is down: if the LM-Runner menu put a halo-box or Lemonade model on the GPU instead, follow it.
+    if (await hbReady()) { await followHalobox(); return check(depth + 1); }
+    try { const lr = await fetch(LM + '/api/v1/health', { signal: AbortSignal.timeout(2500) }); if (lr.ok) { const h = await lr.json(); if (h.model_loaded) { cfg.engine = 'lemonade'; cfg.lmModel = String(h.model_loaded).replace(/^(user|extra|builtin)\./, ''); saveCfg(); await fillEngines(); return check(depth + 1); } } } catch { }
     say('Model not running (start LM-Runner, or it is still loading)', false);
   }
 }
@@ -7708,7 +7752,7 @@ $('docEd').addEventListener('keydown', e => {
 window.addEventListener('resize', updateDocResponsive);
 new MutationObserver(updateDocResponsive).observe(document.documentElement, { attributes: true, attributeFilter: ['data-duo-rail', 'data-duo-bot'] });
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !ctrl) syncChats(false); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !ctrl) { syncChats(false); check(); } });
 </script>
 </body>
 </html>

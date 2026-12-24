@@ -2624,10 +2624,10 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
   const paras = loopParasInfo(cfg.loopParas || '1-2');
   const slots = await activeRunnerSlots(false);
   const useParallel = (cfg.loopMode || 'parallel') === 'parallel' && slots >= 2;
-  // In Parallel/Split mode, scale each loop's thought char cap proportionally to the Thought/Prose split dial (unless Unbounded)
+  // Calibrate thought cap to match actual paragraph length so Slot 2 finishes inside Slot 1's prose window
   const baseThinkCap = loopThoughtCap(depth);
-  const proseEstTok = Math.round(paras.maxTok * 0.58);
-  const splitThinkCap = depth === 'open' ? 0 : Math.max(220, Math.min(1800, Math.round(proseEstTok * (splitPct / Math.max(20, 100 - splitPct)) * 3.6)));
+  const proseEstTok = cfg.loopParas === '1' ? 115 : cfg.loopParas === '2-3' ? 290 : 190;
+  const splitThinkCap = depth === 'open' ? 0 : Math.max(180, Math.min(1600, Math.round(proseEstTok * (splitPct / Math.max(20, 100 - splitPct)) * 3.6)));
   const thinkCap = useParallel ? splitThinkCap : baseThinkCap;
   const autoStop = cfg.loopAutoStop !== false;
   let pauseMode = cfg.loopSteer === 'pause';
@@ -2807,7 +2807,9 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
       // Build the append-only conversation cue for Loop b
       if (b === 1) {
         const lastU = loopConvo[loopConvo.length - 1];
-        const beat1Note = `\n\n[Loop 1 of ${totalLoops}: think for ${depthCue}, then write ONLY the opening ${paras.label} paragraph(s) of the response.${finalCue} Do not print any loop/beat headings.]`;
+        const beat1Note = useParallel
+          ? `\n\n[Loop 1 of ${totalLoops}: immediately write ONLY the opening ${paras.label} paragraph(s) of the response (sharp, engaging opening).${finalCue} Do not print any loop/beat headings.]`
+          : `\n\n[Loop 1 of ${totalLoops}: think for ${depthCue}, then write ONLY the opening ${paras.label} paragraph(s) of the response.${finalCue} Do not print any loop/beat headings.]`;
         if (lastU && lastU.role === 'user') {
           if (typeof lastU.content === 'string') lastU.content += beat1Note;
           else if (Array.isArray(lastU.content)) lastU.content = [...lastU.content, { type: 'text', text: beat1Note }];
@@ -2821,11 +2823,10 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         loopConvo.push({ role: 'user', content: cue });
       }
 
-      // Parallel Slot 2 look-ahead launcher: fires concurrently on the 2nd KV slot once Slot 1 streams ~160 chars of Loop b's opening prose!
+      // Parallel Slot 2 look-ahead launcher: fires CONCURRENTLY at the start of Slot 1's prose generation so thinking is 100% covered by text generation!
       let prefetchStarted = false;
-      const maybeLaunchParallelNext = curProse => {
+      const launchParallelNext = () => {
         if (!useParallel || prefetchStarted || isFinal || b >= totalLoops || wrapNext || ctrl.signal.aborted) return;
-        if (!curProse || curProse.length < 160) return;
         prefetchStarted = true;
         const nextN = b + 1;
         const nextIsFinal = nextN === totalLoops || wrapNext;
@@ -2835,21 +2836,31 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
         onDirty();
         const priorForNext = m.beats.filter(x => x.n <= b);
         const nextCarry = buildThoughtCarryover(priorForNext, considerPct);
-        const pfConvo = loopConvo.concat([
-          { role: 'assistant', content: curProse.slice(0, 650) + ' […]' },
-          { role: 'user', content:
-            `${nextCarry}` +
-            `[Parallel Look-Ahead Thought for Loop ${nextN} of ${nextIsFinal ? nextN : totalLoops}: Loop ${b} is currently opening as shown above. ${cm.cue} ` +
-            `Think for ${depthCue} about how Loop ${nextN} should build on, deepen, or pivot from Loop ${b} (without repeating earlier paragraphs).` +
-            `${nextIsFinal ? ' Plan a strong closing beat.' : ''}]` +
-            (pfSteer ? `\n[USER STEER FOR LOOP ${nextN}: ${pfSteer}]` : '') }
-        ]);
+        const pfDirective =
+          `${nextCarry}` +
+          `[Parallel Thought Track (Slot 2) for Loop ${nextN} of ${nextIsFinal ? nextN : totalLoops}: ` +
+          (b === 1
+            ? `Loop 1 is currently streaming the opening ${paras.label} paragraph(s) directly to the user in parallel. Think deeply (${depthCue}) about the user's request—key angles, structure, nuance, and concrete insights—to guide Loop 2 so it elevates and deepens the opening without repeating it.`
+            : `Loop ${b} is currently streaming in parallel based on its thought plan. ${cm.cue} Think (${depthCue}) about how Loop ${nextN} should build on, complicate, or sharpen the piece without repeating earlier paragraphs.`) +
+          `${nextIsFinal ? ' Plan a strong, memorable closing beat.' : ''}]` +
+          (pfSteer ? `\n[USER STEER FOR LOOP ${nextN}: ${pfSteer}]` : '');
+        // Keep strict user/assistant role alternation by updating the trailing user message instead of stacking two user turns
+        const pfConvo = loopConvo.map(x => Object.assign({}, x));
+        const pfLast = pfConvo[pfConvo.length - 1];
+        if (b === 1 && pfLast && pfLast.role === 'user') {
+          if (typeof pfLast.content === 'string') pfLast.content = pfLast.content + '\n\n' + pfDirective;
+          else if (Array.isArray(pfLast.content)) pfLast.content = [...pfLast.content, { type: 'text', text: '\n\n' + pfDirective }];
+        } else if (pfLast && pfLast.role === 'user') {
+          pfLast.content = pfDirective;
+        } else {
+          pfConvo.push({ role: 'user', content: pfDirective });
+        }
         const pfAbort = new AbortController();
         const pfPromise = streamBeatCall(pfConvo, {
           enableThinking: true,
           thinkOnly: true,
           softThinkCap: thinkCap,
-          maxTok: Math.max(500, Math.round((thinkCap || 900) / 2.6)),
+          maxTok: Math.max(420, Math.round((thinkCap || 900) / 2.6)),
           maxParas: 0,
           beat: nextBeat,
           extAbort: pfAbort,
@@ -2864,36 +2875,55 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
 
       // Phase 1 & Phase 2 for Loop b
       let rawProse = '', r1Usage = null;
-      if (preUsed) {
-        // Slot 2 already finished Loop b's thought — go straight to Slot 1 Writer with 0.0s thinking wait!
+      if (useParallel && b === 1) {
+        // True Parallel Round 1: Slot 1 IMMEDIATELY streams opening prose (0s thinking wait) while Slot 2 concurrently thinks for Loop 2!
+        beat.phase = 'writing';
+        beat.parallel = false;
+        onDirty();
+        launchParallelNext();
+        const rOpen = await streamBeatCall(loopConvo, {
+          enableThinking: false,
+          softThinkCap: 0,
+          maxTok: isFinal ? Math.max(paras.maxTok + 240, 720) : paras.maxTok,
+          maxParas: isFinal ? 0 : paras.maxParas,
+          beat,
+        });
+        rawProse = rOpen.rawText || '';
+        r1Usage = rOpen.usage;
+      } else if (preUsed) {
+        // Slot 2 already finished Loop b's thought — immediately stream Loop b's prose on Slot 1 while Slot 2 simultaneously starts Loop b+1's thought!
+        beat.phase = 'writing';
+        onDirty();
+        launchParallelNext();
         const proseMsg =
-          `[Your pre-thought for Loop ${b}:\n${beat.think}\n]${steerCue}\n` +
-          `Now write ONLY Loop ${b}'s ${paras.label} polished paragraph(s) immediately based on that thought, continuing seamlessly with no repetition and no loop/beat labels.${finalCue}${doneCue}`;
-        const proseConvo = loopConvo.concat([{ role: 'user', content: proseMsg }]);
+          `[Your parallel thought for Loop ${b}:\n${beat.think}\n]${steerCue}\n` +
+          `Now write ONLY Loop ${b}'s ${paras.label} polished paragraph(s) immediately based on that thought and the paragraphs already written above—continuing seamlessly with no repetition and no loop/beat labels.${finalCue}${doneCue}`;
+        const proseConvo = loopConvo.slice(0, -1).concat([{ role: 'user', content: proseMsg }]);
         const r2 = await streamBeatCall(proseConvo, {
           enableThinking: false,
           softThinkCap: 0,
           maxTok: isFinal ? Math.max(paras.maxTok + 240, 720) : paras.maxTok,
           maxParas: isFinal ? 0 : paras.maxParas,
           beat,
-          onProseProgress: maybeLaunchParallelNext,
         });
         rawProse = r2.rawText || '';
         r1Usage = r2.usage;
       } else {
+        // Sequential mode (or steered refresh): Think first on Slot 1, then write (launching Slot 2 concurrently if parallel mode is on)
         const r1 = await streamBeatCall(loopConvo, {
           enableThinking: true,
           softThinkCap: thinkCap,
           maxTok: Math.max(1200, paras.maxTok + 800),
           maxParas: isFinal ? 0 : paras.maxParas,
           beat,
-          onProseProgress: maybeLaunchParallelNext,
+          onProseProgress: () => launchParallelNext(),
         });
         r1Usage = r1.usage;
         beat.think = (r1.rawThink || '').trim();
         beat.thinkTok = estTokCount(beat.think);
         rawProse = r1.rawText || '';
         if ((r1.cutThink || !cleanBeatProse(rawProse)) && !ctrl.signal.aborted) {
+          launchParallelNext();
           const proseMsg =
             `[Your thought for Loop ${b}:\n${beat.think || '(proceed directly)'}\n]${steerCue}\n` +
             `Now write ONLY Loop ${b}'s ${paras.label} polished paragraph(s) immediately based on that thought, continuing seamlessly with no repetition and no loop/beat labels.${finalCue}${doneCue}`;
@@ -2904,7 +2934,6 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
             maxTok: isFinal ? Math.max(paras.maxTok + 240, 720) : paras.maxTok,
             maxParas: isFinal ? 0 : paras.maxParas,
             beat,
-            onProseProgress: maybeLaunchParallelNext,
           });
           rawProse = r2.rawText || rawProse;
         }

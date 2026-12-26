@@ -829,6 +829,27 @@ html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; jus
 .flux-card .fbar .fmeta { flex: 1 1 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flux-card .fbar button, .flux-card .fbar a { padding: 3px 9px; border: 1px solid var(--line); border-radius: 7px; font-size: 11.5px; color: var(--text); text-decoration: none; background: var(--bg); cursor: pointer; white-space: nowrap; }
 .flux-card .fbar button:hover, .flux-card .fbar a:hover { border-color: var(--accent); color: var(--accent); }
+.flux-live { margin-top: 8px; border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 12px; background: var(--panel); max-width: min(520px, 100%); overflow: hidden; box-shadow: var(--shadow); }
+.flux-live .fl-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 6px; font-size: 12.5px; }
+.flux-live .fl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; animation: flPulse 1.3s ease-in-out infinite; }
+@keyframes flPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.82); } }
+.flux-live .fl-label { font-weight: 600; color: var(--text); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flux-live .fl-time { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.flux-live .fl-stop { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 11px; cursor: pointer; }
+.flux-live .fl-stop:hover { border-color: #ff5c7c; color: #ff5c7c; }
+.flux-live .fl-bar-wrap { padding: 0 12px 8px; }
+.flux-live .fl-track { height: 7px; border-radius: 999px; background: color-mix(in srgb, var(--line) 75%, transparent); overflow: hidden; position: relative; }
+.flux-live .fl-fill { height: 100%; width: 6%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), #c850ff); transition: width .35s ease; }
+.flux-live .fl-track.indet .fl-fill { width: 32% !important; animation: flSlide 1.35s ease-in-out infinite; }
+@keyframes flSlide { 0% { transform: translateX(-110%); } 100% { transform: translateX(340%); } }
+.flux-live .fl-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.flux-live .fl-prev { position: relative; border-top: 1px solid var(--line); background: #070a10; display: none; }
+.flux-live .fl-prev.show { display: block; }
+.flux-live .fl-prev img { display: block; width: 100%; height: auto; max-height: 380px; object-fit: contain; image-rendering: auto; }
+.flux-live .fl-prev-badge { position: absolute; top: 8px; left: 8px; padding: 3px 8px; border-radius: 999px; background: rgba(7, 10, 16, .78); border: 1px solid rgba(25, 230, 255, .38); color: #e8f7ff; font-size: 11px; backdrop-filter: blur(4px); }
+.flux-live .fl-up { border-top: 1px solid var(--line); padding: 7px 12px; font-size: 11.5px; color: var(--muted); line-height: 1.42; max-height: 92px; overflow-y: auto; display: none; }
+.flux-live .fl-up.show { display: block; }
+.flux-live .fl-up b { color: var(--accent); font-weight: 600; }
 .pose-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pose-pill { font: inherit; font-size: 11.5px; color: var(--accent); background: rgba(25, 230, 255, .10); border: 1px solid rgba(25, 230, 255, .32); border-radius: 999px; padding: 3px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: .15s; }
 .pose-pill:hover { background: rgba(25, 230, 255, .20); color: #fff; border-color: var(--accent); }
@@ -2121,6 +2142,14 @@ function paint(el, m, live) {
     }
     if (row.children.length) body.append(row);
   }
+  const oldLive = body.querySelector(':scope > .flux-live');
+  if (m._fluxLive) {
+    const fl = oldLive || buildFluxLiveCard(m._fluxLive);
+    updateFluxLiveCard(fl, m._fluxLive);
+    if (!oldLive) body.append(fl);
+  } else if (oldLive) {
+    oldLive.remove();
+  }
   if (m.genImages && m.genImages.length) {
     const gal = document.createElement('div'); gal.className = 'flux-gallery';
     for (const g of m.genImages) {
@@ -2214,21 +2243,25 @@ function paint(el, m, live) {
           const ub = document.createElement('button'); ub.type = 'button'; ub.textContent = label;
           ub.onclick = async () => {
             ub.disabled = true; const orig = ub.textContent; ub.textContent = '⏳…';
+            const upJobId = 'up_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+            m._fluxLive = { jobId: upJobId, variant: opts.hires ? 'FLUX Hires 2×' : ('ESRGAN ' + (opts.scale || 2) + '×'), label: 'Starting upscale…', stage: 'starting', pct: 0, step: 0, max_steps: opts.hires ? 4 : 1, elapsed_s: 0, eta_s: null, preview_seq: 0, _lastSeq: 0, upsampled_prompt: null };
+            renderAll(true);
+            const stopUpPoll = startFluxProgressPoll(upJobId, m);
             try {
               const r = await fetch(BRIDGE + '/flux/upscale', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(Object.assign({ rel: g.rel, prompt: g.prompt || '' }, opts)),
+                body: JSON.stringify(Object.assign({ rel: g.rel, prompt: g.prompt || '', job_id: upJobId }, opts)),
               });
               const j = await r.json();
               if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
               m.genImages.push({
                 rel: j.rel, prompt: g.prompt || '', width: j.width, height: j.height,
-                secs: j.secs, variant: opts.hires ? 'FLUX.2 Hires 2×' : ('ESRGAN ' + (j.scale || 2) + '×'),
+                secs: j.secs, variant: opts.hires ? 'FLUX Hires 2×' : ('ESRGAN ' + (j.scale || 2) + '×'),
                 upscaled: true,
                 fluxOpts: (g.fluxOpts || m.fluxOpts) ? Object.assign({}, g.fluxOpts || m.fluxOpts, { upscale: j.scale || opts.scale || 2, hires: !!opts.hires }) : null,
               });
-              save(); renderAll();
             } catch (e) { ub.textContent = '⚠ Err'; setTimeout(() => { ub.textContent = orig; ub.disabled = false; }, 1800); }
+            finally { stopUpPoll(); delete m._fluxLive; save(); renderAll(true); }
           };
           return ub;
         };
@@ -3959,31 +3992,159 @@ function parseImagineCommand(arg) {
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
   return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample };
 }
+function buildFluxLiveCard(st) {
+  const box = document.createElement('div');
+  box.className = 'flux-live';
+  box.dataset.jobId = st.jobId || '';
+  box.innerHTML =
+    '<div class="fl-head">' +
+      '<span class="fl-dot"></span>' +
+      '<span class="fl-label">Starting…</span>' +
+      '<span class="fl-time">0s</span>' +
+      '<button type="button" class="fl-stop" title="Cancel ComfyUI render">Stop</button>' +
+    '</div>' +
+    '<div class="fl-bar-wrap">' +
+      '<div class="fl-track indet"><div class="fl-fill"></div></div>' +
+      '<div class="fl-meta"><span class="fl-step">Initializing…</span><span class="fl-dim"></span></div>' +
+    '</div>' +
+    '<div class="fl-prev">' +
+      '<img alt="Live iteration preview" />' +
+      '<span class="fl-prev-badge">👁 Live preview</span>' +
+    '</div>' +
+    '<div class="fl-up"></div>';
+  box.querySelector('.fl-stop').onclick = () => {
+    try { fetch(BRIDGE + '/flux/interrupt', { method: 'POST' }); } catch {}
+    if (ctrl) ctrl.abort();
+  };
+  return box;
+}
+function updateFluxLiveCard(box, st) {
+  if (!box || !st) return;
+  const lbl = box.querySelector('.fl-label');
+  const tm = box.querySelector('.fl-time');
+  const track = box.querySelector('.fl-track');
+  const fill = box.querySelector('.fl-fill');
+  const stepEl = box.querySelector('.fl-step');
+  const dimEl = box.querySelector('.fl-dim');
+  const prevWrap = box.querySelector('.fl-prev');
+  const prevImg = prevWrap.querySelector('img');
+  const prevBadge = prevWrap.querySelector('.fl-prev-badge');
+  const upEl = box.querySelector('.fl-up');
+
+  if (lbl) lbl.textContent = st.label || 'Working…';
+  const elS = Math.max(0, Math.round(st.elapsed_s || 0));
+  const etaTxt = (st.eta_s != null && st.eta_s > 0.5) ? (' · ~' + Math.round(st.eta_s) + 's left') : '';
+  if (tm) tm.textContent = elS + 's' + etaTxt;
+
+  const isSampling = st.stage === 'sampling' || st.stage === 'decoding' || st.stage === 'saving' || st.stage === 'finishing' || (st.pct > 0 && st.step > 0);
+  if (track) track.classList.toggle('indet', !isSampling);
+  const pct = Math.max(2, Math.min(100, Number(st.pct || 0)));
+  if (fill) fill.style.width = pct + '%';
+
+  if (stepEl) {
+    if (st.max_steps > 0 && st.step > 0) {
+      stepEl.textContent = 'Step ' + st.step + ' / ' + st.max_steps + ' · ' + pct + '%';
+    } else {
+      const stageNames = { starting: 'ComfyUI boot', upsampling: 'LLM prompt upsampler', loading: 'Loading weights', encoding: 'Encoding inputs', sampling: 'Diffusion sampling', decoding: 'VAE decode', upscaling: 'Upscaling', scoring: 'Consistency check', saving: 'Saving output' };
+      stepEl.textContent = stageNames[st.stage] || 'ComfyUI';
+    }
+  }
+  if (dimEl) {
+    const parts = [];
+    if (st.variant) parts.push(st.variant);
+    if (st.width && st.height) parts.push(st.width + '×' + st.height);
+    dimEl.textContent = parts.join(' · ');
+  }
+
+  if (st.has_preview && st.preview_seq && st.preview_seq !== st._loadedSeq) {
+    st._loadedSeq = st.preview_seq;
+    prevImg.src = BRIDGE + '/flux/preview?job_id=' + encodeURIComponent(st.jobId) + '&seq=' + st.preview_seq;
+    prevWrap.classList.add('show');
+  }
+  if (st.has_preview && prevBadge) {
+    prevBadge.textContent = (st.max_steps > 0 && st.step > 0)
+      ? ('👁 Live preview · Step ' + st.step + '/' + st.max_steps)
+      : '👁 Live preview';
+  }
+
+  if (st.upsampled_prompt && upEl) {
+    if (!upEl.classList.contains('show')) {
+      upEl.innerHTML = '<b>✨ ' + esc(st.upsample_model || 'Qwen4') + ' (' + esc(String(st.upsample_secs || 0)) + 's):</b> ' + esc(st.upsampled_prompt);
+      upEl.classList.add('show');
+    }
+  }
+}
+function startFluxProgressPoll(jobId, am) {
+  let active = true;
+  const startedAt = Date.now();
+  const findCard = () => {
+    const cards = document.querySelectorAll('.flux-live');
+    for (const c of cards) { if (c.dataset.jobId === jobId) return c; }
+    return null;
+  };
+  const tick = async () => {
+    if (!active || !am._fluxLive) return;
+    am._fluxLive.elapsed_s = (Date.now() - startedAt) / 1000;
+    try {
+      const r = await fetch(BRIDGE + '/flux/progress?job_id=' + encodeURIComponent(jobId), { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.found && am._fluxLive) {
+          Object.assign(am._fluxLive, {
+            stage: d.stage, label: d.label, step: d.step, max_steps: d.max_steps, pct: d.pct,
+            elapsed_s: d.elapsed_s, eta_s: d.eta_s, has_preview: d.has_preview, preview_seq: d.preview_seq,
+            variant: d.variant || am._fluxLive.variant, width: d.width || am._fluxLive.width, height: d.height || am._fluxLive.height,
+            upsampled_prompt: d.upsampled_prompt || am._fluxLive.upsampled_prompt,
+            upsample_model: d.upsample_model || am._fluxLive.upsample_model,
+            upsample_secs: d.upsample_secs || am._fluxLive.upsample_secs,
+          });
+        }
+      }
+    } catch {}
+    const card = findCard();
+    if (card && am._fluxLive) updateFluxLiveCard(card, am._fluxLive);
+  };
+  const iv = setInterval(tick, 650);
+  setTimeout(tick, 180);
+  return () => { active = false; clearInterval(iv); };
+}
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
   const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, upsample = null } = opts;
   const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : 10);
   const rawText = raw || ('/imagine ' + prompt);
   const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, raw: rawText };
   const labelModel = model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein';
+  const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   if (!chats.includes(cur)) chats.unshift(cur);
   if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
   if (!reuseUser) cur.msgs.push({ role: 'user', text: rawText, images: refs });
   const am = {
     role: 'assistant',
-    text: '🎨 Rendering with **' + labelModel + '** via ComfyUI (`' + width + '×' + height + '`' + (model_family !== 'flux2' && upsample !== false ? ', ✨ Qwen4 prompt upsampler' : '') + (hires ? ', ✨ Hires ' + (upscale || 2) + '×' : upscale ? (', 🔍 ' + upscale + '×' + (upscale_anime ? ' anime' : '') + ' upscale') : '') + (lora ? ', LoRA `' + lora + '`' : '') + (best_of > 1 ? ', Best-of-' + best_of + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' + (refs.length > 1 ? 's' : '') : '') + ')…',
+    text: '> ' + prompt,
     modelName: (model_family === 'flux2' ? 'FLUX.2' : 'FLUX 3') + ' · ComfyUI',
     fluxOpts: savedOpts,
     savedAt: Date.now(),
+    _fluxLive: {
+      jobId, variant: labelModel, width, height,
+      stage: 'starting',
+      label: (model_family !== 'flux2' && upsample !== false) ? 'Upsampling prompt via local LLM…' : ('Starting ' + labelModel + '…'),
+      step: 0, max_steps: steps || (model_family === 'flux2' ? 4 : 16), pct: 0,
+      elapsed_s: 0, eta_s: null, has_preview: false, preview_seq: 0, _loadedSeq: 0,
+      upsampled_prompt: null,
+    },
   };
   if (Array.isArray(priorVersions) && priorVersions.length) am.versions = priorVersions;
   cur.msgs.push(am); cur.updatedAt = Date.now();
-  renderAll(); toBottom(true);
+  renderAll(); scrollToGenTop();
   ctrl = new AbortController(); setBusy(true); mascotBusy(true);
+  const onAbort = () => { try { fetch(BRIDGE + '/flux/interrupt', { method: 'POST' }); } catch {} };
+  ctrl.signal.addEventListener('abort', onAbort, { once: true });
+  const stopPoll = startFluxProgressPoll(jobId, am);
   try {
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample }),
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, job_id: jobId }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -4004,8 +4165,10 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     am.text = '';
     am.error = e.name === 'AbortError' ? 'FLUX generation stopped.' : ('FLUX generation failed: ' + (e.message || e));
   } finally {
+    stopPoll();
+    delete am._fluxLive;
     ctrl = null; setBusy(false); mascotBusy(false);
-    cur.updatedAt = Date.now(); save(); renderAll();
+    cur.updatedAt = Date.now(); save(); renderAll(true);
   }
 }
 async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {

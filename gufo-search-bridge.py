@@ -1091,6 +1091,36 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, comfy_tools.flux_models())
             except Exception as e:
                 return self._send(500, {"ready": False, "error": str(e)})
+        if parsed_req.path == "/flux/progress":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                jid = (qs.get("job_id") or [""])[0].strip() or None
+                return self._send(200, comfy_tools.flux_job_status(jid))
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
+        if parsed_req.path == "/flux/preview":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                jid = (qs.get("job_id") or [""])[0].strip() or None
+                raw, mime = comfy_tools.flux_job_preview(jid)
+                if not raw:
+                    self.send_response(204)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", mime or "image/jpeg")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
         if self.path == "/live2d/status":
             try:
                 import comfy_tools
@@ -1443,12 +1473,16 @@ class Handler(BaseHTTPRequestHandler):
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
+                job_id = str(req.get("job_id") or "").strip() or f"fx_{stamp}"
+                comfy_tools.flux_job_init(job_id, variant=("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"), width=w, height=h, prompt=prompt)
+                if not comfy_tools.up():
+                    comfy_tools.flux_job_update(job_id, stage="starting", label="Starting ComfyUI backend…", pct=2)
                 creative_tools._ensure_comfy()
                 saved, secs, meta = comfy_tools.flux_generate(
                     prompt, out, width=w, height=h, steps=steps, seed=seed,
                     images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
                     upscale=upscale, upscale_anime=upscale_anime, hires=hires,
-                    model_family=model_family, upsample=upsample,
+                    model_family=model_family, upsample=upsample, job_id=job_id,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None
@@ -1457,13 +1491,24 @@ class Handler(BaseHTTPRequestHandler):
                     if gp.is_file():
                         grid_rel = gp.relative_to(_ws_path(".")).as_posix()
                 return self._send(200, {
-                    "ok": True, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                    "ok": True, "job_id": job_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "grid_rel": grid_rel,
                     "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
                     "prompt": prompt, **meta,
                 })
             except Exception as e:
+                try:
+                    if "job_id" in locals() and job_id:
+                        comfy_tools.flux_job_update(job_id, stage="error", done=True, error=f"{type(e).__name__}: {e}")
+                except Exception:
+                    pass
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/interrupt":
+            try:
+                import comfy_tools
+                return self._send(200, {"ok": comfy_tools.flux_interrupt()})
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
         if self.path == "/flux/upscale":
             try:
                 import time, urllib.parse, comfy_tools, creative_tools
@@ -1479,17 +1524,26 @@ class Handler(BaseHTTPRequestHandler):
                 anime = bool(req.get("anime"))
                 hires = bool(req.get("hires"))
                 prompt = str(req.get("prompt") or "")
+                job_id = str(req.get("job_id") or "").strip() or f"up_{int(time.time()*1000)}"
+                comfy_tools.flux_job_init(job_id, variant=("Hires 2×" if hires else f"ESRGAN {scale}×"), prompt=prompt)
+                if not comfy_tools.up():
+                    comfy_tools.flux_job_update(job_id, stage="starting", label="Starting ComfyUI backend…", pct=2)
                 stamp = int(time.time() * 1000)
                 tag = "hires2x" if hires else f"up{scale}x"
                 out = _ws_path(f"flux/{src.stem}_{tag}_{stamp % 10000}.png")
                 creative_tools._ensure_comfy()
-                saved, secs, meta = comfy_tools.flux_upscale(src, out, scale=scale, anime=anime, hires=hires, prompt=prompt)
+                saved, secs, meta = comfy_tools.flux_upscale(src, out, scale=scale, anime=anime, hires=hires, prompt=prompt, job_id=job_id)
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 return self._send(200, {
-                    "ok": True, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                    "ok": True, "job_id": job_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "prompt": prompt, **meta,
                 })
             except Exception as e:
+                try:
+                    if "job_id" in locals() and job_id:
+                        comfy_tools.flux_job_update(job_id, stage="error", done=True, error=f"{type(e).__name__}: {e}")
+                except Exception:
+                    pass
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/studio/turn":
             try:

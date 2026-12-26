@@ -3,13 +3,176 @@ results into the agent workspace. Only these workflows are exposed; the agent pi
     multiview(prompt, out_dir, seed, steps, image=None)  6 views of one object (MV-Adapter on SDXL): front, front-right,
                                                          right, back, left, front-left (azimuth 0, 45, 90, 180, 270, 315)
 Usable from the bridge (agent tools) and from the command line:  python comfy_tools.py "<prompt>" <out_dir>"""
-import json, shutil, sys, time, urllib.request
+import json, shutil, struct, sys, threading, time, urllib.request, uuid
 from pathlib import Path
 
 COMFY = "http://127.0.0.1:8188"
+COMFY_WS = "ws://127.0.0.1:8188/ws"
 COMFY_DIR = Path(r"D:\LocalAI\ComfyUI_windows_portable\ComfyUI")
 VIEW_NAMES = ["front", "front_right", "right", "back", "left", "front_left"]
 NEGATIVE = "watermark, text, ugly, deformed, noisy, blurry, low contrast, cropped, multiple objects, shadow, background clutter"
+
+# Live FLUX/ComfyUI job progress & iteration preview store (polled by LM Chat via /flux/progress & /flux/preview)
+_FLUX_JOBS = {}
+_FLUX_JOBS_LOCK = threading.Lock()
+_FLUX_LATEST_JOB = None
+
+_NODE_STAGE_LABELS = {
+    "UNETLoader": ("loading", "Loading FLUX transformer weights…"),
+    "CLIPLoader": ("loading", "Loading text/vision encoder…"),
+    "VAELoader": ("loading", "Loading VAE…"),
+    "LoraLoaderModelOnly": ("loading", "Applying LoRA…"),
+    "LoadImage": ("encoding", "Loading reference image…"),
+    "ImageScaleToTotalPixels": ("encoding", "Scaling reference image…"),
+    "VAEEncode": ("encoding", "Encoding reference latent…"),
+    "ReferenceLatent": ("encoding", "Binding reference latent…"),
+    "ReferenceMultiLatent": ("encoding", "Binding reference latents…"),
+    "CLIPTextEncode": ("encoding", "Encoding prompt…"),
+    "ModelSamplingFlux": ("sampling", "Preparing FLUX timestep schedule…"),
+    "KSampler": ("sampling", "Sampling…"),
+    "SamplerCustomAdvanced": ("sampling", "Sampling…"),
+    "VAEDecode": ("decoding", "Decoding final image (VAE)…"),
+    "UpscaleModelLoader": ("upscaling", "Loading Real-ESRGAN upscaler…"),
+    "ImageUpscaleWithModel": ("upscaling", "Running Real-ESRGAN upscale…"),
+    "ImageScale": ("upscaling", "Resizing target canvas…"),
+    "LocalAIConsistencyFilter": ("scoring", "Running consistency & OCR scoring…"),
+    "SaveImage": ("saving", "Saving output image…"),
+}
+
+
+def flux_job_init(job_id, variant="", width=1024, height=1024, prompt=""):
+    global _FLUX_LATEST_JOB
+    if not job_id:
+        return None
+    now = time.time()
+    rec = {
+        "job_id": str(job_id),
+        "stage": "starting",
+        "label": "Starting ComfyUI pipeline…",
+        "node": "",
+        "node_class": "",
+        "step": 0,
+        "max_steps": 0,
+        "pct": 0,
+        "variant": str(variant or ""),
+        "width": int(width or 1024),
+        "height": int(height or 1024),
+        "prompt": str(prompt or ""),
+        "upsampled_prompt": None,
+        "upsample_model": None,
+        "upsample_secs": 0.0,
+        "started_at": now,
+        "sample_started_at": None,
+        "updated_at": now,
+        "preview_bytes": None,
+        "preview_mime": "image/jpeg",
+        "preview_seq": 0,
+        "done": False,
+        "error": None,
+    }
+    with _FLUX_JOBS_LOCK:
+        _FLUX_JOBS[str(job_id)] = rec
+        _FLUX_LATEST_JOB = str(job_id)
+        if len(_FLUX_JOBS) > 24:
+            oldest = sorted(_FLUX_JOBS.items(), key=lambda kv: kv[1].get("updated_at", 0))[:len(_FLUX_JOBS) - 24]
+            for k, _ in oldest:
+                if k != _FLUX_LATEST_JOB:
+                    _FLUX_JOBS.pop(k, None)
+    return rec
+
+
+def flux_job_update(job_id, **kw):
+    if not job_id:
+        return
+    with _FLUX_JOBS_LOCK:
+        rec = _FLUX_JOBS.get(str(job_id))
+        if not rec:
+            return
+        now = time.time()
+        for k, v in kw.items():
+            rec[k] = v
+        if kw.get("stage") == "sampling" and rec.get("sample_started_at") is None:
+            rec["sample_started_at"] = now
+        if kw.get("step") == 0 and kw.get("stage") in ("upscaling", "loading", "starting"):
+            rec["sample_started_at"] = None
+        rec["updated_at"] = now
+
+
+def flux_job_set_preview(job_id, raw_bytes, mime="image/jpeg"):
+    if not job_id or not raw_bytes:
+        return
+    with _FLUX_JOBS_LOCK:
+        rec = _FLUX_JOBS.get(str(job_id))
+        if not rec:
+            return
+        rec["preview_bytes"] = raw_bytes
+        rec["preview_mime"] = mime or "image/jpeg"
+        rec["preview_seq"] = int(rec.get("preview_seq") or 0) + 1
+        rec["updated_at"] = time.time()
+
+
+def flux_job_status(job_id=None):
+    with _FLUX_JOBS_LOCK:
+        jid = str(job_id or _FLUX_LATEST_JOB or "")
+        rec = _FLUX_JOBS.get(jid)
+        if not rec:
+            return {"ok": False, "found": False, "job_id": jid}
+        now = time.time()
+        elapsed = max(0.0, now - float(rec.get("started_at") or now))
+        step = int(rec.get("step") or 0)
+        max_steps = int(rec.get("max_steps") or 0)
+        eta_s = None
+        if rec.get("stage") == "sampling" and step >= 1 and max_steps > step:
+            s0 = rec.get("sample_started_at")
+            if s0 and now > s0:
+                per_step = (now - s0) / float(step)
+                eta_s = round(max(0.0, per_step * (max_steps - step)), 1)
+        out = {k: v for k, v in rec.items() if k not in ("preview_bytes", "started_at", "sample_started_at", "updated_at")}
+        out["ok"] = True
+        out["found"] = True
+        out["has_preview"] = bool(rec.get("preview_bytes"))
+        out["elapsed_s"] = round(elapsed, 1)
+        out["eta_s"] = eta_s
+        return out
+
+
+def flux_job_preview(job_id=None):
+    with _FLUX_JOBS_LOCK:
+        jid = str(job_id or _FLUX_LATEST_JOB or "")
+        rec = _FLUX_JOBS.get(jid)
+        if not rec or not rec.get("preview_bytes"):
+            return None, None
+        return rec["preview_bytes"], rec.get("preview_mime") or "image/jpeg"
+
+
+def flux_interrupt():
+    try:
+        _post("/interrupt", {})
+        return True
+    except Exception:
+        return False
+
+
+def _parse_comfy_preview(raw):
+    """Parse ComfyUI binary WebSocket preview frames (BinaryEventTypes 1=PREVIEW_IMAGE, 4=PREVIEW_IMAGE_WITH_METADATA)."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) <= 8:
+        return None, None
+    ev = struct.unpack(">I", raw[:4])[0]
+    if ev == 1:  # PREVIEW_IMAGE: 4B event + 4B img_type (1=JPEG, 2=PNG) + image bytes
+        itype = struct.unpack(">I", raw[4:8])[0]
+        return bytes(raw[8:]), ("image/png" if itype == 2 else "image/jpeg")
+    if ev == 4:  # PREVIEW_IMAGE_WITH_METADATA: 4B event + 4B meta_len + json + image bytes
+        mlen = struct.unpack(">I", raw[4:8])[0]
+        if len(raw) <= 8 + mlen:
+            return None, None
+        mime = "image/jpeg"
+        try:
+            meta = json.loads(raw[8:8 + mlen].decode("utf-8", errors="replace"))
+            mime = str(meta.get("image_type") or "image/jpeg")
+        except Exception:
+            pass
+        return bytes(raw[8 + mlen:]), mime
+    return None, None
 
 
 def up():
@@ -25,19 +188,106 @@ def _post(path, obj):
     return json.load(urllib.request.urlopen(req, timeout=60))
 
 
-def _run(wf, timeout=1800):
-    pid = _post("/prompt", {"prompt": wf, "client_id": "lmrunner"})["prompt_id"]
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        h = json.load(urllib.request.urlopen(f"{COMFY}/history/{pid}", timeout=30))
-        if pid in h and h[pid].get("status", {}).get("completed") is not None:
-            st = h[pid]["status"]
-            if st.get("status_str") != "success":
-                msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
-                raise RuntimeError("ComfyUI error: " + (msgs[0][1].get("exception_message", "")[:300] if msgs else str(st)[:300]))
-            return [i for n in h[pid]["outputs"].values() for i in n.get("images", [])], time.time() - t0
-        time.sleep(0.5)
-    raise TimeoutError("ComfyUI did not finish in time")
+def _run(wf, timeout=1800, job_id=None, stage_prefix=""):
+    cid = f"lmrunner-{uuid.uuid4().hex[:8]}"
+    stop_ws = threading.Event()
+    ws_ready = threading.Event()
+    ws_prompt_id = {"pid": None}
+
+    def _ws_loop():
+        try:
+            from websockets.sync.client import connect as ws_connect
+        except Exception:
+            ws_ready.set()
+            return
+        try:
+            with ws_connect(f"{COMFY_WS}?clientId={cid}", open_timeout=4, close_timeout=2, max_size=16 * 1024 * 1024) as ws:
+                ws_ready.set()
+                while not stop_ws.is_set():
+                    try:
+                        msg = ws.recv(timeout=0.4)
+                    except TimeoutError:
+                        continue
+                    except Exception:
+                        break
+                    if isinstance(msg, (bytes, bytearray)):
+                        img_b, mime = _parse_comfy_preview(msg)
+                        if img_b and job_id:
+                            flux_job_set_preview(job_id, img_b, mime)
+                        continue
+                    if not isinstance(msg, str) or not job_id:
+                        continue
+                    try:
+                        ev = json.loads(msg)
+                    except Exception:
+                        continue
+                    etype = ev.get("type")
+                    d = ev.get("data") or {}
+                    pid_cur = ws_prompt_id["pid"]
+                    if pid_cur and d.get("prompt_id") and d.get("prompt_id") != pid_cur:
+                        continue
+                    pfx = (stage_prefix + " · ") if stage_prefix else ""
+                    if etype == "executing":
+                        nid = d.get("node")
+                        if nid is None:
+                            flux_job_update(job_id, stage="finishing", label=f"{pfx}Finalizing output…", pct=100)
+                        else:
+                            ctype = (wf.get(str(nid)) or {}).get("class_type", "")
+                            st, lbl = _NODE_STAGE_LABELS.get(ctype, ("running", f"Running {ctype or 'node'}…"))
+                            upd = {"stage": st, "node": str(nid), "node_class": ctype, "label": f"{pfx}{lbl}"}
+                            if st == "decoding":
+                                upd["pct"] = 96
+                            elif st == "saving":
+                                upd["pct"] = 99
+                            flux_job_update(job_id, **upd)
+                    elif etype == "progress":
+                        val = int(d.get("value") or 0)
+                        mx = int(d.get("max") or 0)
+                        pct = int(round(100.0 * val / mx)) if mx > 0 else 0
+                        lbl = f"{pfx}Sampling · Step {val} / {mx} ({pct}%)" if mx > 0 else f"{pfx}Sampling…"
+                        flux_job_update(job_id, stage="sampling", step=val, max_steps=mx, pct=min(95, pct), label=lbl)
+                    elif etype == "progress_state":
+                        nodes_st = d.get("nodes") or {}
+                        for nid, ns in nodes_st.items():
+                            if ns.get("state") == "running":
+                                val = int(ns.get("value") or 0)
+                                mx = int(ns.get("max") or 0)
+                                ctype = (wf.get(str(nid)) or {}).get("class_type", "")
+                                if mx > 1 and ctype in ("KSampler", "SamplerCustomAdvanced"):
+                                    pct = int(round(100.0 * val / mx))
+                                    flux_job_update(
+                                        job_id, stage="sampling", node=str(nid), node_class=ctype,
+                                        step=val, max_steps=mx, pct=min(95, pct),
+                                        label=f"{pfx}Sampling · Step {val} / {mx} ({pct}%)",
+                                    )
+                                    break
+        except Exception:
+            ws_ready.set()
+
+    ws_thread = None
+    if job_id:
+        ws_thread = threading.Thread(target=_ws_loop, daemon=True)
+        ws_thread.start()
+        ws_ready.wait(timeout=2.5)
+
+    try:
+        pid = _post("/prompt", {"prompt": wf, "client_id": cid})["prompt_id"]
+        ws_prompt_id["pid"] = pid
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            h = json.load(urllib.request.urlopen(f"{COMFY}/history/{pid}", timeout=30))
+            if pid in h and h[pid].get("status", {}).get("completed") is not None:
+                st = h[pid]["status"]
+                if st.get("status_str") != "success":
+                    msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
+                    raise RuntimeError("ComfyUI error: " + (msgs[0][1].get("exception_message", "")[:300] if msgs else str(st)[:300]))
+                return [i for n in h[pid]["outputs"].values() for i in n.get("images", [])], time.time() - t0
+            time.sleep(0.45)
+        raise TimeoutError("ComfyUI did not finish in time")
+    finally:
+        stop_ws.set()
+        if ws_thread is not None:
+            ws_thread.join(timeout=1.5)
 
 
 def multiview(prompt, out_dir, seed=42, steps=30, image=None):
@@ -356,24 +606,31 @@ def flux_generate(
     hires=False,
     model_family=None,
     upsample=None,
+    job_id=None,
 ):
     """Run FLUX 3 Image Klein (default) or FLUX.2 Klein Text-to-Image / Multi-Reference Image Edit via ComfyUI API,
-    with automatic Qwen4 prompt upsampling for FLUX 3, optional LocalAIConsistencyFilter Best-of-N ranking,
+    with automatic Qwen4 prompt upsampling for FLUX 3, live WebSocket step/preview tracking, optional LocalAIConsistencyFilter,
     OCR label verification, and Real-ESRGAN / Hires upscaling. Returns (Path, seconds, meta_dict)."""
     global _LAST_FLUX_FAMILY
     import math, random
     info = flux_models(family=model_family)
     if not info["ready"]:
+        if job_id:
+            flux_job_update(job_id, stage="error", done=True, error="FLUX models not ready.")
         raise RuntimeError("FLUX models not ready. Missing: " + ", ".join(info["missing"]))
     is_flux3 = (info.get("family") == "flux3")
     cur_fam = info.get("family") or ("flux3" if is_flux3 else "flux2")
+    w = max(512, min(1536, int(round(int(width) / 16) * 16)))
+    h = max(512, min(1536, int(round(int(height) / 16) * 16)))
+    st = max(1, min(60, int(steps if steps is not None else info["default_steps"])))
+    if job_id:
+        if job_id not in _FLUX_JOBS:
+            flux_job_init(job_id, variant=info["variant"], width=w, height=h, prompt=prompt)
+        flux_job_update(job_id, variant=info["variant"], width=w, height=h, max_steps=st, stage="loading", label=f"Preparing {info['variant']}…")
     # Free cached ComfyUI weights when switching between FLUX 3 and FLUX 2 to prevent VRAM OOM alongside loaded LLMs
     if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != cur_fam:
         _comfy_free()
     _LAST_FLUX_FAMILY = cur_fam
-    w = max(512, min(1536, int(round(int(width) / 16) * 16)))
-    h = max(512, min(1536, int(round(int(height) / 16) * 16)))
-    st = max(1, min(60, int(steps if steps is not None else info["default_steps"])))
     c = float(cfg if cfg is not None else info["default_cfg"])
     has_quoted_text = bool((expected_text or "").strip()) or ('"' in str(prompt)) or ('\u201c' in str(prompt))
     # Auto-enable Best-of-4 + strict OCR only on FLUX.2; FLUX 3 handles text natively in 1 pass unless user opts in
@@ -400,12 +657,20 @@ def flux_generate(
     upsample_secs = 0.0
     upsample_model = None
     if do_upsample:
+        if job_id:
+            flux_job_update(job_id, stage="upsampling", label="Upsampling prompt via local LLM…", pct=4)
         up_txt, up_s, up_mid = upsample_flux3_prompt(prompt, width=w, height=h, refs=refs or None)
         if up_mid and up_txt and up_txt != effective_prompt:
             effective_prompt = up_txt
             upsampled_prompt = up_txt
             upsample_secs = up_s
             upsample_model = up_mid
+            if job_id:
+                flux_job_update(
+                    job_id, stage="loading", pct=8,
+                    label=f"Prompt upsampled ({up_s}s) · Queuing {info['variant']}…",
+                    upsampled_prompt=up_txt, upsample_model=up_mid, upsample_secs=up_s,
+                )
 
     attempts = (1 + max(0, int(max_retries if strict else 1))) if effective_strict else 1
     base_seed = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
@@ -540,13 +805,17 @@ def flux_generate(
             wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": rep_prefix}}
 
         try:
-            imgs, secs = _run(wf, timeout=600)
+            imgs, secs = _run(wf, timeout=600, job_id=job_id)
         except RuntimeError as e:
             if "out of memory" in str(e).lower() or "oom" in str(e).lower():
+                if job_id:
+                    flux_job_update(job_id, stage="loading", label="Freeing VRAM & retrying render…", step=0, pct=5)
                 _comfy_free()
                 time.sleep(1.5)
-                imgs, secs = _run(wf, timeout=600)
+                imgs, secs = _run(wf, timeout=600, job_id=job_id)
             else:
+                if job_id:
+                    flux_job_update(job_id, stage="error", done=True, error=str(e))
                 raise
         total_secs += secs
         if not imgs:
@@ -587,15 +856,21 @@ def flux_generate(
     }
     up_scale = int(upscale or (2 if hires else 0))
     if up_scale in (2, 4):
+        if job_id:
+            flux_job_update(job_id, stage="upscaling", step=0, max_steps=4 if hires else 1, pct=0,
+                            label=("Running Real-ESRGAN 2× + FLUX Hires refine…" if hires else f"Running Real-ESRGAN {up_scale}× upscale…"))
         up_out, up_secs, up_meta = flux_upscale(
             out, out, scale=up_scale, anime=bool(upscale_anime), hires=bool(hires),
             prompt=effective_prompt, seed=best_overall["seed"], lora=lora, model_family=info.get("family"),
+            job_id=job_id,
         )
         total_secs += up_secs
         meta["width"] = up_meta["width"]
         meta["height"] = up_meta["height"]
         meta["upscaled"] = up_meta
         meta["secs"] = round(total_secs, 2)
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
     return out, total_secs, meta
 
 
@@ -614,7 +889,7 @@ def _pick_upscaler(anime=False):
     return avail[0]
 
 
-def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt="", seed=None, lora="", model_family=None):
+def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt="", seed=None, lora="", model_family=None, job_id=None):
     """Fast neural Real-ESRGAN upscale pass (2x supersampled or 4x native) with optional FLUX 3 / FLUX.2 Klein low-denoise
     hires detail refine pass via ComfyUI API. Returns (Path, secs, meta)."""
     import math, random
@@ -696,13 +971,15 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
         final_img = ["22", 0]
 
     wf["30"] = {"class_type": "SaveImage", "inputs": {"images": final_img, "filename_prefix": f"lmrunner/up_{stamp}"}}
-    imgs, secs = _run(wf, timeout=600)
+    imgs, secs = _run(wf, timeout=600, job_id=job_id, stage_prefix=("Hires 2×" if hires else f"Upscale {sc}×"))
     if not imgs:
         raise RuntimeError("Upscale workflow produced no output")
     src_out = COMFY_DIR / "output" / imgs[0].get("subfolder", "") / imgs[0]["filename"]
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(src_out, out)
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
     return out, secs, {"scale": sc, "model": up_model, "hires": bool(hires), "width": tw, "height": th, "secs": round(secs, 2)}
 
 

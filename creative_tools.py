@@ -26,6 +26,7 @@ def _ensure_comfy():
             with open(r"D:\LocalAI\logs\comfyui.log", "ab") as log:
                 _comfy = subprocess.Popen([str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
                                            "--enable-dynamic-vram", "--disable-auto-launch",
+                                           "--preview-method", "auto",
                                            "--listen", "127.0.0.1", "--port", "8188"], cwd=str(COMFY_PY.parent.parent),
                                           stdout=log, stderr=log, creationflags=0x08000000)
         for _ in range(120):

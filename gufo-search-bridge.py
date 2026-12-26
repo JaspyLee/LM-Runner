@@ -1573,7 +1573,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(500, {"ok": False, "error": str(e)})
         if self.path == "/flux/free":
             try:
-                import comfy_tools
+                import time, comfy_tools
                 comfy_tools._comfy_free()
                 time.sleep(0.4)
                 return self._send(200, {"ok": True, "dedicated_gb": gpu_dedicated_gb()})

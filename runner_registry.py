@@ -36,7 +36,7 @@ _DOWNLOAD_JOBS: dict[str, dict] = {}
 
 QUANT_RE = re.compile(
     r"(UD-Q\d+_K_(?:XL|L|M|S)|IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_(?:K_(?:XL|L|M|S|P)|[01]|K)|"
-    r"ROCmFP4|FP4|FP8|BF16|F16|MXFP4)",
+    r"MXFP4_MOE|ROCmFP4|FP4|FP8|BF16|F16|MXFP4)",
     re.I,
 )
 
@@ -180,7 +180,7 @@ def quant_quality(name: str) -> dict:
             "tool_calling": "fair",
             "note": f"{q} is compact; for heavy agentic coding prefer UD-Q4_K_XL, Q5_K_M, or Q6_K.",
         }
-    if q in ("UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "Q4_K_XL", "Q4_K_P", "Q5_K_M", "Q5_K_L", "Q5_K_P", "Q6_K", "Q6_K_P", "Q8_0", "Q8_K_P", "BF16", "F16", "FP8", "ROCMFP4", "MXFP4"):
+    if q in ("UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "Q4_K_XL", "Q4_K_P", "Q5_K_M", "Q5_K_L", "Q5_K_P", "Q6_K", "Q6_K_P", "Q8_0", "Q8_K_P", "BF16", "F16", "FP8", "ROCMFP4", "MXFP4", "MXFP4_MOE"):
         return {
             "quant": q,
             "tier": "great",
@@ -196,6 +196,7 @@ def profile_gguf(path: Path, mtp_dir: Path | None = None) -> dict:
     m = re.match(r"^(.+)-\d{5}-of-\d{5}\.gguf$", name)
     is_flash = "flash-next" in name.lower()
     is_qwen4 = "qwen4" in name.lower()
+    is_nemochonk = "nemochonk" in name.lower()
     if m and is_flash and name.endswith("-00001-of-00002.gguf"):
         total_bytes = path.stat().st_size if path.is_file() else 0
         shards = 2
@@ -210,7 +211,7 @@ def profile_gguf(path: Path, mtp_dir: Path | None = None) -> dict:
     size_gb = total_bytes / 2**30
     is_ssm = False
     has_mtp = False
-    is_moe = bool(re.search(r"-A\d+B|moe|flash-next|qwen4|chadrock|ace[- ]?saber", name, re.I))
+    is_moe = bool(re.search(r"-A\d+B|moe|flash-next|qwen4|chadrock|ace[- ]?saber|nemochonk", name, re.I))
     try:
         with path.open("rb") as f:
             hdr = f.read(8 * 1024 * 1024)
@@ -230,7 +231,7 @@ def profile_gguf(path: Path, mtp_dir: Path | None = None) -> dict:
             has_mtp = True
             sidecar_mtp = "mtp-Qwen4-35B-A3B-Q8_0.gguf"
 
-    kv_gb = 9.0 if is_flash else (6.5 if is_ssm else (min(max(2.0, size_gb * 0.45), 12.0) + 1.5))
+    kv_gb = 9.0 if is_flash else (12.0 if is_nemochonk else (6.5 if is_ssm else (min(max(2.0, size_gb * 0.45), 12.0) + 1.5)))
     est_vram = round(size_gb + kv_gb, 1)
     qinfo = quant_quality(name)
     return {

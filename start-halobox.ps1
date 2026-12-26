@@ -26,6 +26,7 @@ $head = [Text.Encoding]::ASCII.GetString($buf, 0, $n)
 $isFlashNext = $alias -match '(?i)flash-next'
 $isQwen4 = $alias -match '(?i)qwen4'
 $isMuseGlimmer = $alias -match '(?i)muse[-_ ]?glimmer'
+$isNemoChonk = $alias -match '(?i)nemochonk'
 if ($isFlashNext -and -not $Draft -and $Mode -eq 'mtp') {
     $autoDraft = "$root\mtp\mtp-Qwen3.8-Flash-Next-Q4_0.gguf"
     if (Test-Path $autoDraft) { $Draft = $autoDraft }
@@ -41,6 +42,9 @@ if ($isMuseGlimmer -and -not $Mmproj) {
     $mtmdPath = "$root\vulkan\mtmd.dll"
     $mtmdSupports15 = (Test-Path $mtmdPath) -and ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($mtmdPath)).Contains('muse-glimmer-1.5'))
     if ($mtmdSupports15 -and (Test-Path $autoMm)) { $Mmproj = $autoMm }
+} elseif ($isNemoChonk -and -not $Mmproj) {
+    $autoMm = Get-ChildItem $dir -Filter '*mmproj*nemochonk*.gguf' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+    if ($autoMm -and (Test-Path $autoMm)) { $Mmproj = $autoMm }
 } elseif ($isQwen4 -and -not $Mmproj) {
     $autoMm = if ($alias -match '(?i)hauhaucs.*aggressive' -and (Test-Path "$root\models\mmproj-Qwen4-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf")) {
         "$root\models\mmproj-Qwen4-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf"
@@ -54,15 +58,16 @@ if ($isMuseGlimmer -and -not $Mmproj) {
 if ($Mode -eq 'mtp' -and -not $Draft -and -not $head.Contains('nextn_predict_layers')) { $Mode = 'ngram' }
 if ($Mode -in 'dflash', 'dflash2' -and -not $Draft) { $Mode = 'ngram' }
 # Hybrid models (attention on 1 layer in 4, like Chadrock & Qwen4) hold 256k in ~5-6 GB. Full-attention models (like
-# Qwen3-Coder) or Flash-Next in 64 GB mode get 128k unless -Context says otherwise.
-if (-not $PSBoundParameters.ContainsKey('Context') -and ($isFlashNext -or $isMuseGlimmer -or (-not $isQwen4 -and -not $head.Contains('.ssm.')))) { $Context = 131072 }
+# Qwen3-Coder), NemoChonk-95B, or Flash-Next in 64 GB mode get 128k unless -Context says otherwise.
+if (-not $PSBoundParameters.ContainsKey('Context') -and ($isFlashNext -or $isMuseGlimmer -or $isNemoChonk -or (-not $isQwen4 -and -not $head.Contains('.ssm.')))) { $Context = 131072 }
 $kvType = if ($isFlashNext) { 'q8_0' } else { 'f16' }
 $hbParallel = if ($isFlashNext) { 1 } else { 2 }
-$reasonArgs = if ($isMuseGlimmer) { @('--reasoning', 'auto', '--reasoning-format', 'auto', '--reasoning-effort', 'low') } elseif ($isQwen4) { @('--reasoning', 'auto', '--reasoning-format', 'deepseek') } else { @('--reasoning', 'off', '--reasoning-format', 'deepseek', '--reasoning-budget', '0') }
+$reasonArgs = if ($isMuseGlimmer) { @('--reasoning', 'auto', '--reasoning-format', 'auto', '--reasoning-effort', 'low') } elseif ($isNemoChonk) { @('--reasoning', 'auto', '--reasoning-format', 'auto') } elseif ($isQwen4) { @('--reasoning', 'auto', '--reasoning-format', 'deepseek') } else { @('--reasoning', 'off', '--reasoning-format', 'deepseek', '--reasoning-budget', '0') }
+$sampArgs = if ($isNemoChonk) { @('--temp', '1.0', '--top-p', '1.0', '--min-p', '0.005') } else { @('--temp', '0.2', '--top-p', '0.9', '--top-k', '20', '--min-p', '0') }
 $a = @('-m', "`"$path`"", '--alias', $alias, '--host', '127.0.0.1', '--port', $Port, '--jinja', '-c', $Context) + $reasonArgs + @(
        '--no-context-shift',
        '-ngl', '999', '-fa', 'on', '-sm', 'none', '-b', '2048', '-ub', '512', '-dev', 'Vulkan0', '-t', '16', '-tb', '32',
-       '-ctk', $kvType, '-ctv', $kvType, '--parallel', $hbParallel, '--metrics', '--temp', '0.2', '--top-p', '0.9', '--top-k', '20', '--min-p', '0')
+       '-ctk', $kvType, '-ctv', $kvType, '--parallel', $hbParallel, '--metrics') + $sampArgs
 if ($isFlashNext) { $a += @('-lm', 'mmap', '--lazy-mode', 'on') }
 if ($Mmproj -and (Test-Path $Mmproj)) {
     $a += @('--mmproj', "`"$Mmproj`"")
@@ -72,8 +77,15 @@ if ($Mmproj -and (Test-Path $Mmproj)) {
     $a += @('--no-mmproj')
 }
 if ($CacheRamMiB -ge 0) { $a += @('--cache-ram', $CacheRamMiB) }
+$serverExe = if ($isNemoChonk -and (Test-Path "$root\vulkan-b13717\llama-server.exe")) { "$root\vulkan-b13717\llama-server.exe" } else { "$root\vulkan\llama-server.exe" }
 switch ($Mode) {
-    'mtp'     { $a += @('--spec-type', 'draft-mtp', '--spec-draft-device', 'Vulkan0', '--spec-draft-ngl', 'all', '--spec-draft-type-k', 'f16', '--spec-draft-type-v', 'f16', '--spec-draft-n-max', '4', '--spec-draft-n-min', '0', '--spec-draft-p-min', '0.0', '--spec-draft-mtp-vocab', '32768', '--spec-draft-mtp-pcum', '0.50') }
+    'mtp'     {
+        if ($isNemoChonk) {
+            $a += @('--spec-type', 'draft-mtp', '--spec-draft-n-max', '3', '--spec-draft-n-min', '0', '--spec-draft-p-min', '0.0')
+        } else {
+            $a += @('--spec-type', 'draft-mtp', '--spec-draft-device', 'Vulkan0', '--spec-draft-ngl', 'all', '--spec-draft-type-k', 'f16', '--spec-draft-type-v', 'f16', '--spec-draft-n-max', '4', '--spec-draft-n-min', '0', '--spec-draft-p-min', '0.0', '--spec-draft-mtp-vocab', '32768', '--spec-draft-mtp-pcum', '0.50')
+        }
+    }
     'ngram'   { $a += @('--spec-type', 'ngram-mod') }
     'dflash'  { $a += @('--spec-type', 'draft-dflash', '--spec-draft-device', 'Vulkan0', '--spec-draft-ngl', 'all', '--spec-draft-n-max', '15', '--spec-draft-n-min', '0') }
     'dflash2' { $a += @('--spec-type', 'draft-dflash2', '--spec-draft-device', 'Vulkan0', '--spec-draft-ngl', 'all', '--spec-draft-n-max', '8', '--spec-draft-n-min', '0') }
@@ -81,4 +93,4 @@ switch ($Mode) {
 if ($Draft -and $Mode -in 'mtp', 'dflash', 'dflash2') { $a += @('-md', "`"$Draft`"") }
 # What runs on the main port is read by LM Chat and the tray; a second server (the coding pair's planner) gets its own file.
 Set-Content $(if ($Port -eq 8083) { 'D:\LocalAI\halobox-running.txt' } else { "D:\LocalAI\halobox-running-$Port.txt" }) "$alias|$Mode" -Encoding ascii
-& "$root\vulkan\llama-server.exe" @a
+& $serverExe @a

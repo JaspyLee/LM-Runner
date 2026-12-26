@@ -6,8 +6,8 @@
 #   .\start-qwen.ps1
 #   .\start-qwen.ps1 -Port 8081 -Context 65536 -Extra '--think','off'
 param(
-    [ValidateSet('flashnext', 'orca', 'qwen4', 'qwen4heretic', 'qwen36heretic')]
-    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4/qwen4heretic = Qwen4-35B-A3B (+ NPU + MTP); qwen36heretic = Qwen3.6-35B-A3B Heretic (+ NPU + DFlash2/MTP); orca = uncensored Flash-Next (+ NPU + DFlash2)
+    [ValidateSet('flashnext', 'orca', 'qwen4', 'qwen4heretic', 'qwen36heretic', 'nemochonk')]
+    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4/qwen4heretic = Qwen4-35B-A3B (+ Vision + MTP); nemochonk = NemoChonk-Nano-95B-A7B Heretic (+ Vision + MTP); qwen36heretic = Qwen3.6-35B-A3B Heretic (+ NPU + DFlash2/MTP); orca = uncensored Flash-Next (+ DFlash2)
     [string]$Drafter = 'official',  # orca only: 'official' = the Unsloth MTP drafter (default; measured a hair faster with the NeosQ build, 2026-11-21), 'own' = NeosQ's drafter, 'off' = none
     [int]$Port = 8080,
     [int]$Context = 0,        # tokens per conversation (prompt + reply); 0 = the default below
@@ -70,8 +70,8 @@ function Wait-GpuRelease {
 }
 Wait-GpuRelease
 
-$needCommitGb = if ($Model -eq 'qwen36heretic') { 32.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } else { 95.0 }
-$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic')) { 4.0 } else { 8.0 }
+$needCommitGb = if ($Model -eq 'qwen36heretic') { 32.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } elseif ($Model -eq 'nemochonk') { 60.0 } else { 95.0 }
+$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic', 'nemochonk')) { 4.0 } else { 8.0 }
 $npuFloorRam    = if ($Model -eq 'orca' -and $Context -le 131072) { 16.0 } elseif ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic')) { 9.0 } else { $needHostGb }
 $npuFloorCommit = if ($Model -eq 'orca' -and $Context -le 131072) { 100.0 } else { $needCommitGb }
 
@@ -113,7 +113,7 @@ while ($true) {
 #   - GUFO_TWO_BANK=1 + GUFO_PREFILL_TILE=8192 causes NPU wait runaway -> GPU stall -> Kernel-Power 41 hard reset at pp8192+.
 #   - GUFO_NPU_WHOLE=1 + GUFO_PREFILL_TILE=4096 (NO GUFO_TWO_BANK) runs 100% crash-free with 0 us GPU stall across 540-648 layers,
 #     saves 1.45-3.6 GB GPU VRAM, cuts orca prefill scratch from 3.67 GiB -> 0.37 GiB, and boosts prefill (+2.5-4.4% full TDP, +14-16% power-capped).
-$npuDir = "$root\gufo\npu-tools"
+$npuDir = if (Test-Path "$root\gufo\npu-tools\runtime_mk") { "$root\gufo\npu-tools" } elseif (Test-Path "$root\gufo-v039-npu\npu-tools\runtime_mk") { "$root\gufo-v039-npu\npu-tools" } else { "$root\gufo\npu-tools" }
 $hasNpu = Test-Path "$npuDir\runtime_mk"
 $useNpu = $false
 if ($hasNpu -and ($env:GUFO_NPU -ne '0')) {
@@ -175,17 +175,31 @@ if ($Model -eq 'qwen4') {
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$q4\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    # Note: Gufo's Qwen3.8/Qwen4 loader currently rejects 2048-dim mmproj ("vision sidecar does not match the Qwen3.8 model"); use Halo-Box for Qwen4 vision.
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions $q4Sessions --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $mm = "$q4\vision\mmproj-BF16.gguf"
+    $mmArg = if (Test-Path $mm) { "--mmproj `"$mm`"" } else { '' }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg --sessions $q4Sessions --context $Context --served-model-name qwen4-35b --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen4heretic') {
     $qh = "$root\gufo-models\qwen4-35b-heretic"
     $first = "$qh\UD-Q4_K_XL\Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
     $mtp = "$qh\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
-    # Note: Gufo's Qwen3.8/Qwen4 loader currently rejects 2048-dim mmproj ("vision sidecar does not match the Qwen3.8 model"); use Halo-Box for Qwen4 vision.
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec --sessions $q4Sessions --context $Context --prefill-chunk 4096 --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $mm = "$qh\vision\mmproj-BF16.gguf"
+    $mmArg = if (Test-Path $mm) { "--mmproj `"$mm`"" } else { '' }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg --sessions $q4Sessions --context $Context --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
+} elseif ($Model -eq 'nemochonk') {
+    $first = "$root\halobox\models\NemoChonk-Nano-95B-A7B-Heretic-MXFP4_MOE-00001-of-00002.gguf"
+    if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
+    $mm = "$root\halobox\models\mmproj-NemoChonk-Nano-95B-A7B-Heretic-BF16.gguf"
+    $mmArg = if (Test-Path $mm) { "--mmproj `"$mm`"" } else { '' }
+    $spec = if ($Drafter -ne 'off') { '--speculative mtp' } else { '--speculative off' }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg --sessions $q4Sessions --context $Context --served-model-name nemochonk-95b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen36heretic') {
+    if (Test-Path "$root\gufo-v039-npu\gufo.exe") {
+        $exe = "$root\gufo-v039-npu\gufo.exe"
+        $exeDir = "$root\gufo-v039-npu"
+        Set-Location $exeDir
+    }
     $q36 = "$root\gufo-models\qwen36-35b-heretic"
     $first = "$q36\Qwen3.6-35B-A3B-heretic.Q4_K_XL.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }

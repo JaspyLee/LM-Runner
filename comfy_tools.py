@@ -40,13 +40,14 @@ _NODE_STAGE_LABELS = {
 }
 
 
-def flux_job_init(job_id, variant="", width=1024, height=1024, prompt=""):
+def flux_job_init(job_id, variant="", width=1024, height=1024, prompt="", chat_id=""):
     global _FLUX_LATEST_JOB
     if not job_id:
         return None
     now = time.time()
     rec = {
         "job_id": str(job_id),
+        "chat_id": str(chat_id or ""),
         "stage": "starting",
         "label": "Starting ComfyUI pipeline…",
         "node": "",
@@ -61,14 +62,17 @@ def flux_job_init(job_id, variant="", width=1024, height=1024, prompt=""):
         "upsampled_prompt": None,
         "upsample_model": None,
         "upsample_secs": 0.0,
+        "director_note": None,
         "started_at": now,
         "sample_started_at": None,
         "updated_at": now,
+        "finished_at": None,
         "preview_bytes": None,
         "preview_mime": "image/jpeg",
         "preview_seq": 0,
         "done": False,
         "error": None,
+        "result": None,
     }
     with _FLUX_JOBS_LOCK:
         _FLUX_JOBS[str(job_id)] = rec
@@ -79,6 +83,59 @@ def flux_job_init(job_id, variant="", width=1024, height=1024, prompt=""):
                 if k != _FLUX_LATEST_JOB:
                     _FLUX_JOBS.pop(k, None)
     return rec
+
+
+def flux_job_finish(job_id, result=None):
+    if not job_id:
+        return
+    with _FLUX_JOBS_LOCK:
+        rec = _FLUX_JOBS.get(str(job_id))
+        if not rec:
+            return
+        now = time.time()
+        rec["stage"] = "done"
+        rec["label"] = "Done"
+        rec["pct"] = 100
+        rec["done"] = True
+        rec["finished_at"] = now
+        rec["updated_at"] = now
+        if result is not None:
+            rec["result"] = result
+
+
+def _snapshot_job(rec, now):
+    elapsed = max(0.0, (float(rec["finished_at"]) if rec.get("finished_at") else now) - float(rec.get("started_at") or now))
+    step = int(rec.get("step") or 0)
+    max_steps = int(rec.get("max_steps") or 0)
+    eta_s = None
+    if not rec.get("done") and rec.get("stage") == "sampling" and step >= 1 and max_steps > step:
+        s0 = rec.get("sample_started_at")
+        if s0 and now > s0:
+            per_step = (now - s0) / float(step)
+            eta_s = round(max(0.0, per_step * (max_steps - step)), 1)
+    out = {k: v for k, v in rec.items() if k not in ("preview_bytes", "started_at", "sample_started_at", "updated_at")}
+    out["ok"] = True
+    out["found"] = True
+    out["has_preview"] = bool(rec.get("preview_bytes"))
+    out["elapsed_s"] = round(elapsed, 1)
+    out["eta_s"] = eta_s
+    return out
+
+
+def flux_active_jobs(recent_secs=180):
+    now = time.time()
+    active, recent = [], []
+    with _FLUX_JOBS_LOCK:
+        for rec in sorted(_FLUX_JOBS.values(), key=lambda r: float(r.get("started_at") or 0), reverse=True):
+            if not rec.get("done"):
+                # Auto-expire orphaned jobs untouched for >20 min
+                if now - float(rec.get("updated_at") or now) < 1200:
+                    active.append(_snapshot_job(rec, now))
+            else:
+                fin = float(rec.get("finished_at") or rec.get("updated_at") or 0)
+                if (now - fin) <= float(recent_secs) and (rec.get("result") or rec.get("error")):
+                    recent.append(_snapshot_job(rec, now))
+    return {"ok": True, "active": active, "recent": recent[:6]}
 
 
 def flux_job_update(job_id, **kw):
@@ -117,23 +174,7 @@ def flux_job_status(job_id=None):
         rec = _FLUX_JOBS.get(jid)
         if not rec:
             return {"ok": False, "found": False, "job_id": jid}
-        now = time.time()
-        elapsed = max(0.0, now - float(rec.get("started_at") or now))
-        step = int(rec.get("step") or 0)
-        max_steps = int(rec.get("max_steps") or 0)
-        eta_s = None
-        if rec.get("stage") == "sampling" and step >= 1 and max_steps > step:
-            s0 = rec.get("sample_started_at")
-            if s0 and now > s0:
-                per_step = (now - s0) / float(step)
-                eta_s = round(max(0.0, per_step * (max_steps - step)), 1)
-        out = {k: v for k, v in rec.items() if k not in ("preview_bytes", "started_at", "sample_started_at", "updated_at")}
-        out["ok"] = True
-        out["found"] = True
-        out["has_preview"] = bool(rec.get("preview_bytes"))
-        out["elapsed_s"] = round(elapsed, 1)
-        out["eta_s"] = eta_s
-        return out
+        return _snapshot_job(rec, time.time())
 
 
 def flux_job_preview(job_id=None):
@@ -470,17 +511,53 @@ FLUX3_I2I_UPSAMPLE_SYS = (
 )
 
 
-def upsample_flux3_prompt(prompt, width=1024, height=1024, refs=None, llm_base="http://127.0.0.1:8080/v1"):
-    """Expand a user prompt into a rich FLUX 3 Image Klein caption/edit instruction using the already-loaded local LLM
-    (e.g. Qwen4 35B Uncensored Q6 with native Vision for reference images). Falls back cleanly to raw prompt if offline."""
+_ASPECT_MAP = {
+    "1:1": (1024, 1024),
+    "16:9": (1344, 768),
+    "9:16": (768, 1344),
+    "3:2": (1248, 832),
+    "2:3": (832, 1248),
+    "4:3": (1152, 864),
+    "3:4": (864, 1152),
+    "21:9": (1440, 608),
+}
+
+
+def upsample_flux3_prompt(
+    prompt,
+    width=1024,
+    height=1024,
+    refs=None,
+    user_set_size=False,
+    user_set_steps=False,
+    fast=None,
+    llm_base="http://127.0.0.1:8080/v1",
+):
+    """Single-pass LLM Director + Prompt Upsampler for FLUX 3 Image Klein using the already-loaded local LLM
+    (e.g. Qwen4 35B Uncensored Q6 with native Vision for reference images).
+    Returns (caption, secs, model_id, tweaks_dict). Falls back cleanly to raw prompt if offline."""
     import base64, io, math, re
     raw = str(prompt or "").strip()
     if not raw:
-        return raw, 0.0, None
+        return raw, 0.0, None, {}
     t0 = time.time()
     g = math.gcd(int(width), int(height)) or 1
     rw, rh = int(width) // g, int(height) // g
     is_edit = bool(refs)
+
+    # If user already wrote a long, richly detailed T2I caption (>=115 words), preserve it verbatim
+    if (not is_edit) and len(raw.split()) >= 115:
+        return raw, 0.0, None, {"skipped": "already detailed"}
+
+    director_addendum = (
+        "\n\nReturn ONLY a single compact JSON object (no markdown fences, no extra prose) with keys:\n"
+        "- \"caption\": string (the full expanded caption/edit instruction following all rules above; keep every quoted text verbatim)\n"
+        "- \"aspect\": one of \"keep\", \"1:1\", \"16:9\", \"9:16\", \"3:2\", \"2:3\", \"4:3\", \"3:4\" "
+        + ("(MUST be \"keep\" because the user locked the canvas size)\n" if user_set_size else "(pick the most natural composition ratio when the prompt implies landscape/portrait/cinematic/wallpaper, else \"keep\")\n")
+        + "- \"steps\": integer 8 to 16 (8-10 for simple clean scenes/edits, 12-16 for crowded multi-subject scenes or dense small text)\n"
+        "- \"alpha\": float 7.5 to 17.0 (timestep shift: 14-16 for rich from-scratch composition, 8-11 for subtle edits or fine texture tweaks)\n"
+        "- \"note\": very short 3-6 word tuning rationale"
+    )
 
     for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
         try:
@@ -488,33 +565,30 @@ def upsample_flux3_prompt(prompt, width=1024, height=1024, refs=None, llm_base="
                 md = json.load(mr)
                 m0 = (md.get("data") or [{}])[0]
                 mid = m0.get("id") or "local"
-                mods = ((m0.get("architecture") or {}).get("input_modalities")) or []
-                has_vision = ("image" in mods) or True  # Gufo serves Qwen4 mmproj even if /models omits modalities
             if is_edit:
                 user_text = (
                     "Reference images follow in order (the first image, the second image, ...).\n"
-                    f"User request: {raw}\nOutput the caption."
+                    f"User request: {raw}\nReturn the JSON object."
                 )
                 content = []
-                if has_vision:
-                    from PIL import Image
-                    for rp in list(refs)[:4]:
-                        try:
-                            with Image.open(rp) as im:
-                                im = im.convert("RGB")
-                                im.thumbnail((768, 768), Image.Resampling.LANCZOS)
-                                buf = io.BytesIO()
-                                im.save(buf, format="JPEG", quality=85)
-                                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-                            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-                        except Exception:
-                            pass
+                from PIL import Image
+                for rp in list(refs)[:4]:
+                    try:
+                        with Image.open(rp) as im:
+                            im = im.convert("RGB")
+                            im.thumbnail((768, 768), Image.Resampling.LANCZOS)
+                            buf = io.BytesIO()
+                            im.save(buf, format="JPEG", quality=85)
+                            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                        content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+                    except Exception:
+                        pass
                 content.append({"type": "text", "text": user_text})
                 user_msg = content if len(content) > 1 else user_text
-                sys_msg = FLUX3_I2I_UPSAMPLE_SYS
+                sys_msg = FLUX3_I2I_UPSAMPLE_SYS + director_addendum
             else:
                 user_msg = f"TARGET CANVAS: {rw}:{rh}\n{raw}"
-                sys_msg = FLUX3_T2I_UPSAMPLE_SYS
+                sys_msg = FLUX3_T2I_UPSAMPLE_SYS + director_addendum
 
             body = json.dumps({
                 "model": mid,
@@ -522,8 +596,8 @@ def upsample_flux3_prompt(prompt, width=1024, height=1024, refs=None, llm_base="
                     {"role": "system", "content": sys_msg},
                     {"role": "user", "content": user_msg},
                 ],
-                "temperature": 0.65,
-                "max_tokens": 700,
+                "temperature": 0.55,
+                "max_tokens": 780,
                 "chat_template_kwargs": {"enable_thinking": False},
             }).encode("utf-8")
             req = urllib.request.Request(base.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json"})
@@ -531,13 +605,38 @@ def upsample_flux3_prompt(prompt, width=1024, height=1024, refs=None, llm_base="
                 msg = (json.load(cr).get("choices") or [{}])[0].get("message") or {}
                 txt = (msg.get("content") or "").strip()
             txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
-            if len(txt) >= 2 and ((txt[0] == '"' and txt[-1] == '"') or (txt[0] == "'" and txt[-1] == "'")):
-                txt = txt[1:-1].strip()
-            if len(txt) >= 24:
-                return txt, round(time.time() - t0, 2), mid
+            txt_clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I).strip()
+
+            tweaks = {}
+            caption = None
+            idx = txt_clean.find("{")
+            if idx >= 0:
+                try:
+                    obj, _ = json.JSONDecoder().raw_decode(txt_clean[idx:])
+                    if isinstance(obj, dict) and isinstance(obj.get("caption"), str) and len(obj["caption"].strip()) >= 20:
+                        caption = obj["caption"].strip()
+                        asp = str(obj.get("aspect") or "keep").strip()
+                        if (not user_set_size) and asp in _ASPECT_MAP:
+                            tweaks["aspect"] = asp
+                            tweaks["width"], tweaks["height"] = _ASPECT_MAP[asp]
+                        if (not user_set_steps) and (not fast) and isinstance(obj.get("steps"), (int, float)):
+                            tweaks["steps"] = max(8, min(16, int(round(obj["steps"]))))
+                        if isinstance(obj.get("alpha"), (int, float)):
+                            tweaks["alpha"] = round(max(7.0, min(18.0, float(obj["alpha"]))), 2)
+                        if obj.get("note"):
+                            tweaks["note"] = str(obj["note"]).strip()[:80]
+                except Exception:
+                    pass
+            if caption is None:
+                if len(txt_clean) >= 2 and ((txt_clean[0] == '"' and txt_clean[-1] == '"') or (txt_clean[0] == "'" and txt_clean[-1] == "'")):
+                    txt_clean = txt_clean[1:-1].strip()
+                if len(txt_clean) >= 24 and not txt_clean.startswith("{"):
+                    caption = txt_clean
+            if caption:
+                return caption, round(time.time() - t0, 2), mid, tweaks
         except Exception:
             continue
-    return raw, round(time.time() - t0, 2), None
+    return raw, round(time.time() - t0, 2), None, {}
 
 
 def flux_models(family=None):
@@ -607,10 +706,15 @@ def flux_generate(
     model_family=None,
     upsample=None,
     job_id=None,
+    fast=None,
+    alpha=None,
+    user_set_size=False,
+    user_set_steps=False,
 ):
     """Run FLUX 3 Image Klein (default) or FLUX.2 Klein Text-to-Image / Multi-Reference Image Edit via ComfyUI API,
-    with automatic Qwen4 prompt upsampling for FLUX 3, live WebSocket step/preview tracking, optional LocalAIConsistencyFilter,
-    OCR label verification, and Real-ESRGAN / Hires upscaling. Returns (Path, seconds, meta_dict)."""
+    with single-pass local LLM Director + prompt upsampling, Lightning fast-draft mode (--fast / --turbo),
+    live WebSocket step/preview tracking, optional LocalAIConsistencyFilter, and Real-ESRGAN / Hires upscaling.
+    Returns (Path, seconds, meta_dict)."""
     global _LAST_FLUX_FAMILY
     import math, random
     info = flux_models(family=model_family)
@@ -620,13 +724,22 @@ def flux_generate(
         raise RuntimeError("FLUX models not ready. Missing: " + ", ".join(info["missing"]))
     is_flux3 = (info.get("family") == "flux3")
     cur_fam = info.get("family") or ("flux3" if is_flux3 else "flux2")
+    fast_mode = ("turbo" if str(fast or "").lower() == "turbo" else ("fast" if fast else None))
     w = max(512, min(1536, int(round(int(width) / 16) * 16)))
     h = max(512, min(1536, int(round(int(height) / 16) * 16)))
-    st = max(1, min(60, int(steps if steps is not None else info["default_steps"])))
+    if steps is not None:
+        st = max(1, min(60, int(steps)))
+    elif is_flux3 and fast_mode == "turbo":
+        st = 4
+    elif is_flux3 and fast_mode == "fast":
+        st = 6
+    else:
+        st = max(1, min(60, int(info["default_steps"])))
     if job_id:
         if job_id not in _FLUX_JOBS:
             flux_job_init(job_id, variant=info["variant"], width=w, height=h, prompt=prompt)
-        flux_job_update(job_id, variant=info["variant"], width=w, height=h, max_steps=st, stage="loading", label=f"Preparing {info['variant']}…")
+        v_tag = info["variant"] + (" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else ""))
+        flux_job_update(job_id, variant=v_tag, width=w, height=h, max_steps=st, stage="loading", label=f"Preparing {v_tag}…")
     # Free cached ComfyUI weights when switching between FLUX 3 and FLUX 2 to prevent VRAM OOM alongside loaded LLMs
     if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != cur_fam:
         _comfy_free()
@@ -650,27 +763,68 @@ def flux_generate(
     refs = refs[:10 if is_flux3 else 4]
     use_filter = (batch > 1) or bool(strict) or bool((expected_text or "").strip()) or ((not is_flux3) and has_quoted_text)
 
-    # FLUX 3 Image Klein performs much better with rich scene captions; upsample via local Qwen4 unless --raw
+    # FLUX 3 Image Klein: single-pass LLM Director + prompt upsampler unless --raw
     do_upsample = (is_flux3 if upsample is None else bool(upsample))
     effective_prompt = str(prompt)
     upsampled_prompt = None
     upsample_secs = 0.0
     upsample_model = None
+    director_tweaks = {}
+    director_note = None
+    eff_alpha = float(alpha) if (alpha is not None and float(alpha) > 1.0) else 16.0
     if do_upsample:
         if job_id:
-            flux_job_update(job_id, stage="upsampling", label="Upsampling prompt via local LLM…", pct=4)
-        up_txt, up_s, up_mid = upsample_flux3_prompt(prompt, width=w, height=h, refs=refs or None)
+            flux_job_update(job_id, stage="upsampling", label="LLM Director optimizing prompt & settings…", pct=4)
+        up_txt, up_s, up_mid, tw = upsample_flux3_prompt(
+            prompt, width=w, height=h, refs=refs or None,
+            user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None), fast=fast_mode,
+        )
+        director_tweaks = tw or {}
+        if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):
+            w, h = int(director_tweaks["width"]), int(director_tweaks["height"])
+        if (not user_set_steps) and (steps is None) and (not fast_mode) and director_tweaks.get("steps"):
+            st = int(director_tweaks["steps"])
+        if alpha is None and director_tweaks.get("alpha"):
+            eff_alpha = float(director_tweaks["alpha"])
         if up_mid and up_txt and up_txt != effective_prompt:
             effective_prompt = up_txt
             upsampled_prompt = up_txt
             upsample_secs = up_s
             upsample_model = up_mid
-            if job_id:
-                flux_job_update(
-                    job_id, stage="loading", pct=8,
-                    label=f"Prompt upsampled ({up_s}s) · Queuing {info['variant']}…",
-                    upsampled_prompt=up_txt, upsample_model=up_mid, upsample_secs=up_s,
-                )
+
+    # Apply Lightning Fast-Draft / Turbo resolution scaling AFTER any Director aspect pick (preserving aspect ratio!)
+    if is_flux3 and fast_mode:
+        max_draft = 640 if fast_mode == "turbo" else 768
+        if max(w, h) > max_draft:
+            sc_f = float(max_draft) / float(max(w, h))
+            w = max(512, int(round((w * sc_f) / 16) * 16))
+            h = max(512, int(round((h * sc_f) / 16) * 16))
+
+    # Build concise Director summary string for UI transparency
+    dn_parts = []
+    if director_tweaks.get("aspect"):
+        dn_parts.append(director_tweaks["aspect"])
+    if fast_mode == "turbo":
+        dn_parts.append(f"Turbo {st}st")
+    elif fast_mode == "fast":
+        dn_parts.append(f"Fast Draft {st}st")
+    elif director_tweaks.get("steps"):
+        dn_parts.append(f"{st} steps")
+    if is_flux3 and abs(eff_alpha - 16.0) >= 0.25:
+        dn_parts.append(f"α={eff_alpha:g}")
+    if director_tweaks.get("note"):
+        dn_parts.append(director_tweaks["note"])
+    if dn_parts:
+        director_note = " · ".join(dn_parts)
+
+    if job_id and (upsampled_prompt or director_note):
+        v_tag = info["variant"] + (" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else ""))
+        flux_job_update(
+            job_id, stage="loading", pct=8, width=w, height=h, max_steps=st, variant=v_tag,
+            label=f"Director ready ({upsample_secs}s) · Queuing {v_tag}…",
+            upsampled_prompt=upsampled_prompt, upsample_model=upsample_model, upsample_secs=upsample_secs,
+            director_note=director_note,
+        )
 
     attempts = (1 + max(0, int(max_retries if strict else 1))) if effective_strict else 1
     base_seed = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
@@ -682,8 +836,8 @@ def flux_generate(
         stamp = int(time.time() * 1000)
 
         if is_flux3:
-            # Official BFL FLUX 3 Image Klein ComfyUI graph (alpha=16.0 -> shift=log(16)=2.77259, euler/simple)
-            flux3_shift = round(math.log(16.0), 5)
+            # Official BFL FLUX 3 Image Klein ComfyUI graph (shift=log(alpha), euler/simple)
+            flux3_shift = round(math.log(max(2.0, eff_alpha)), 5)
             wf = {
                 "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
                 "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux3", "device": "default"}},
@@ -841,15 +995,18 @@ def flux_generate(
         grid_out = out.with_name(out.stem + "_grid.png")
         shutil.copy(best_overall["grid_src"], grid_out)
 
+    v_label = info["variant"] + (" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else ""))
     meta = {
-        "variant": info["variant"], "family": info.get("family", "flux2"),
+        "variant": v_label, "family": info.get("family", "flux2"),
         "unet": info["unet"], "clip": info["clip"], "vae": info["vae"],
-        "width": w, "height": h, "steps": st, "cfg": c, "seed": best_overall["seed"],
+        "width": w, "height": h, "steps": st, "cfg": c, "alpha": round(eff_alpha, 2) if is_flux3 else None,
+        "fast": fast_mode, "seed": best_overall["seed"],
         "refs": len(refs), "best_of": batch, "attempts": best_overall["attempts"],
         "loras": applied_loras,
         "upsampled_prompt": upsampled_prompt,
         "upsample_model": upsample_model,
         "upsample_secs": upsample_secs,
+        "director_note": director_note,
         "secs": round(total_secs, 2),
         "grid_path": str(grid_out) if grid_out else None,
         "consistency": best_overall["rep"],

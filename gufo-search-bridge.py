@@ -1099,6 +1099,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, comfy_tools.flux_job_status(jid))
             except Exception as e:
                 return self._send(500, {"ok": False, "error": str(e)})
+        if parsed_req.path == "/flux/active":
+            try:
+                import comfy_tools
+                return self._send(200, comfy_tools.flux_active_jobs())
+            except Exception as e:
+                return self._send(500, {"ok": False, "active": [], "recent": [], "error": str(e)})
         if parsed_req.path == "/flux/preview":
             try:
                 import comfy_tools
@@ -1473,8 +1479,14 @@ class Handler(BaseHTTPRequestHandler):
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
+                fast = req.get("fast")
+                alpha = req.get("alpha")
+                alpha = float(alpha) if alpha not in (None, "", 0) else None
+                user_set_size = bool(req.get("user_set_size"))
+                user_set_steps = bool(req.get("user_set_steps"))
+                chat_id = str(req.get("chat_id") or "").strip()
                 job_id = str(req.get("job_id") or "").strip() or f"fx_{stamp}"
-                comfy_tools.flux_job_init(job_id, variant=("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"), width=w, height=h, prompt=prompt)
+                comfy_tools.flux_job_init(job_id, variant=("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"), width=w, height=h, prompt=prompt, chat_id=chat_id)
                 if not comfy_tools.up():
                     comfy_tools.flux_job_update(job_id, stage="starting", label="Starting ComfyUI backend…", pct=2)
                 creative_tools._ensure_comfy()
@@ -1483,6 +1495,7 @@ class Handler(BaseHTTPRequestHandler):
                     images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
                     upscale=upscale, upscale_anime=upscale_anime, hires=hires,
                     model_family=model_family, upsample=upsample, job_id=job_id,
+                    fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None
@@ -1490,12 +1503,14 @@ class Handler(BaseHTTPRequestHandler):
                     gp = Path(meta["grid_path"])
                     if gp.is_file():
                         grid_rel = gp.relative_to(_ws_path(".")).as_posix()
-                return self._send(200, {
-                    "ok": True, "job_id": job_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                res_payload = {
+                    "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "grid_rel": grid_rel,
                     "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
                     "prompt": prompt, **meta,
-                })
+                }
+                comfy_tools.flux_job_finish(job_id, res_payload)
+                return self._send(200, res_payload)
             except Exception as e:
                 try:
                     if "job_id" in locals() and job_id:
@@ -1524,8 +1539,9 @@ class Handler(BaseHTTPRequestHandler):
                 anime = bool(req.get("anime"))
                 hires = bool(req.get("hires"))
                 prompt = str(req.get("prompt") or "")
+                chat_id = str(req.get("chat_id") or "").strip()
                 job_id = str(req.get("job_id") or "").strip() or f"up_{int(time.time()*1000)}"
-                comfy_tools.flux_job_init(job_id, variant=("Hires 2×" if hires else f"ESRGAN {scale}×"), prompt=prompt)
+                comfy_tools.flux_job_init(job_id, variant=("Hires 2×" if hires else f"ESRGAN {scale}×"), prompt=prompt, chat_id=chat_id)
                 if not comfy_tools.up():
                     comfy_tools.flux_job_update(job_id, stage="starting", label="Starting ComfyUI backend…", pct=2)
                 stamp = int(time.time() * 1000)
@@ -1534,10 +1550,12 @@ class Handler(BaseHTTPRequestHandler):
                 creative_tools._ensure_comfy()
                 saved, secs, meta = comfy_tools.flux_upscale(src, out, scale=scale, anime=anime, hires=hires, prompt=prompt, job_id=job_id)
                 rel = saved.relative_to(_ws_path(".")).as_posix()
-                return self._send(200, {
-                    "ok": True, "job_id": job_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                res_payload = {
+                    "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "prompt": prompt, **meta,
-                })
+                }
+                comfy_tools.flux_job_finish(job_id, res_payload)
+                return self._send(200, res_payload)
             except Exception as e:
                 try:
                     if "job_id" in locals() and job_id:

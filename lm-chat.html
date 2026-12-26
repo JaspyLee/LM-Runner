@@ -2184,7 +2184,14 @@ function paint(el, m, live) {
         try {
           const blob = await (await fetch(src)).blob();
           const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
-          pending.push(dataUrl); renderPending(); $('input').focus();
+          pending.push(dataUrl);
+          if (g.rel) {
+            pendingImgMeta.set(dataUrl, {
+              rel: g.rel, prompt: g.prompt || '', director_prompt: g.upsampledPrompt || g.prompt || '',
+              director_note: g.directorNote || '', variant: g.variant || '', width: g.width, height: g.height, seed: g.seed,
+            });
+          }
+          renderPending(); $('input').focus();
           if (!$('input').value.trim()) $('input').value = '/imagine ';
           grow();
         } catch { }
@@ -2646,10 +2653,63 @@ function trimAgentConvo(convo) {
   return cut;
 }
 
+// ---------- cross-chat generated image & Director prompt memory ----------
+let _fluxHistoryCache = [];
+const pendingImgMeta = new Map();
+async function refreshFluxHistory() {
+  try {
+    const r = await fetch(BRIDGE + '/flux/history?limit=8', { cache: 'no-store' });
+    if (r.ok) {
+      const j = await r.json();
+      if (Array.isArray(j.items)) _fluxHistoryCache = j.items;
+    }
+  } catch {}
+}
+function buildFluxHistorySysNote() {
+  if (!_fluxHistoryCache || !_fluxHistoryCache.length) return '';
+  const lines = _fluxHistoryCache.slice(0, 5).map(it => {
+    const dp = String(it.director_prompt || it.user_prompt || '').replace(/\s+/g, ' ').trim();
+    const cut = dp.length > 260 ? (dp.slice(0, 256) + '…') : dp;
+    const tag = it.filename || (it.rel || '').split('/').pop();
+    const note = it.director_note ? (' [' + it.director_note + ']') : '';
+    return `- ${tag} (${it.width || '?'}×${it.height || '?'}${note}): user asked "${String(it.user_prompt || '').slice(0, 100)}" | Director prompt used: ${cut}`;
+  });
+  return 'Recent local images generated via /imagine (reference these accurately if the user asks about past images or prompts):\n' + lines.join('\n');
+}
+function buildFluxChatContext() {
+  const turns = [];
+  const start = liveStart();
+  if (start > 0 && cur.compact && cur.compact.summary) {
+    turns.push({ role: 'system', content: 'Compacted earlier conversation summary: ' + String(cur.compact.summary).slice(0, 1600) });
+  }
+  for (const m of cur.msgs.slice(start).slice(-14)) {
+    if (m.role === 'user') {
+      const t = String(m.text || '').trim();
+      if (t) turns.push({ role: 'user', content: t.slice(0, 900) });
+    } else if (m.role === 'assistant') {
+      const parts = [];
+      if (m.text) parts.push(String(m.text).trim().slice(0, 900));
+      if (Array.isArray(m.genImages) && m.genImages.length) {
+        for (const g of m.genImages.slice(-2)) {
+          const dp = g.upsampledPrompt || g.prompt || '';
+          if (dp && (!m.text || !m.text.includes(dp.slice(0, 60)))) {
+            parts.push(`[Generated image ${g.rel || ''} (${g.width || '?'}×${g.height || '?'}): Director prompt: ${dp.slice(0, 600)}]`);
+          }
+        }
+      }
+      const joined = parts.join('\n').trim();
+      if (joined) turns.push({ role: 'assistant', content: joined.slice(0, 1100) });
+    }
+  }
+  return turns;
+}
+
 // ---------- sending ----------
 function apiMessages() {
   const out = [];
-  if (cfg.sys.trim()) out.push({ role: 'system', content: cfg.sys.trim() });
+  const histNote = buildFluxHistorySysNote();
+  const sysJoined = [cfg.sys.trim(), histNote].filter(Boolean).join('\n\n');
+  if (sysJoined) out.push({ role: 'system', content: sysJoined });
   const start = liveStart();
   if (start > 0) {      // compacted chat: the summary (and any documents kept in full) stand in for the older messages
     const kept = (cur.compact.docs || []).map(d => '<document name="' + d.name + '">\n' + d.text + '\n</document>').join('\n\n');
@@ -2659,9 +2719,24 @@ function apiMessages() {
   for (const m of cur.msgs.slice(start)) {
     if (m.role === 'user') {
       const docs = (m.docs || []).map(d => '<document name="' + d.name + '">\n' + d.text + '\n</document>').join('\n\n');
-      const text = [docs, m.text].filter(Boolean).join('\n\n');
+      const imgMetaNote = (Array.isArray(m.imageMeta) && m.imageMeta.length)
+        ? m.imageMeta.map(im => `[Attached generated image ${im.rel || ''}${im.director_note ? ' · ' + im.director_note : ''} | Original user prompt: "${im.prompt || ''}" | Director prompt used: ${im.director_prompt || ''}]`).join('\n')
+        : '';
+      const text = [docs, imgMetaNote, m.text].filter(Boolean).join('\n\n');
       out.push({ role: 'user', content: (m.images && m.images.length) ? [...m.images.map(u => ({ type: 'image_url', image_url: { url: u } })), { type: 'text', text: text || 'Describe this image.' }] : (text || 'Summarise the attached documents.') });
-    } else if (m.text) out.push({ role: 'assistant', content: m.text });
+    } else if (m.text || (m.genImages && m.genImages.length)) {
+      let atxt = m.text || '';
+      if (Array.isArray(m.genImages) && m.genImages.length) {
+        const extras = [];
+        for (const g of m.genImages) {
+          const dp = g.upsampledPrompt || g.prompt || '';
+          const metaLine = `[Generated image file: ${g.rel || 'image'} · ${g.variant || 'FLUX'} · ${g.width || '?'}×${g.height || '?'} · seed ${g.seed ?? '?'}${g.directorNote ? ' · Director: ' + g.directorNote : ''}${dp && !atxt.includes(dp.slice(0, 60)) ? ' · Director prompt: ' + dp : ''}]`;
+          extras.push(metaLine);
+        }
+        atxt = [atxt, extras.join('\n')].filter(Boolean).join('\n');
+      }
+      if (atxt) out.push({ role: 'assistant', content: atxt });
+    }
   }
   return out;
 }
@@ -2692,8 +2767,10 @@ async function send() {
   if (!cur.msgs.length) cur.title = (text || (pendingDocs[0] && pendingDocs[0].name.split('/').pop()) || 'Image').replace(/\s+/g, ' ').slice(0, 48);
   if (!chats.includes(cur)) chats.unshift(cur);
   cur.updatedAt = Date.now();
-  cur.msgs.push({ role: 'user', text, images: pending, docs: pendingDocs });
+  const attachedMeta = pending.map(u => pendingImgMeta.get(u)).filter(Boolean);
+  cur.msgs.push({ role: 'user', text, images: pending, docs: pendingDocs, ...(attachedMeta.length ? { imageMeta: attachedMeta } : {}) });
   mascotHear(text);
+  for (const u of pending) pendingImgMeta.delete(u);
   pending = []; pendingDocs = []; $('input').value = ''; renderPending();
   if (usedTokens() >= ctxLen * 0.8) {      // compact as needed: the chat is nearly full, so summarise its older part first
     const before = usedTokens(); cctrl = new AbortController(); setBusy(true);
@@ -4314,6 +4391,9 @@ function startGlobalFluxWatcher() {
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
   const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false } = opts;
   const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : 10);
+  const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
+  const chatContext = buildFluxChatContext();
+  for (const u of refs) pendingImgMeta.delete(u);
   const rawText = raw || ('/imagine ' + prompt);
   const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
   const labelModel = (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein') + (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : ''));
@@ -4348,10 +4428,11 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: cur ? cur.id : '' }),
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (cur && cur.title) || '', best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: cur ? cur.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    refreshFluxHistory();
     am.modelName = (j.variant || labelModel) + (j.upscaled ? (j.upscaled.hires ? ' · Refine ' + (j.upscaled.scale || 2) + '×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
     let caption = '> ' + prompt;
     if (j.director_note) {
@@ -4366,7 +4447,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       caption += `\n\n**Consistency (${j.consistency.passed ? '✅ PASS' : '⚠ BEST EFFORT'} · Best-of-${j.best_of || 1}):** Total \`${w.total.toFixed(2)}\` · Image \`${w.image_score.toFixed(2)}\` · Text \`${w.text_score.toFixed(2)}\` · OCR \`${w.ocr_score.toFixed(2)}\` · Geometry \`${w.geometry_score.toFixed(2)}\` · Detected text: \`${ocrFound}\``;
     }
     am.text = caption;
-    am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, fluxOpts: savedOpts }];
+    am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, directorNote: j.director_note || null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, fluxOpts: savedOpts }];
     am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
   } catch (e) {
     am.text = '';
@@ -8406,7 +8487,21 @@ async function attachCurrentDocImage(prefillImagine = false) {
       const blob = await (await fetch(docImgUrl(it, 0))).blob();
       dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
     }
-    pending.push(dataUrl); renderPending();
+    pending.push(dataUrl);
+    if (it.rel) {
+      try {
+        const hr = await fetch(BRIDGE + '/flux/history?limit=1&rel=' + encodeURIComponent(it.rel), { cache: 'no-store' });
+        const hj = hr.ok ? await hr.json() : null;
+        const rec = hj && hj.items && hj.items[0];
+        pendingImgMeta.set(dataUrl, rec ? {
+          rel: it.rel, prompt: rec.user_prompt || '', director_prompt: rec.director_prompt || '',
+          director_note: rec.director_note || '', variant: rec.variant || '', width: rec.width, height: rec.height, seed: rec.seed,
+        } : { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
+      } catch {
+        pendingImgMeta.set(dataUrl, { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
+      }
+    }
+    renderPending();
     if (prefillImagine && !$('input').value.trim()) $('input').value = '/imagine ';
     grow();
     $('docStatus').textContent = 'Attached ' + it.name + (prefillImagine ? ' to /imagine' : ' to chat');
@@ -8779,6 +8874,7 @@ $('docEd').addEventListener('keydown', e => {
 window.addEventListener('resize', updateDocResponsive);
 new MutationObserver(updateDocResponsive).observe(document.documentElement, { attributes: true, attributeFilter: ['data-duo-rail', 'data-duo-bot'] });
 
+refreshFluxHistory();
 startGlobalFluxWatcher();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !ctrl) { syncChats(false); check(); } });
 </script>

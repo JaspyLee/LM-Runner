@@ -9,8 +9,90 @@ from pathlib import Path
 COMFY = "http://127.0.0.1:8188"
 COMFY_WS = "ws://127.0.0.1:8188/ws"
 COMFY_DIR = Path(r"D:\LocalAI\ComfyUI_windows_portable\ComfyUI")
+FLUX_HISTORY_FILE = Path(r"D:\LocalAI\agent-workspace\flux\director_history.jsonl")
 VIEW_NAMES = ["front", "front_right", "right", "back", "left", "front_left"]
 NEGATIVE = "watermark, text, ugly, deformed, noisy, blurry, low contrast, cropped, multiple objects, shadow, background clutter"
+
+_FLUX_HIST_LOCK = threading.Lock()
+
+
+def flux_history_record(entry):
+    """Append a generated image + Director prompt record to persistent cross-chat history (director_history.jsonl)."""
+    if not isinstance(entry, dict) or not entry.get("rel"):
+        return
+    rec = dict(entry)
+    rec.setdefault("ts", int(time.time()))
+    rec.setdefault("filename", Path(str(rec["rel"])).name)
+    try:
+        FLUX_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with _FLUX_HIST_LOCK:
+            with open(FLUX_HISTORY_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def flux_history_list(limit=25, rel=None):
+    """Return newest-first generated image history entries, or filter to a specific workspace rel / filename."""
+    if not FLUX_HISTORY_FILE.is_file():
+        return []
+    rows = []
+    try:
+        with _FLUX_HIST_LOCK:
+            lines = FLUX_HISTORY_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+        for ln in lines:
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                rows.append(json.loads(ln))
+            except Exception:
+                continue
+    except Exception:
+        return []
+    rows.reverse()
+    if rel:
+        q = str(rel).strip().replace("\\", "/").lower()
+        qname = Path(q).name
+        rows = [r for r in rows if str(r.get("rel") or "").replace("\\", "/").lower() == q or str(r.get("filename") or "").lower() == qname]
+    return rows[:max(1, min(100, int(limit or 25)))]
+
+
+def flux_history_context_block(ref_rels=None, limit=6):
+    """Build a compact cross-chat memory block of attached reference image Director prompts + recent generations."""
+    seen = set()
+    ref_lines = []
+    for rr in (ref_rels or []):
+        matches = flux_history_list(limit=1, rel=rr)
+        if matches:
+            m = matches[0]
+            key = m.get("rel") or m.get("filename")
+            seen.add(key)
+            dp = str(m.get("director_prompt") or m.get("user_prompt") or "").strip()
+            ref_lines.append(
+                f"- ATTACHED REF ({m.get('filename')}, {m.get('width')}x{m.get('height')}, {m.get('variant')}): "
+                f"user asked \"{str(m.get('user_prompt') or '')[:160]}\" | Director prompt used: {dp[:650]}"
+            )
+    recent_lines = []
+    for m in flux_history_list(limit=max(1, int(limit or 6)) + len(seen)):
+        key = m.get("rel") or m.get("filename")
+        if key in seen:
+            continue
+        seen.add(key)
+        dp = str(m.get("director_prompt") or m.get("user_prompt") or "").strip()
+        title_s = f" (chat: {m.get('chat_title')})" if m.get("chat_title") else ""
+        recent_lines.append(
+            f"- [{m.get('filename')}{title_s}] user: \"{str(m.get('user_prompt') or '')[:120]}\" | "
+            f"Director prompt: {dp[:360]}"
+        )
+        if len(recent_lines) >= int(limit or 6):
+            break
+    parts = []
+    if ref_lines:
+        parts.append("ORIGINAL DIRECTOR PROMPTS FOR ATTACHED REFERENCE IMAGES:\n" + "\n".join(ref_lines))
+    if recent_lines:
+        parts.append("RECENT GENERATED IMAGES FROM PRIOR TURNS / CHATS (for cross-chat continuity if referenced):\n" + "\n".join(recent_lines))
+    return "\n\n".join(parts)
 
 # Live FLUX/ComfyUI job progress & iteration preview store (polled by LM Chat via /flux/progress & /flux/preview)
 _FLUX_JOBS = {}
@@ -531,10 +613,14 @@ def upsample_flux3_prompt(
     user_set_size=False,
     user_set_steps=False,
     fast=None,
+    chat_context=None,
+    ref_rels=None,
     llm_base="http://127.0.0.1:8080/v1",
 ):
-    """Single-pass LLM Director + Prompt Upsampler for FLUX 3 Image Klein using the already-loaded local LLM
+    """Single-pass Context-Aware LLM Director + Prompt Upsampler for FLUX 3 Image Klein using the already-loaded local LLM
     (e.g. Qwen4 35B Uncensored Q6 with native Vision for reference images).
+    Uses prior conversation turns + persistent cross-chat image Director history so vague/referential requests
+    ('her by the window', 'make a poster for that', 'same character in winter') resolve accurately.
     Returns (caption, secs, model_id, tweaks_dict). Falls back cleanly to raw prompt if offline."""
     import base64, io, math, re
     raw = str(prompt or "").strip()
@@ -545,18 +631,57 @@ def upsample_flux3_prompt(
     rw, rh = int(width) // g, int(height) // g
     is_edit = bool(refs)
 
-    # If user already wrote a long, richly detailed T2I caption (>=115 words), preserve it verbatim
-    if (not is_edit) and len(raw.split()) >= 115:
+    # If user already wrote a long, richly detailed standalone T2I caption (>=115 words) with no chat context needed, keep it verbatim
+    if (not is_edit) and (not chat_context) and len(raw.split()) >= 115:
         return raw, 0.0, None, {"skipped": "already detailed"}
 
+    # Format compact prior conversation transcript (most recent turns, capped for fast prefill)
+    ctx_lines = []
+    if isinstance(chat_context, list) and chat_context:
+        budget = 4200
+        used = 0
+        picked = []
+        for turn in reversed(chat_context[-14:]):
+            if not isinstance(turn, dict):
+                continue
+            role = str(turn.get("role") or "user").upper()
+            txt = str(turn.get("content") or "").strip()
+            if not txt:
+                continue
+            if len(txt) > 900:
+                txt = txt[:880].rstrip() + "…"
+            line = f"[{role}]: {txt}"
+            if used + len(line) > budget and picked:
+                break
+            picked.append(line)
+            used += len(line)
+        picked.reverse()
+        ctx_lines = picked
+
+    hist_block = flux_history_context_block(ref_rels=ref_rels, limit=5)
+    context_preamble = ""
+    if ctx_lines:
+        context_preamble += (
+            "PRIOR CONVERSATION CONTEXT (consult this to resolve vague requests, pronouns like 'her/him/it/that', "
+            "named characters, lore, outfits, settings, or earlier concepts accurately into concrete visual details):\n"
+            + "\n".join(ctx_lines) + "\n\n"
+        )
+    if hist_block:
+        context_preamble += hist_block + "\n\n"
+
     director_addendum = (
-        "\n\nReturn ONLY a single compact JSON object (no markdown fences, no extra prose) with keys:\n"
-        "- \"caption\": string (the full expanded caption/edit instruction following all rules above; keep every quoted text verbatim)\n"
+        "\n\nContext awareness: If the user's request is brief, vague, or refers to anything from the PRIOR CONVERSATION "
+        "CONTEXT or RECENT GENERATED IMAGES (e.g. 'her by the window', 'make a movie poster for that', 'same character in winter', "
+        "'the cafe from earlier'), pull in the exact relevant visual facts (character appearance, clothing, setting, palette, exact "
+        "text wording, and style) into your concrete self-contained `caption`. Only pull details relevant to the request; if the "
+        "request is completely unrelated to prior chat, ignore prior chat cleanly.\n\n"
+        "Return ONLY a single compact JSON object (no markdown fences, no extra prose) with keys:\n"
+        "- \"caption\": string (the full expanded self-contained caption/edit instruction following all rules above; keep every quoted text verbatim)\n"
         "- \"aspect\": one of \"keep\", \"1:1\", \"16:9\", \"9:16\", \"3:2\", \"2:3\", \"4:3\", \"3:4\" "
         + ("(MUST be \"keep\" because the user locked the canvas size)\n" if user_set_size else "(pick the most natural composition ratio when the prompt implies landscape/portrait/cinematic/wallpaper, else \"keep\")\n")
         + "- \"steps\": integer 8 to 16 (8-10 for simple clean scenes/edits, 12-16 for crowded multi-subject scenes or dense small text)\n"
         "- \"alpha\": float 7.5 to 17.0 (timestep shift: 14-16 for rich from-scratch composition, 8-11 for subtle edits or fine texture tweaks)\n"
-        "- \"note\": very short 3-6 word tuning rationale"
+        "- \"note\": very short 3-7 word tuning rationale (mention if chat context was used)"
     )
 
     for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
@@ -567,7 +692,8 @@ def upsample_flux3_prompt(
                 mid = m0.get("id") or "local"
             if is_edit:
                 user_text = (
-                    "Reference images follow in order (the first image, the second image, ...).\n"
+                    context_preamble
+                    + "Reference images follow in order (the first image, the second image, ...).\n"
                     f"User request: {raw}\nReturn the JSON object."
                 )
                 content = []
@@ -587,7 +713,7 @@ def upsample_flux3_prompt(
                 user_msg = content if len(content) > 1 else user_text
                 sys_msg = FLUX3_I2I_UPSAMPLE_SYS + director_addendum
             else:
-                user_msg = f"TARGET CANVAS: {rw}:{rh}\n{raw}"
+                user_msg = f"{context_preamble}TARGET CANVAS: {rw}:{rh}\nCURRENT IMAGE REQUEST:\n{raw}"
                 sys_msg = FLUX3_T2I_UPSAMPLE_SYS + director_addendum
 
             body = json.dumps({
@@ -710,6 +836,8 @@ def flux_generate(
     alpha=None,
     user_set_size=False,
     user_set_steps=False,
+    chat_context=None,
+    ref_rels=None,
 ):
     """Run FLUX 3 Image Klein (default) or FLUX.2 Klein Text-to-Image / Multi-Reference Image Edit via ComfyUI API,
     with single-pass local LLM Director + prompt upsampling, Lightning fast-draft mode (--fast / --turbo),
@@ -777,7 +905,8 @@ def flux_generate(
             flux_job_update(job_id, stage="upsampling", label="LLM Director optimizing prompt & settings…", pct=4)
         up_txt, up_s, up_mid, tw = upsample_flux3_prompt(
             prompt, width=w, height=h, refs=refs or None,
-            user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None), fast=fast_mode,
+            user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
+            fast=fast_mode, chat_context=chat_context, ref_rels=ref_rels,
         )
         director_tweaks = tw or {}
         if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):

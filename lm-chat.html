@@ -495,6 +495,9 @@ details.think.beat-think .beat-think-txt { white-space: pre-wrap; margin-top: 7p
 @media (prefers-reduced-motion: reduce) { .cursor::after { animation: none; } #scroll { scroll-behavior: auto; } #side { transition: none; } }
 
 #composer { padding: 0 max(18px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
+#jumpBot { position: absolute; right: max(22px, env(safe-area-inset-right)); top: -38px; z-index: 12; display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--panel) 92%, transparent); color: var(--text); font-size: 11.5px; font-weight: 500; box-shadow: var(--shadow); backdrop-filter: blur(8px); }
+#jumpBot:hover { border-color: var(--accent); color: var(--accent); }
+#jumpBot[hidden] { display: none; }
 #box { max-width: 820px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 10px 12px 8px; }
 #box.drag { border-color: var(--accent); }
 #thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -949,6 +952,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
   <div id="docLiveBadge"><span>◉ Live inference</span><button type="button" class="pill" id="docPullLive" style="margin-left:auto;padding:2px 8px;font-size:11px" title="Copy latest assistant reply into the Doc Editor">→ Pull to Doc</button></div>
   <div id="scroll"><div id="msgs"></div></div>
   <div id="composer">
+    <button type="button" id="jumpBot" hidden title="Jump to latest output">↓ Latest</button>
     <div id="nudge" hidden><span></span><button class="go">Compact…</button><button class="no" title="Don't remind me again in this chat">Not now</button></div>
     <div id="loopDock" hidden></div>
     <div id="box">
@@ -1631,7 +1635,8 @@ function renderList() {
     d.append(s, b); list.append(d);
   }
 }
-function renderAll() {
+function renderAll(keepScroll = false) {
+  const sc = $('scroll'), prevTop = (keepScroll && sc) ? sc.scrollTop : null;
   renderList(); $('title').textContent = cur.title; updateMeter(); chatNote();
   const box = $('msgs'); box.textContent = '';
   if (!cur.msgs.length) {
@@ -1666,7 +1671,8 @@ function renderAll() {
     }
     if (i >= start) box.append(msgEl(m, i));
   });
-  toBottom(true);
+  if (keepScroll && prevTop != null && sc) { sc.scrollTop = prevTop; updateJumpBot(); }
+  else toBottom(true);
 }
 function msgEl(m, i, archived) {
   const el = document.createElement('div'); el.className = 'msg ' + (m.role === 'user' ? 'user' : 'bot');
@@ -2070,9 +2076,30 @@ function flash(btn, text) { navigator.clipboard.writeText(text).then(() => { con
 $('msgs').addEventListener('click', e => { const b = e.target.closest('[data-copy]'); if (b) flash(b, b.closest('.codeblock').querySelector('code').textContent); });
 
 // ---------- scrolling ----------
-let stick = true;
-$('scroll').addEventListener('scroll', () => { const s = $('scroll'); stick = s.scrollHeight - s.scrollTop - s.clientHeight < 80; });
-function toBottom(force) { const s = $('scroll'); if (force || stick) s.scrollTop = s.scrollHeight; }
+let stick = false;
+function updateJumpBot() {
+  const s = $('scroll'), b = $('jumpBot');
+  if (!s || !b) return;
+  const dist = s.scrollHeight - s.scrollTop - s.clientHeight;
+  stick = dist < 80;
+  b.hidden = dist < 160;
+}
+$('scroll').addEventListener('scroll', updateJumpBot);
+if ($('jumpBot')) $('jumpBot').onclick = () => { const s = $('scroll'); s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' }); };
+function toBottom(force) { const s = $('scroll'); if (force || stick) s.scrollTop = s.scrollHeight; updateJumpBot(); }
+function scrollToGenTop(el) {
+  const s = $('scroll');
+  if (!s || !el) return;
+  // Give the active generation bubble viewport breathing room so its very first line sits cleanly at the top immediately
+  const minH = Math.max(0, s.clientHeight - 110);
+  if (minH > 0) el.style.minHeight = minH + 'px';
+  const prev = el.previousElementSibling;
+  const target = (prev && prev.classList.contains('user') && prev.offsetHeight <= 140) ? prev : el;
+  const top = Math.max(0, target.offsetTop - 14);
+  s.scrollTop = top;
+  stick = false;
+  updateJumpBot();
+}
 
 // ---------- web search (through the local bridge, gufo-search-bridge.py, which holds the Brave key) ----------
 const BRIDGE = IS_WEB ? '' : 'http://127.0.0.1:8089';
@@ -3202,7 +3229,6 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
             syncSteerBar(el, m);
           };
           renderPauseDock();
-          toBottom();
         });
         if (decision.action === 'done' || ctrl.signal.aborted) { cancelPrefetch(); break; }
         newSteer = decision.steer || '';
@@ -3222,11 +3248,12 @@ async function answer() {
   mascotBusy(true);
   const m = { role: 'assistant', text: '', think: '', model: engineKey(), modelName: modelLabel(engineKey()) };
   cur.model = m.model; cur.modelName = m.modelName;
-  cur.msgs.push(m); renderAll();
+  cur.msgs.push(m); renderAll(true);
   const el = $('msgs').lastElementChild; el.querySelector('.meta').textContent = '';
-  ctrl = new AbortController(); setBusy(true); stick = true;
+  scrollToGenTop(el);
+  ctrl = new AbortController(); setBusy(true); stick = false;
   const t0 = performance.now(); let dirty = false, usage = null, timings = null, finish = '';
-  const tick = () => { if (dirty) { dirty = false; paint(el, m, true); toBottom(); } if (ctrl) requestAnimationFrame(tick); };
+  const tick = () => { if (dirty) { dirty = false; paint(el, m, true); updateJumpBot(); } if (ctrl) requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
   let totalTokens = 0, lastPromptTok = 0, lastCachedTok = null, loopSkipped = false;
   const trace = {
@@ -3585,7 +3612,7 @@ async function answer() {
   m.trace = trace;
   if (usage && usage.prompt_tokens) cur.used = usage.prompt_tokens + (usage.completion_tokens || 0);
   cur.updatedAt = Date.now();
-  ctrl = null; setBusy(false); save(); renderAll(); check(); mascotBusy(false, m);
+  ctrl = null; setBusy(false); save(); renderAll(true); check(); mascotBusy(false, m);
 }
 function setBusy(b) { const s = $('send'); s.textContent = b ? 'Stop' : 'Send'; s.classList.toggle('stop', b); s.disabled = !b && !canSend(); }
 const canSend = () => $('input').value.trim() !== '' || pending.length > 0 || pendingDocs.length > 0;

@@ -35,7 +35,7 @@ _JOBS_LOCK = threading.Lock()
 _DOWNLOAD_JOBS: dict[str, dict] = {}
 
 QUANT_RE = re.compile(
-    r"(UD-Q\d+_K_(?:XL|L|M|S)|IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_(?:K_(?:XL|L|M|S)|[01]|K)|"
+    r"(UD-Q\d+_K_(?:XL|L|M|S)|IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_(?:K_(?:XL|L|M|S|P)|[01]|K)|"
     r"ROCmFP4|FP4|FP8|BF16|F16|MXFP4)",
     re.I,
 )
@@ -180,7 +180,7 @@ def quant_quality(name: str) -> dict:
             "tool_calling": "fair",
             "note": f"{q} is compact; for heavy agentic coding prefer UD-Q4_K_XL, Q5_K_M, or Q6_K.",
         }
-    if q in ("UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "Q4_K_XL", "Q5_K_M", "Q5_K_L", "Q6_K", "Q8_0", "BF16", "F16", "FP8", "ROCMFP4", "MXFP4"):
+    if q in ("UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "Q4_K_XL", "Q4_K_P", "Q5_K_M", "Q5_K_L", "Q5_K_P", "Q6_K", "Q6_K_P", "Q8_0", "Q8_K_P", "BF16", "F16", "FP8", "ROCMFP4", "MXFP4"):
         return {
             "quant": q,
             "tier": "great",

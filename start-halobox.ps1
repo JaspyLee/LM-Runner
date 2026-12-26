@@ -29,7 +29,7 @@ $isMuseGlimmer = $alias -match '(?i)muse[-_ ]?glimmer'
 if ($isFlashNext -and -not $Draft -and $Mode -eq 'mtp') {
     $autoDraft = "$root\mtp\mtp-Qwen3.8-Flash-Next-Q4_0.gguf"
     if (Test-Path $autoDraft) { $Draft = $autoDraft }
-} elseif ($isQwen4 -and -not $Draft -and $Mode -eq 'mtp') {
+} elseif ($isQwen4 -and -not $Draft -and $Mode -eq 'mtp' -and -not $head.Contains('nextn_predict_layers')) {
     $autoDraft = "$root\mtp\mtp-Qwen4-35B-A3B-Q8_0.gguf"
     if (Test-Path $autoDraft) { $Draft = $autoDraft }
 } elseif ($isMuseGlimmer -and -not $Draft -and $Mode -in 'mtp', 'dflash', 'dflash2') {
@@ -42,7 +42,13 @@ if ($isMuseGlimmer -and -not $Mmproj) {
     $mtmdSupports15 = (Test-Path $mtmdPath) -and ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($mtmdPath)).Contains('muse-glimmer-1.5'))
     if ($mtmdSupports15 -and (Test-Path $autoMm)) { $Mmproj = $autoMm }
 } elseif ($isQwen4 -and -not $Mmproj) {
-    $autoMm = if (Test-Path "$root\models\mmproj-Qwen4-35B-A3B-BF16.gguf") { "$root\models\mmproj-Qwen4-35B-A3B-BF16.gguf" } else { "D:\LocalAI\gufo-models\qwen4-35b-heretic\vision\mmproj-BF16.gguf" }
+    $autoMm = if ($alias -match '(?i)hauhaucs.*aggressive' -and (Test-Path "$root\models\mmproj-Qwen4-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf")) {
+        "$root\models\mmproj-Qwen4-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf"
+    } elseif (Test-Path "$root\models\mmproj-Qwen4-35B-A3B-BF16.gguf") {
+        "$root\models\mmproj-Qwen4-35B-A3B-BF16.gguf"
+    } else {
+        "D:\LocalAI\gufo-models\qwen4-35b-heretic\vision\mmproj-BF16.gguf"
+    }
     if (Test-Path $autoMm) { $Mmproj = $autoMm }
 }
 if ($Mode -eq 'mtp' -and -not $Draft -and -not $head.Contains('nextn_predict_layers')) { $Mode = 'ngram' }

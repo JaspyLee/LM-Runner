@@ -276,6 +276,27 @@ def flux_interrupt():
         return False
 
 
+def flux_queue_status():
+    """Return live ComfyUI queue counts and device stats for the Studio drawer."""
+    out = {"ok": True, "comfy_up": False, "running": 0, "pending": 0, "vram_free_gb": None, "vram_total_gb": None, "active_jobs": len(flux_active_jobs().get("active") or [])}
+    try:
+        q = json.load(urllib.request.urlopen(COMFY + "/queue", timeout=2.5))
+        out["comfy_up"] = True
+        out["running"] = len(q.get("queue_running") or [])
+        out["pending"] = len(q.get("queue_pending") or [])
+        st = json.load(urllib.request.urlopen(COMFY + "/system_stats", timeout=2.5))
+        devs = st.get("devices") or []
+        if devs:
+            d0 = devs[0]
+            if d0.get("vram_free") is not None:
+                out["vram_free_gb"] = round(float(d0["vram_free"]) / (1024 ** 3), 1)
+            if d0.get("vram_total") is not None:
+                out["vram_total_gb"] = round(float(d0["vram_total"]) / (1024 ** 3), 1)
+    except Exception:
+        pass
+    return out
+
+
 def _parse_comfy_preview(raw):
     """Parse ComfyUI binary WebSocket preview frames (BinaryEventTypes 1=PREVIEW_IMAGE, 4=PREVIEW_IMAGE_WITH_METADATA)."""
     if not isinstance(raw, (bytes, bytearray)) or len(raw) <= 8:
@@ -830,6 +851,7 @@ def flux_generate(
     upscale=0,
     upscale_anime=False,
     hires=False,
+    upscaler="",
     model_family=None,
     upsample=None,
     job_id=None,
@@ -1150,7 +1172,7 @@ def flux_generate(
         up_out, up_secs, up_meta = flux_upscale(
             out, out, scale=up_scale, anime=bool(upscale_anime), hires=bool(hires),
             prompt=effective_prompt, seed=best_overall["seed"], lora=lora, model_family=info.get("family"),
-            job_id=job_id,
+            upscaler=upscaler, job_id=job_id,
         )
         total_secs += up_secs
         meta["width"] = up_meta["width"]
@@ -1162,13 +1184,15 @@ def flux_generate(
     return out, total_secs, meta
 
 
-def _pick_upscaler(anime=False):
+def _pick_upscaler(anime=False, preferred=""):
     up_dir = COMFY_DIR / "models" / "upscale_models"
     if not up_dir.is_dir():
         return None
     avail = [p.name for p in up_dir.iterdir() if p.is_file() and p.suffix.lower() in (".pth", ".safetensors", ".pt")]
     if not avail:
         return None
+    if preferred and str(preferred).strip() in avail:
+        return str(preferred).strip()
     prefs = (["RealESRGAN_x4plus_anime_6B.pth", "4x-AnimeSharp.pth", "RealESRGAN_x4plus.pth", "4x-UltraSharp.pth"]
              if anime else ["4x-UltraSharp.pth", "RealESRGAN_x4plus.pth", "RealESRGAN_x4plus_anime_6B.pth"])
     for p in prefs:
@@ -1177,7 +1201,7 @@ def _pick_upscaler(anime=False):
     return avail[0]
 
 
-def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt="", seed=None, lora="", model_family=None, job_id=None):
+def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt="", seed=None, lora="", model_family=None, upscaler="", job_id=None):
     """Fast neural Real-ESRGAN upscale pass (2x supersampled or 4x native) with optional FLUX 3 / FLUX.2 Klein low-denoise
     hires detail refine pass via ComfyUI API. Returns (Path, secs, meta)."""
     import math, random
@@ -1185,7 +1209,7 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     src = Path(image_path)
     if not src.is_file():
         raise FileNotFoundError(f"Source image not found: {image_path}")
-    up_model = _pick_upscaler(anime=anime)
+    up_model = _pick_upscaler(anime=anime, preferred=upscaler)
     if not up_model:
         raise RuntimeError("No upscaler model found in ComfyUI/models/upscale_models/")
 

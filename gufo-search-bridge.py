@@ -1114,6 +1114,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "items": comfy_tools.flux_history_list(limit=lim, rel=rel)})
             except Exception as e:
                 return self._send(500, {"ok": False, "items": [], "error": str(e)})
+        if parsed_req.path == "/flux/queue":
+            try:
+                import comfy_tools
+                st = comfy_tools.flux_queue_status()
+                st["dedicated_gb"] = gpu_dedicated_gb()
+                return self._send(200, st)
+            except Exception as e:
+                return self._send(500, {"ok": False, "comfy_up": False, "error": str(e)})
         if parsed_req.path == "/flux/preview":
             try:
                 import comfy_tools
@@ -1484,6 +1492,7 @@ class Handler(BaseHTTPRequestHandler):
                 upscale = int(req.get("upscale") or 0)
                 upscale_anime = bool(req.get("upscale_anime"))
                 hires = bool(req.get("hires"))
+                upscaler = str(req.get("upscaler") or "").strip()
                 model_family = str(req.get("model_family") or "").strip().lower() or None
                 upsample = req.get("upsample")
                 if upsample is not None:
@@ -1513,7 +1522,7 @@ class Handler(BaseHTTPRequestHandler):
                 saved, secs, meta = comfy_tools.flux_generate(
                     prompt, out, width=w, height=h, steps=steps, seed=seed,
                     images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
-                    upscale=upscale, upscale_anime=upscale_anime, hires=hires,
+                    upscale=upscale, upscale_anime=upscale_anime, hires=hires, upscaler=upscaler,
                     model_family=model_family, upsample=upsample, job_id=job_id,
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
@@ -1562,6 +1571,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": comfy_tools.flux_interrupt()})
             except Exception as e:
                 return self._send(500, {"ok": False, "error": str(e)})
+        if self.path == "/flux/free":
+            try:
+                import comfy_tools
+                comfy_tools._comfy_free()
+                time.sleep(0.4)
+                return self._send(200, {"ok": True, "dedicated_gb": gpu_dedicated_gb()})
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
         if self.path == "/flux/upscale":
             try:
                 import time, urllib.parse, comfy_tools, creative_tools
@@ -1576,6 +1593,7 @@ class Handler(BaseHTTPRequestHandler):
                 scale = int(req.get("scale") or 2)
                 anime = bool(req.get("anime"))
                 hires = bool(req.get("hires"))
+                upscaler = str(req.get("upscaler") or "").strip()
                 prompt = str(req.get("prompt") or "")
                 save_history = bool(req.get("save_history"))
                 chat_id = str(req.get("chat_id") or "").strip()
@@ -1587,7 +1605,7 @@ class Handler(BaseHTTPRequestHandler):
                 tag = "hires2x" if hires else f"up{scale}x"
                 out = _ws_path(f"flux/{src.stem}_{tag}_{stamp % 10000}.png")
                 creative_tools._ensure_comfy()
-                saved, secs, meta = comfy_tools.flux_upscale(src, out, scale=scale, anime=anime, hires=hires, prompt=prompt, job_id=job_id)
+                saved, secs, meta = comfy_tools.flux_upscale(src, out, scale=scale, anime=anime, hires=hires, prompt=prompt, upscaler=upscaler, job_id=job_id)
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 res_payload = {
                     "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",

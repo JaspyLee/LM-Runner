@@ -299,6 +299,10 @@ body.noside #side { margin-left: -260px; }
 .conv { display: flex; align-items: center; border-radius: 8px; padding: 0 4px 0 10px; }
 .conv:hover, .conv.on { background: var(--panel); }
 .conv.on { box-shadow: inset 3px 0 0 var(--accent); }
+.conv .gen-badge { flex: none; font-size: 11px; color: var(--accent); margin-right: 4px; padding: 0; animation: flPulse 1.2s ease-in-out infinite; }
+#genBgPill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--accent); font-size: 11.5px; cursor: pointer; white-space: nowrap; max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+#genBgPill[hidden] { display: none; }
+#genBgPill:hover { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
 .conv span { flex: 1; padding: 8px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .conv span small { display: block; font-size: 11px; color: var(--muted); margin-top: -6px; padding-bottom: 6px; overflow: hidden; text-overflow: ellipsis; }
 #top .title { min-width: 70px; }
@@ -357,6 +361,46 @@ body.noside #side { margin-left: -260px; }
 #delMsgDlg .btns button.danger { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; }
 #delMsgDlg .btns button.danger-soft { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
 #delMsgDlg .btns button.danger-soft:hover { background: color-mix(in srgb, var(--danger) 20%, var(--bg)); }
+/* Dynamic ComfyUI Studio Popover (#comfyMenu) */
+#comfyBtn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#comfyMenu { position: absolute; bottom: 52px; left: 8px; right: 8px; max-width: 600px; z-index: 12; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 14px; box-shadow: var(--shadow), 0 10px 32px rgba(0,0,0,.38); padding: 12px 14px; font-size: 12.5px; max-height: 70vh; overflow-y: auto; }
+#comfyMenu[hidden] { display: none; }
+#comfyMenu .cm-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+#comfyMenu .cm-head b { font-size: 13.5px; color: var(--text); }
+#comfyMenu .cm-stat { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); white-space: nowrap; }
+#comfyMenu .cm-stat.up { color: #3ee6a8; border-color: rgba(62, 230, 168, .4); }
+#comfyMenu .cm-x { margin-left: auto; width: 26px; height: 26px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+#comfyMenu .cm-x:hover { color: var(--text); border-color: var(--accent); }
+#comfyMenu .cm-mode { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); margin-bottom: 10px; }
+#comfyMenu .cm-mode.on { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+#comfyMenu .cm-row { margin-bottom: 9px; }
+#comfyMenu .cm-lbl { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
+#comfyMenu .cm-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+#comfyMenu .cm-pill { padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 11.5px; cursor: pointer; }
+#comfyMenu .cm-pill:hover { border-color: var(--accent); }
+#comfyMenu .cm-pill.on { background: var(--accent); color: #051018; border-color: var(--accent); font-weight: 600; }
+#comfyMenu .cm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 6px; }
+#comfyMenu select, #comfyMenu input[type="number"], #comfyMenu input[type="text"] { width: 100%; box-sizing: border-box; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 12px; }
+#comfyMenu input[type="range"] { width: 100%; accent-color: var(--accent); }
+#comfyMenu .cm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 9px; margin-top: 8px; border-top: 1px solid var(--line); }
+#comfyMenu .cm-foot button, #comfyMenu .cm-foot a { padding: 4px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 11.5px; text-decoration: none; cursor: pointer; }
+#comfyMenu .cm-foot button:hover, #comfyMenu .cm-foot a:hover { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 560px) { #comfyMenu .cm-grid { grid-template-columns: 1fr; } }
+/* In-App Image Lightbox (#imgLightbox) */
+#imgLightbox { width: min(94vw, 1180px); max-width: 96vw; max-height: 92vh; padding: 0; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); overflow: hidden; }
+#imgLightbox::backdrop { background: rgba(4, 7, 14, .82); backdrop-filter: blur(6px); }
+#imgLightbox .lb-wrap { display: flex; flex-direction: column; max-height: 92vh; }
+#imgLightbox .lb-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+#imgLightbox .lb-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+#imgLightbox .lb-stage { flex: 1 1 auto; min-height: 220px; max-height: 62vh; overflow: auto; background: #05070c; display: flex; align-items: center; justify-content: center; padding: 10px; }
+#imgLightbox .lb-stage img { max-width: 100%; max-height: 59vh; object-fit: contain; border-radius: 6px; transition: transform .15s ease; cursor: zoom-in; }
+#imgLightbox .lb-stage.z100 { display: block; text-align: center; }
+#imgLightbox .lb-stage.z100 img { max-width: none; max-height: none; cursor: zoom-out; }
+#imgLightbox .lb-info { padding: 9px 14px; border-top: 1px solid var(--line); font-size: 12px; max-height: 120px; overflow-y: auto; line-height: 1.45; color: var(--muted); }
+#imgLightbox .lb-info b { color: var(--accent); }
+#imgLightbox .lb-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 14px; border-top: 1px solid var(--line); background: var(--bg); }
+#imgLightbox .lb-acts button, #imgLightbox .lb-acts a { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 12px; text-decoration: none; cursor: pointer; }
+#imgLightbox .lb-acts button:hover, #imgLightbox .lb-acts a:hover { border-color: var(--accent); color: var(--accent); }
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg.user .bubble { background: var(--user); border-radius: 16px 16px 4px 16px; padding: 9px 14px; max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user img { max-width: 240px; max-height: 200px; border-radius: 10px; margin-bottom: 6px; display: block; }
@@ -1012,6 +1056,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
   <div id="top">
     <button class="icon" id="toggleSide" title="Show or hide the chat list">☰</button>
     <div class="title" id="title">New chat</div>
+    <button type="button" id="genBgPill" hidden title="Jump back to the conversation currently generating"></button>
     <div id="chatModelWrap"><select id="chatModel" title="The model answering this chat. Pick another to have it take over from the next reply."></select><span id="chatNote"></span></div>
     <button class="meter" id="meter" hidden title="How full the model's context window is. Click to compact this chat."><span class="bar"><i></i></span><span id="meterText"></span></button>
     <button class="icon" id="docBtn" title="Doc viewer / editor (slides from right; obscures mascot while open)">📄</button>
@@ -1033,6 +1078,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       <div id="presetMenu" hidden></div>
       <div id="loopMenu" hidden></div>
       <div id="resistMenu" hidden></div>
+      <div id="comfyMenu" hidden></div>
       <div id="thumbs"></div>
       <textarea id="input" rows="1" placeholder="Message the model…  (/ commands, @ files, Enter to send, Shift+Enter for a new line)"></textarea>
       <div id="tools">
@@ -1042,6 +1088,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
         <button class="pill" id="think" title="Let the model reason before answering">Thinking</button>
         <button class="pill" id="loopBtn" title="Looped thought: alternate short thoughts and 1–2 paragraphs with configurable loop count, consideration dial, and steering">⟳ Loop</button>
         <button class="pill" id="resistBtn" title="Resistance & anti-sycophancy: dial in how hard the model pushes back, questions weak premises, or spars with your commands">🛡️ Spine</button>
+        <button class="pill" id="comfyBtn" title="ComfyUI Studio controls: FLUX 3/2 engine, Turbo/Fast/HQ speed, aspect ratio, steps, α shift, seed, LoRA, upscaler, VRAM control, and Direct Imagine mode">🎨 ComfyUI</button>
         <button class="pill" id="web" title="Let the model search the web (Brave) and read pages">Web search</button>
         <button class="pill" id="agent" title="Agent mode: the model can search the web, download files (you approve each one) and read and write files in its workspace folder">Agent</button>
         <button class="pill" id="safeAuto" title="Safe Auto-Code: auto-approve safe test, lint, build, and read-only git commands without prompting (risky commands still ask)" hidden>⚡ Safe auto</button>
@@ -1503,6 +1550,19 @@ OPENAI_API_KEY=lm-runner
     <button type="button" class="danger" id="delMsgConfirm">Delete</button>
   </div>
 </dialog>
+<dialog id="imgLightbox" aria-label="Image viewer">
+  <div class="lb-wrap">
+    <div class="lb-head">
+      <b id="lbTitle">Image</b>
+      <span class="lb-meta" id="lbMeta"></span>
+      <button type="button" id="lbZoomBtn" style="padding:3px 9px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:11.5px;cursor:pointer">🔍 100%</button>
+      <button type="button" id="lbClose" style="width:28px;height:28px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--muted);cursor:pointer">✕</button>
+    </div>
+    <div class="lb-stage" id="lbStage"><img id="lbImg" alt="Full resolution preview"></div>
+    <div class="lb-info" id="lbInfo"></div>
+    <div class="lb-acts" id="lbActs"></div>
+  </div>
+</dialog>
 <dialog id="xdlg" aria-label="Turn X-Ray Inspector">
   <h3>Harness X-Ray Inspector</h3>
   <div class="kpi-grid" id="xKpis"></div>
@@ -1691,16 +1751,35 @@ async function syncChats(push) {
     mergeChatsLocal(j.chats || [], j.deleted || {});
   } catch { } finally { syncing = false; }
 }
+let genChat = null, genMsg = null, genKind = null;
+function syncGenBgUI() {
+  const pill = $('genBgPill');
+  if (pill) {
+    if (ctrl && genChat && cur && genChat.id !== cur.id) {
+      const icon = genKind === 'flux' ? '🎨' : (genKind === 'studio' ? '🎬' : '●');
+      pill.textContent = icon + ' ' + (genChat.title || 'Generating…').slice(0, 22) + ' ↩';
+      pill.hidden = false;
+    } else {
+      pill.hidden = true;
+    }
+  }
+  const dock = $('loopDock');
+  if (dock && genChat && cur && genChat.id !== cur.id) dock.hidden = true;
+  else if (dock && genChat && cur && genChat.id === cur.id && genMsg && genMsg._loopDockHtml) dock.hidden = false;
+}
+if ($('genBgPill')) $('genBgPill').onclick = () => { if (genChat) openChat(genChat.id); };
+
 function newChat() {
   cur = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: 'New chat', msgs: [], updatedAt: Date.now() };
   if (innerWidth < 760) document.body.classList.add('noside');
-  renderAll(); if (innerWidth >= 760) $('input').focus();
+  renderAll(); syncGenBgUI(); if (innerWidth >= 760) $('input').focus();
 }
 function openChat(id) {
-  if (ctrl) return;
-  cur = chats.find(c => c.id === id) || cur;
+  const found = chats.find(c => c.id === id);
+  if (!found) return;
+  cur = found;
   if (innerWidth < 760) document.body.classList.add('noside');
-  renderAll();
+  renderAll(); syncGenBgUI();
 }
 function renderList() {
   const list = $('list'); list.textContent = '';
@@ -1708,11 +1787,18 @@ function renderList() {
   for (const c of chats) {
     if (q && !c.title.toLowerCase().includes(q) && !c.msgs.some(m => (m.text || '').toLowerCase().includes(q))) continue;
     const d = document.createElement('div'); d.className = 'conv' + (cur && c.id === cur.id ? ' on' : '');
+    if (ctrl && genChat && c.id === genChat.id) {
+      const gb = document.createElement('span'); gb.className = 'gen-badge';
+      gb.textContent = genKind === 'flux' ? '🎨' : (genKind === 'studio' ? '🎬' : '●');
+      gb.title = 'Currently generating…';
+      d.append(gb);
+    }
     const s = document.createElement('span'); s.textContent = c.title; s.title = c.title; s.onclick = () => openChat(c.id);
     if (c.modelName) { const sm = document.createElement('small'); sm.textContent = c.modelName; s.append(sm); s.title = c.title + ' (' + c.modelName + ')'; }
     const b = document.createElement('button'); b.textContent = '✕'; b.title = 'Delete this chat';
     b.onclick = () => {
       if (!confirm('Delete "' + c.title + '"?')) return;
+      if (ctrl && genChat && genChat.id === c.id) { try { ctrl.abort(); } catch {} }
       deletedChats[c.id] = Date.now(); store.set('gufo.deletedChats', deletedChats);
       chats = chats.filter(x => x !== c); save(); if (cur === c) newChat(); else renderList();
     };
@@ -1760,7 +1846,7 @@ function renderAll(keepScroll = false) {
 }
 let _delMsgIdx = -1;
 function askDeleteMsg(idx) {
-  if (ctrl || !cur || !Array.isArray(cur.msgs) || idx < 0 || idx >= cur.msgs.length) return;
+  if ((ctrl && cur === genChat) || !cur || !Array.isArray(cur.msgs) || idx < 0 || idx >= cur.msgs.length) return;
   const m = cur.msgs[idx];
   const isUser = m.role === 'user';
   const hasNextBot = isUser && idx + 1 < cur.msgs.length && cur.msgs[idx + 1].role !== 'user';
@@ -1778,7 +1864,7 @@ function commitDeleteMsg(count) {
   const idx = _delMsgIdx;
   _delMsgIdx = -1;
   $('delMsgDlg').close();
-  if (ctrl || !cur || !Array.isArray(cur.msgs) || idx < 0 || idx >= cur.msgs.length) return;
+  if ((ctrl && cur === genChat) || !cur || !Array.isArray(cur.msgs) || idx < 0 || idx >= cur.msgs.length) return;
   const n = Math.min(Math.max(1, count || 1), cur.msgs.length - idx);
   cur.msgs.splice(idx, n);
   if (cur.compact && typeof cur.compact.upto === 'number') {
@@ -1822,6 +1908,7 @@ function msgEl(m, i, archived) {
     if (!archived) el.append(eb);
   } else {
     el.innerHTML = '<details class="think" hidden><summary>Thinking</summary><div></div></details><div class="steps"></div><div class="body"></div><div class="steer-slot" hidden></div><div class="meta"></div>';
+    if (m === genMsg && ctrl) el.dataset.msgLive = '1';
     el.prepend(delBtn);
     paint(el, m, false);
     const last = !archived && i === cur.msgs.length - 1;
@@ -2240,7 +2327,7 @@ function paint(el, m, live) {
       const card = document.createElement('div'); card.className = 'flux-card';
       const src = BRIDGE + '/ws-image?path=' + encodeURIComponent(g.rel);
       const im = document.createElement('img'); im.src = src; im.alt = g.prompt || 'FLUX generated image'; im.loading = 'lazy';
-      im.onclick = () => window.open(src, '_blank', 'noopener');
+      im.onclick = () => openImageLightbox(g, m);
       const bar = document.createElement('div'); bar.className = 'fbar';
       const meta = document.createElement('span'); meta.className = 'fmeta';
       const cScore = g.consistency && g.consistency.winner ? (' · score ' + Number(g.consistency.winner.total).toFixed(2) + (g.consistency.passed ? ' ✓' : ' ⚠')) : '';
@@ -2264,6 +2351,24 @@ function paint(el, m, live) {
         } catch { }
       };
       bar.append(meta, dl, refBtn);
+      if (g.rel && !g.psdRel && !g.charId && !g.outfitId) {
+        const stBtn = document.createElement('button'); stBtn.type = 'button'; stBtn.textContent = '🎨 Studio'; stBtn.title = 'Attach this image for /studio Florence-2 + SAM 2 masked inpainting';
+        stBtn.onclick = async () => {
+          try {
+            const blob = await (await fetch(src)).blob();
+            const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+            pending.push(dataUrl);
+            if (g.rel) pendingImgMeta.set(dataUrl, { rel: g.rel, prompt: g.prompt || '', director_prompt: g.upsampledPrompt || g.prompt || '', director_note: g.directorNote || '', variant: g.variant || '', width: g.width, height: g.height, seed: g.seed });
+            renderPending(); $('input').value = '/studio '; grow(); $('input').focus();
+          } catch {}
+        };
+        bar.append(stBtn);
+      }
+      if (g.upsampledPrompt || g.prompt) {
+        const cpBtn = document.createElement('button'); cpBtn.type = 'button'; cpBtn.textContent = '📋 Prompt'; cpBtn.title = 'Copy the exact Director prompt used for this image';
+        cpBtn.onclick = () => flash(cpBtn, g.upsampledPrompt || g.prompt || '');
+        bar.append(cpBtn);
+      }
       if (g.psdRel) {
         const pSrc = BRIDGE + '/ws-download?path=' + encodeURIComponent(g.psdRel);
         const pb = document.createElement('a'); pb.href = pSrc; pb.download = g.psdRel.split('/').pop(); pb.textContent = '⬇ Cubism PSD'; pb.title = 'Download layered Live2D Cubism-ready .psd';
@@ -2814,6 +2919,10 @@ async function send() {
   closeCmdMenu();
   if (text.startsWith('/') && !pendingDocs.length && (!pending.length || /^\/(imagine|studio|live2d)(?:\s|$)/i.test(text))) {
     const handled = await runSlashCommand(text);
+    if (handled) return;
+  }
+  if (!text.startsWith('/') && cfg.comfy && cfg.comfy.imagineMode && !pendingDocs.length && text) {
+    const handled = await runSlashCommand('/imagine ' + text);
     if (handled) return;
   }
   // Resolve inline @file / @git:diff / @git:status / @tree / @memory mentions cleanly via bridge
@@ -3660,15 +3769,26 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
 }
 async function answer(priorVersions = null) {
   mascotBusy(true);
+  const targetChat = cur;
   const m = { role: 'assistant', text: '', think: '', model: engineKey(), modelName: modelLabel(engineKey()), savedAt: Date.now() };
   if (Array.isArray(priorVersions) && priorVersions.length) m.versions = priorVersions;
-  cur.model = m.model; cur.modelName = m.modelName;
-  cur.msgs.push(m); renderAll(true);
-  const el = $('msgs').lastElementChild; el.querySelector('.meta').textContent = '';
-  scrollToGenTop(el);
-  ctrl = new AbortController(); setBusy(true); stick = false;
+  targetChat.model = m.model; targetChat.modelName = m.modelName;
+  targetChat.msgs.push(m);
+  ctrl = new AbortController(); genChat = targetChat; genMsg = m; genKind = 'llm';
+  setBusy(true); stick = false;
+  renderAll(true); syncGenBgUI();
+  let el = $('msgs').lastElementChild;
+  if (el) { el.dataset.msgLive = '1'; el.querySelector('.meta').textContent = ''; scrollToGenTop(el); }
+  const liveEl = () => (cur === targetChat ? ($('msgs').querySelector('[data-msg-live="1"]') || (el && el.isConnected ? el : null)) : null);
   const t0 = performance.now(); let dirty = false, usage = null, timings = null, finish = '';
-  const tick = () => { if (dirty) { dirty = false; paint(el, m, true); updateJumpBot(); } if (ctrl) requestAnimationFrame(tick); };
+  const tick = () => {
+    if (dirty) {
+      dirty = false;
+      const curEl = liveEl();
+      if (curEl) { el = curEl; paint(curEl, m, true); updateJumpBot(); }
+    }
+    if (ctrl) requestAnimationFrame(tick);
+  };
   requestAnimationFrame(tick);
   let totalTokens = 0, lastPromptTok = 0, lastCachedTok = null, loopSkipped = false;
   const trace = {
@@ -4025,9 +4145,12 @@ async function answer(priorVersions = null) {
   trace.finish = finish || '';
   trace.timings = timings || null;
   m.trace = trace;
-  if (usage && usage.prompt_tokens) cur.used = usage.prompt_tokens + (usage.completion_tokens || 0);
-  cur.updatedAt = Date.now();
-  ctrl = null; setBusy(false); save(); renderAll(true); check(); mascotBusy(false, m);
+  if (usage && usage.prompt_tokens) targetChat.used = usage.prompt_tokens + (usage.completion_tokens || 0);
+  targetChat.updatedAt = Date.now();
+  ctrl = null; genChat = null; genMsg = null; genKind = null;
+  setBusy(false); save();
+  if (cur === targetChat) renderAll(true); else renderList();
+  syncGenBgUI(); check(); mascotBusy(false, m);
 }
 function setBusy(b) { const s = $('send'); s.textContent = b ? 'Stop' : 'Send'; s.classList.toggle('stop', b); s.disabled = !b && !canSend(); }
 const canSend = () => $('input').value.trim() !== '' || pending.length > 0 || pendingDocs.length > 0;
@@ -4123,8 +4246,254 @@ function appendLocalCard(userCmd, markdownText, builder) {
   }
   save(); toBottom();
 }
+function comfyDefaults() {
+  return {
+    imagineMode: false,
+    family: 'flux3',
+    speed: 'auto',      // 'turbo' | 'fast' | 'auto' | 'hq'
+    aspect: 'auto',     // 'auto' | '1:1' | 'duo' | 'duo-cover' | '16:9' | '9:16' | '3:2' | '2:3' | '4:3' | '3:4' | '21:9'
+    steps: 0,           // 0 = auto
+    alpha: 0,           // 0 = auto
+    seed: '',
+    lastSeed: null,
+    bestOf: 1,
+    postPass: 'none',   // 'none' | '2x' | 'refine' | '4x'
+    director: true,
+    lora: '',
+    loraStrength: 0.85,
+    upscaler: '',
+  };
+}
+const COMFY_ASPECT_DIMS = {
+  '1:1': [1024, 1024], 'duo': [1248, 880], 'duo-cover': [848, 1264],
+  '16:9': [1344, 768], '9:16': [768, 1344], '3:2': [1248, 832], '2:3': [832, 1248],
+  '4:3': [1152, 864], '3:4': [864, 1152], '21:9': [1440, 608],
+};
+function comfyCfg() {
+  cfg.comfy = Object.assign(comfyDefaults(), cfg.comfy || {});
+  return cfg.comfy;
+}
+function syncComfyBtn() {
+  const b = $('comfyBtn'); if (!b) return;
+  const c = comfyCfg();
+  const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'flux3' || c.postPass !== 'none' || !!c.lora || !c.director;
+  b.classList.toggle('on', !!nonDef);
+  const tag = c.imagineMode ? '🎨 Imagine ON' : (c.speed === 'turbo' ? '🎨 Turbo' : (c.speed === 'fast' ? '🎨 Fast' : (c.family === 'flux2' ? '🎨 FLUX.2' : '🎨 ComfyUI')));
+  b.textContent = tag;
+  const inp = $('input');
+  if (inp && !ctrl) {
+    inp.placeholder = c.imagineMode
+      ? '🎨 Direct Imagine mode ON — describe an image (or /chat, Enter to render)…'
+      : 'Message the model…  (/ commands, @ files, Enter to send, Shift+Enter for a new line)';
+  }
+}
+let _comfyAssets = { loras: [], upscalers: [], available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0 };
+async function loadComfyStudioInfo() {
+  try {
+    const [st, q] = await Promise.all([
+      fetch(BRIDGE + '/flux/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch(BRIDGE + '/flux/queue', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
+    ]);
+    if (st) {
+      _comfyAssets.loras = st.loras || [];
+      _comfyAssets.upscalers = st.upscalers || [];
+      _comfyAssets.available = st.available || [];
+      _comfyAssets.comfy_up = !!st.comfy_up;
+    }
+    if (q) {
+      _comfyAssets.comfy_up = !!q.comfy_up;
+      _comfyAssets.vram_free_gb = q.vram_free_gb;
+      _comfyAssets.dedicated_gb = q.dedicated_gb;
+      _comfyAssets.running = q.running || 0;
+    }
+  } catch {}
+}
+function renderComfyMenu() {
+  const m = $('comfyMenu'); if (!m) return;
+  const c = comfyCfg();
+  const statTxt = _comfyAssets.comfy_up
+    ? ('● Online' + (_comfyAssets.dedicated_gb != null ? (' · ' + _comfyAssets.dedicated_gb + ' GB used') : '') + (_comfyAssets.running ? (' · ' + _comfyAssets.running + ' active') : ''))
+    : ('○ Standby' + (_comfyAssets.dedicated_gb != null ? (' · ' + _comfyAssets.dedicated_gb + ' GB VRAM') : ''));
+  const pill = (k, val, lbl) => '<button type="button" class="cm-pill' + (c[k] === val ? ' on' : '') + '" data-ck="' + k + '" data-cv="' + esc(String(val)) + '">' + lbl + '</button>';
+  const loraOpts = '<option value="">None</option>' + (_comfyAssets.loras || []).map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
+  const upOpts = '<option value="">Auto (best installed)</option>' + (_comfyAssets.upscalers || []).map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
+  m.innerHTML =
+    '<div class="cm-head">' +
+      '<b>🎨 ComfyUI Studio</b>' +
+      '<span class="cm-stat' + (_comfyAssets.comfy_up ? ' up' : '') + '">' + esc(statTxt) + '</span>' +
+      '<button type="button" class="cm-x" id="cmClose" title="Close">✕</button>' +
+    '</div>' +
+    '<div class="cm-mode' + (c.imagineMode ? ' on' : '') + '">' +
+      '<div><b>Direct /imagine Mode</b><div style="font-size:11px;color:var(--muted)">Send plain messages straight to FLUX using the controls below (otherwise applies as /imagine defaults)</div></div>' +
+      '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;font-weight:600"><input type="checkbox" id="cmDirect"' + (c.imagineMode ? ' checked' : '') + '> ' + (c.imagineMode ? 'ON' : 'OFF') + '</label>' +
+    '</div>' +
+    '<div class="cm-row"><div class="cm-lbl"><span>Model Engine</span><span>Active defaults</span></div><div class="cm-pills">' +
+      pill('family', 'flux3', '✨ FLUX 3 Image Klein') +
+      pill('family', 'flux2', '⚡ FLUX.2 Klein 9B') +
+    '</div></div>' +
+    '<div class="cm-row"><div class="cm-lbl"><span>Speed / Quality</span><span>Lightning drafts → ✨ Refine 2×</span></div><div class="cm-pills">' +
+      pill('speed', 'turbo', '⚡ Turbo (4st · ~14s)') +
+      pill('speed', 'fast', '🚀 Fast Draft (6st · ~23s)') +
+      pill('speed', 'auto', '🤖 Auto (Director)') +
+      pill('speed', 'hq', '💎 HQ (16st)') +
+    '</div></div>' +
+    '<div class="cm-row"><div class="cm-lbl"><span>Aspect Ratio</span><span>Explicit flags override</span></div><div class="cm-pills">' +
+      pill('aspect', 'auto', '🤖 Auto') + pill('aspect', '1:1', '1:1') + pill('aspect', 'duo', '📱 Duo') +
+      pill('aspect', 'duo-cover', '📱 Cover') + pill('aspect', '16:9', '16:9') + pill('aspect', '9:16', '9:16') +
+      pill('aspect', '3:2', '3:2') + pill('aspect', '2:3', '2:3') + pill('aspect', '4:3', '4:3') + pill('aspect', '21:9', '21:9') +
+    '</div></div>' +
+    '<div class="cm-grid">' +
+      '<div><div class="cm-lbl"><span>Steps</span><span id="cmStepsVal">' + (c.steps > 0 ? c.steps : 'Auto') + '</span></div>' +
+        '<input type="range" id="cmSteps" min="0" max="30" step="1" value="' + (c.steps || 0) + '"></div>' +
+      '<div><div class="cm-lbl"><span>Timestep Shift α</span><span id="cmAlphaVal">' + (c.alpha > 0 ? c.alpha : 'Auto') + '</span></div>' +
+        '<input type="range" id="cmAlpha" min="0" max="18" step="0.5" value="' + (c.alpha || 0) + '"></div>' +
+      '<div><div class="cm-lbl"><span>Seed</span><span>' + (c.lastSeed != null ? ('Last: ' + c.lastSeed) : 'Random') + '</span></div>' +
+        '<div style="display:flex;gap:4px"><input type="text" id="cmSeed" placeholder="Random" value="' + esc(c.seed || '') + '">' +
+        '<button type="button" class="cm-pill" id="cmLockLast" title="Use last generated seed">🔒</button>' +
+        '<button type="button" class="cm-pill" id="cmRandSeed" title="Clear seed (random)">🎲</button></div></div>' +
+      '<div><div class="cm-lbl"><span>Post-Pass Upscale</span><span>Best-of-' + (c.bestOf || 1) + '</span></div>' +
+        '<div style="display:flex;gap:4px"><select id="cmPost">' +
+          '<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
+          '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× ESRGAN</option>' +
+          '<option value="refine"' + (c.postPass === 'refine' ? ' selected' : '') + '>✨ Refine 2× (FLUX)</option>' +
+          '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× ESRGAN</option>' +
+        '</select><select id="cmBest" style="width:74px" title="Best-of-N Consistency Filter">' +
+          [1,2,3,4].map(n => '<option value="' + n + '"' + ((c.bestOf||1)===n?' selected':'') + '>' + n + '×</option>').join('') +
+        '</select></div></div>' +
+      '<div><div class="cm-lbl"><span>LoRA</span><span id="cmLoraStrVal">' + (c.lora ? ('str ' + c.loraStrength) : 'None') + '</span></div>' +
+        '<div style="display:flex;gap:4px"><select id="cmLora">' + loraOpts + '</select>' +
+        '<input type="number" id="cmLoraStr" min="0.1" max="1.5" step="0.05" value="' + (c.loraStrength || 0.85) + '" style="width:64px"></div></div>' +
+      '<div><div class="cm-lbl"><span>Upscaler Model</span><span>LLM Director</span></div>' +
+        '<div style="display:flex;gap:4px"><select id="cmUp">' + upOpts + '</select>' +
+        '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt upsampling" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +
+    '</div>' +
+    '<div class="cm-foot">' +
+      '<button type="button" id="cmFreeVram" title="Ask ComfyUI to unload cached models from VRAM">🧹 Free Comfy VRAM</button>' +
+      '<button type="button" id="cmReset">↺ Reset</button>' +
+      '<a href="http://127.0.0.1:8188" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
+    '</div>';
+  m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
+  m.querySelector('#cmDirect').onchange = (e) => { c.imagineMode = e.target.checked; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  m.querySelectorAll('.cm-pill[data-ck]').forEach(btn => {
+    btn.onclick = () => {
+      c[btn.dataset.ck] = btn.dataset.cv;
+      if (btn.dataset.ck === 'speed') c.steps = 0;
+      saveCfg(); syncComfyBtn(); renderComfyMenu();
+    };
+  });
+  m.querySelector('#cmSteps').oninput = (e) => {
+    const v = +e.target.value; c.steps = v > 0 ? Math.max(4, v) : 0;
+    m.querySelector('#cmStepsVal').textContent = c.steps > 0 ? String(c.steps) : 'Auto';
+    saveCfg();
+  };
+  m.querySelector('#cmAlpha').oninput = (e) => {
+    const v = +e.target.value; c.alpha = v >= 6.5 ? v : 0;
+    m.querySelector('#cmAlphaVal').textContent = c.alpha > 0 ? String(c.alpha) : 'Auto';
+    saveCfg();
+  };
+  m.querySelector('#cmSeed').onchange = (e) => { c.seed = e.target.value.replace(/[^\d]/g, ''); e.target.value = c.seed; saveCfg(); };
+  m.querySelector('#cmLockLast').onclick = () => { if (c.lastSeed != null) { c.seed = String(c.lastSeed); saveCfg(); renderComfyMenu(); } };
+  m.querySelector('#cmRandSeed').onclick = () => { c.seed = ''; saveCfg(); renderComfyMenu(); };
+  m.querySelector('#cmPost').onchange = (e) => { c.postPass = e.target.value; saveCfg(); syncComfyBtn(); };
+  m.querySelector('#cmBest').onchange = (e) => { c.bestOf = +e.target.value || 1; saveCfg(); renderComfyMenu(); };
+  m.querySelector('#cmLora').onchange = (e) => { c.lora = e.target.value; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  m.querySelector('#cmLoraStr').onchange = (e) => { c.loraStrength = Math.max(0.1, Math.min(1.5, +e.target.value || 0.85)); saveCfg(); renderComfyMenu(); };
+  m.querySelector('#cmUp').onchange = (e) => { c.upscaler = e.target.value; saveCfg(); };
+  m.querySelector('#cmDir').onclick = () => { c.director = !c.director; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  m.querySelector('#cmReset').onclick = () => { const ls = c.lastSeed; cfg.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  m.querySelector('#cmFreeVram').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = '⏳ Freeing…';
+    try {
+      const r = await (await fetch(BRIDGE + '/flux/free', { method: 'POST' })).json();
+      b.textContent = r.ok ? ('✓ Freed' + (r.dedicated_gb != null ? (' · ' + r.dedicated_gb + ' GB') : '')) : '⚠ Err';
+      await loadComfyStudioInfo();
+      setTimeout(() => { if (!m.hidden) renderComfyMenu(); }, 900);
+    } catch { b.textContent = '⚠ Err'; setTimeout(() => { b.disabled = false; b.textContent = '🧹 Free Comfy VRAM'; }, 1400); }
+  };
+}
+if ($('comfyBtn')) {
+  $('comfyBtn').onclick = async (e) => {
+    e.stopPropagation();
+    const m = $('comfyMenu');
+    const willOpen = m.hidden;
+    if ($('loopMenu')) $('loopMenu').hidden = true;
+    if ($('resistMenu')) $('resistMenu').hidden = true;
+    if ($('presetMenu')) $('presetMenu').hidden = true;
+    m.hidden = !willOpen;
+    if (willOpen) { renderComfyMenu(); await loadComfyStudioInfo(); if (!m.hidden) renderComfyMenu(); }
+  };
+}
+document.addEventListener('click', (e) => {
+  const m = $('comfyMenu');
+  if (m && !m.hidden && !m.contains(e.target) && e.target !== $('comfyBtn')) m.hidden = true;
+});
+
+function openImageLightbox(g, m) {
+  const dlg = $('imgLightbox'); if (!dlg || !g || !g.rel) return;
+  const src = BRIDGE + '/ws-image?path=' + encodeURIComponent(g.rel);
+  $('lbTitle').textContent = g.variant || 'FLUX Image';
+  $('lbMeta').textContent = [g.width && g.height ? (g.width + '×' + g.height) : '', g.steps ? (g.steps + ' steps') : '', g.alpha ? ('α=' + g.alpha) : '', g.seed != null ? ('seed ' + g.seed) : '', g.secs != null ? (g.secs + 's') : ''].filter(Boolean).join(' · ');
+  const stage = $('lbStage'); stage.classList.remove('z100');
+  const img = $('lbImg'); img.src = src;
+  $('lbZoomBtn').textContent = '🔍 100%';
+  const toggleZoom = () => {
+    const z = stage.classList.toggle('z100');
+    $('lbZoomBtn').textContent = z ? '🔍 Fit' : '🔍 100%';
+  };
+  $('lbZoomBtn').onclick = toggleZoom;
+  img.onclick = toggleZoom;
+  $('lbClose').onclick = () => dlg.close();
+  const infoParts = [];
+  if (g.prompt) infoParts.push('<div><b>Prompt:</b> ' + esc(g.prompt) + '</div>');
+  if (g.directorNote) infoParts.push('<div><b>🤖 Director:</b> ' + esc(g.directorNote) + '</div>');
+  if (g.upsampledPrompt && g.upsampledPrompt !== g.prompt) infoParts.push('<div style="margin-top:4px"><b>✨ Upsampled:</b> ' + esc(g.upsampledPrompt) + '</div>');
+  $('lbInfo').innerHTML = infoParts.join('') || '<span class="dim">' + esc(g.rel) + '</span>';
+  const acts = $('lbActs'); acts.textContent = '';
+  const mkA = (txt, href, dlName) => { const a = document.createElement('a'); a.textContent = txt; a.href = href; if (dlName) a.download = dlName; else { a.target = '_blank'; a.rel = 'noopener'; } return a; };
+  const mkB = (txt, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.onclick = fn; return b; };
+  acts.append(
+    mkA('⬇ Save', src, (g.rel || 'flux.png').split('/').pop()),
+    mkB('📋 Copy Prompt', (e) => flash(e.currentTarget, g.upsampledPrompt || g.prompt || '')),
+  );
+  if (g.seed != null) {
+    acts.append(mkB('🔒 Lock Seed (' + g.seed + ')', (e) => {
+      const c = comfyCfg(); c.seed = String(g.seed); c.lastSeed = g.seed; saveCfg();
+      e.currentTarget.textContent = '✓ Seed Locked';
+    }));
+  }
+  const attachFromLb = async (prefix) => {
+    try {
+      const blob = await (await fetch(src)).blob();
+      const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+      pending.push(dataUrl);
+      pendingImgMeta.set(dataUrl, { rel: g.rel, prompt: g.prompt || '', director_prompt: g.upsampledPrompt || g.prompt || '', director_note: g.directorNote || '', variant: g.variant || '', width: g.width, height: g.height, seed: g.seed });
+      renderPending(); dlg.close();
+      $('input').value = prefix; grow(); $('input').focus();
+    } catch {}
+  };
+  acts.append(
+    mkB('✎ Edit Ref', () => attachFromLb('/imagine ')),
+    mkB('🎨 /studio Edit', () => attachFromLb('/studio ')),
+    mkA('↗ Open Tab', src, null),
+  );
+  dlg.showModal();
+}
+
 function parseImagineCommand(arg) {
-  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false;
+  const cm = comfyCfg();
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = (cm.lora ? (cm.lora + ':' + (cm.loraStrength || 0.85)) : ''), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
+  if (cm.aspect && cm.aspect !== 'auto' && COMFY_ASPECT_DIMS[cm.aspect]) {
+    [width, height] = COMFY_ASPECT_DIMS[cm.aspect]; user_set_size = true;
+  }
+  if (cm.speed === 'turbo') { fast = 'turbo'; user_set_steps = true; }
+  else if (cm.speed === 'fast') { fast = 'fast'; user_set_steps = true; }
+  else if (cm.speed === 'hq') { steps = 16; user_set_steps = true; }
+  if (cm.steps >= 4) { steps = cm.steps; user_set_steps = true; }
+  if (cm.seed && /^\d+$/.test(cm.seed)) seed = +cm.seed;
+  if (cm.postPass === '2x') upscale = 2;
+  else if (cm.postPass === '4x') upscale = 4;
+  else if (cm.postPass === 'refine') { upscale = 2; hires = true; }
+
   if (/(?:^|\s)--duo-cover-land\b/i.test(prompt)) { width = 1264; height = 848; user_set_size = true; prompt = prompt.replace(/(?:^|\s)--duo-cover-land\b/ig, ' '); }
   else if (/(?:^|\s)--(?:duo-cover|cover)\b/i.test(prompt)) { width = 848; height = 1264; user_set_size = true; prompt = prompt.replace(/(?:^|\s)--(?:duo-cover|cover)\b/ig, ' '); }
   else if (/(?:^|\s)--(?:duo-portrait|duo-tall)\b/i.test(prompt)) { width = 880; height = 1248; user_set_size = true; prompt = prompt.replace(/(?:^|\s)--(?:duo-portrait|duo-tall)\b/ig, ' '); }
@@ -4138,18 +4507,18 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--3:4\b/i.test(prompt)) { width = 864; height = 1152; user_set_size = true; prompt = prompt.replace(/(?:^|\s)--3:4\b/ig, ' '); }
   else if (/(?:^|\s)--square\b/i.test(prompt)) { width = 1024; height = 1024; user_set_size = true; prompt = prompt.replace(/(?:^|\s)--square\b/ig, ' '); }
   const szM = /(?:^|\s)--size=(\d{3,4})x(\d{3,4})\b/i.exec(prompt); if (szM) { width = +szM[1]; height = +szM[2]; user_set_size = true; prompt = prompt.replace(szM[0], ' '); }
-  if (/(?:^|\s)--4x\b/i.test(prompt)) { upscale = 4; prompt = prompt.replace(/(?:^|\s)--4x\b/ig, ' '); }
+  if (/(?:^|\s)--4x\b/i.test(prompt)) { upscale = 4; hires = false; prompt = prompt.replace(/(?:^|\s)--4x\b/ig, ' '); }
   else if (/(?:^|\s)--2x\b/i.test(prompt)) { upscale = 2; prompt = prompt.replace(/(?:^|\s)--2x\b/ig, ' '); }
   if (/(?:^|\s)--(?:hires|refine)\b/i.test(prompt)) { hires = true; if (!upscale) upscale = 2; prompt = prompt.replace(/(?:^|\s)--(?:hires|refine)\b/ig, ' '); }
   if (/(?:^|\s)--anime\b/i.test(prompt)) { upscale_anime = true; prompt = prompt.replace(/(?:^|\s)--anime\b/ig, ' '); }
-  if (/(?:^|\s)--turbo\b/i.test(prompt)) { fast = 'turbo'; user_set_steps = true; prompt = prompt.replace(/(?:^|\s)--turbo\b/ig, ' '); }
-  else if (/(?:^|\s)--(?:fast|draft)\b/i.test(prompt)) { fast = 'fast'; user_set_steps = true; prompt = prompt.replace(/(?:^|\s)--(?:fast|draft)\b/ig, ' '); }
-  else if (/(?:^|\s)--hq\b/i.test(prompt)) { steps = 16; user_set_steps = true; prompt = prompt.replace(/(?:^|\s)--hq\b/ig, ' '); }
+  if (/(?:^|\s)--turbo\b/i.test(prompt)) { fast = 'turbo'; steps = null; user_set_steps = true; prompt = prompt.replace(/(?:^|\s)--turbo\b/ig, ' '); }
+  else if (/(?:^|\s)--(?:fast|draft)\b/i.test(prompt)) { fast = 'fast'; steps = null; user_set_steps = true; prompt = prompt.replace(/(?:^|\s)--(?:fast|draft)\b/ig, ' '); }
+  else if (/(?:^|\s)--hq\b/i.test(prompt)) { fast = null; steps = 16; user_set_steps = true; prompt = prompt.replace(/(?:^|\s)--hq\b/ig, ' '); }
   if (/(?:^|\s)--flux2\b/i.test(prompt)) { model_family = 'flux2'; prompt = prompt.replace(/(?:^|\s)--flux2\b/ig, ' '); }
   else if (/(?:^|\s)--flux3\b/i.test(prompt)) { model_family = 'flux3'; prompt = prompt.replace(/(?:^|\s)--flux3\b/ig, ' '); }
   if (/(?:^|\s)--(?:raw|no-upsample)\b/i.test(prompt)) { upsample = false; prompt = prompt.replace(/(?:^|\s)--(?:raw|no-upsample)\b/ig, ' '); }
   else if (/(?:^|\s)--upsample\b/i.test(prompt)) { upsample = true; prompt = prompt.replace(/(?:^|\s)--upsample\b/ig, ' '); }
-  const stM = /(?:^|\s)--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; user_set_steps = true; prompt = prompt.replace(stM[0], ' '); }
+  const stM = /(?:^|\s)--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; fast = null; user_set_steps = true; prompt = prompt.replace(stM[0], ' '); }
   const alM = /(?:^|\s)--alpha=(\d+(?:\.\d+)?)\b/i.exec(prompt); if (alM) { alpha = +alM[1]; prompt = prompt.replace(alM[0], ' '); }
   const sdM = /(?:^|\s)--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ' '); }
   const boM = /(?:^|\s)--best=(\d+)\b/i.exec(prompt); if (boM) { best_of = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ' '); }
@@ -4157,7 +4526,7 @@ function parseImagineCommand(arg) {
   const lrM = /(?:^|\s)--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ' '); }
   if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
-  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps };
+  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, upsample, fast, alpha, user_set_size, user_set_steps };
 }
 const _localFluxJobs = new Set();
 const _insertedRemoteFluxJobs = new Set();
@@ -4337,6 +4706,7 @@ function startGlobalFluxWatcher() {
           '<span class="fl-dot" style="width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);flex:none;animation:flPulse 1.3s ease-in-out infinite"></span>' +
           '<span class="fab-lbl" style="font-weight:600;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>' +
           '<span class="fab-time" style="font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap"></span>' +
+          '<button type="button" class="fab-jump" hidden style="padding:2px 8px;border-radius:6px;border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line));background:var(--bg);color:var(--accent);font-size:11px;cursor:pointer">↩ Chat</button>' +
           '<button type="button" class="fab-stop" style="padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--muted);font-size:11px;cursor:pointer">Stop</button>' +
         '</div>' +
         '<div class="fab-body">' +
@@ -4348,9 +4718,12 @@ function startGlobalFluxWatcher() {
             '<div class="fab-prompt" style="margin-top:5px;font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical"></div>' +
           '</div>' +
         '</div>';
-      bar.querySelector('.fab-stop').onclick = () => { try { fetch(BRIDGE + '/flux/interrupt', { method: 'POST' }); } catch {} };
+      bar.querySelector('.fab-stop').onclick = () => { try { fetch(BRIDGE + '/flux/interrupt', { method: 'POST' }); } catch {} if (ctrl && _localFluxJobs.has(job.job_id)) ctrl.abort(); };
       bar.querySelector('.fab-thumb').onclick = (e) => e.currentTarget.classList.toggle('big');
+      bar.querySelector('.fab-jump').onclick = () => { if (job.chat_id && chats.some(c => c.id === job.chat_id)) openChat(job.chat_id); };
     }
+    const jBtn = bar.querySelector('.fab-jump');
+    if (jBtn) jBtn.hidden = !(job.chat_id && cur && cur.id !== job.chat_id && chats.some(c => c.id === job.chat_id));
     const elS = Math.max(0, Math.round(job.elapsed_s || 0));
     const etaTxt = (job.eta_s != null && job.eta_s > 0.5) ? (' · ~' + Math.round(job.eta_s) + 's left') : '';
     bar.querySelector('.fab-lbl').textContent = '🎨 Active render · ' + (job.label || 'Working…');
@@ -4427,7 +4800,11 @@ function startGlobalFluxWatcher() {
       const r = await fetch(BRIDGE + '/flux/active', { cache: 'no-store' });
       if (r.ok) {
         const d = await r.json();
-        const remoteActive = (d.active || []).find(j => j && !_localFluxJobs.has(j.job_id) && !_dismissedRemoteFluxJobs.has(j.job_id));
+        const remoteActive = (d.active || []).find(j => {
+          if (!j || _dismissedRemoteFluxJobs.has(j.job_id)) return false;
+          if (_localFluxJobs.has(j.job_id)) return !!(j.chat_id && cur && cur.id !== j.chat_id);
+          return true;
+        });
         if (remoteActive) {
           _watchedRemoteFluxId = remoteActive.job_id;
           renderActiveJob(remoteActive);
@@ -4467,9 +4844,10 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
   const labelModel = (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein') + (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : ''));
   const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   _localFluxJobs.add(jobId);
-  if (!chats.includes(cur)) chats.unshift(cur);
-  if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
-  if (!reuseUser) cur.msgs.push({ role: 'user', text: rawText, images: refs });
+  const targetChat = cur;
+  if (!chats.includes(targetChat)) chats.unshift(targetChat);
+  if (!targetChat.msgs.length) { targetChat.title = prompt.slice(0, 44); if (cur === targetChat) $('title').textContent = targetChat.title; renderList(); }
+  if (!reuseUser) targetChat.msgs.push({ role: 'user', text: rawText, images: refs });
   const am = {
     role: 'assistant',
     text: '> ' + prompt,
@@ -4486,9 +4864,10 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     },
   };
   if (Array.isArray(priorVersions) && priorVersions.length) am.versions = priorVersions;
-  cur.msgs.push(am); cur.updatedAt = Date.now();
-  renderAll(); scrollToGenTop();
-  ctrl = new AbortController(); setBusy(true); mascotBusy(true);
+  targetChat.msgs.push(am); targetChat.updatedAt = Date.now();
+  ctrl = new AbortController(); genChat = targetChat; genMsg = am; genKind = 'flux';
+  setBusy(true); mascotBusy(true);
+  renderAll(); scrollToGenTop(); syncGenBgUI();
   const onAbort = () => { try { fetch(BRIDGE + '/flux/interrupt', { method: 'POST' }); } catch {} };
   ctrl.signal.addEventListener('abort', onAbort, { once: true });
   const stopPoll = startFluxProgressPoll(jobId, am);
@@ -4496,10 +4875,11 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (cur && cur.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: cur ? cur.id : '' }),
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    if (j.seed != null) { cfg.comfy = Object.assign(comfyDefaults(), cfg.comfy || {}, { lastSeed: j.seed }); saveCfg(); }
     refreshFluxHistory();
     am.modelName = (j.variant || labelModel) + (j.upscaled ? (j.upscaled.hires ? ' · Refine ' + (j.upscaled.scale || 2) + '×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
     let caption = '> ' + prompt;
@@ -4515,7 +4895,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       caption += `\n\n**Consistency (${j.consistency.passed ? '✅ PASS' : '⚠ BEST EFFORT'} · Best-of-${j.best_of || 1}):** Total \`${w.total.toFixed(2)}\` · Image \`${w.image_score.toFixed(2)}\` · Text \`${w.text_score.toFixed(2)}\` · OCR \`${w.ocr_score.toFixed(2)}\` · Geometry \`${w.geometry_score.toFixed(2)}\` · Detected text: \`${ocrFound}\``;
     }
     am.text = caption;
-    am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, directorNote: j.director_note || null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, fluxOpts: savedOpts }];
+    am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, directorNote: j.director_note || null, alpha: j.alpha ?? null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, fluxOpts: savedOpts }];
     am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
   } catch (e) {
     am.text = '';
@@ -4523,18 +4903,22 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
   } finally {
     stopPoll();
     delete am._fluxLive;
-    ctrl = null; setBusy(false); mascotBusy(false);
-    cur.updatedAt = Date.now(); save(); renderAll(true);
+    ctrl = null; genChat = null; genMsg = null; genKind = null;
+    setBusy(false); mascotBusy(false);
+    targetChat.updatedAt = Date.now(); save();
+    if (cur === targetChat) renderAll(true); else renderList();
+    syncGenBgUI();
   }
 }
 async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
   const { request, session_id = '', width = 1024, height = 1024, template = '', hard_lock = null, geometry_lock = '', seed = null, images = [] } = opts;
   const rawText = raw || ('/studio ' + request);
-  if (!chats.includes(cur)) chats.unshift(cur);
-  if (!cur.msgs.length) { cur.title = ('Studio: ' + request).slice(0, 44); $('title').textContent = cur.title; renderList(); }
-  if (!reuseUser) cur.msgs.push({ role: 'user', text: rawText, images: images.slice(0, 4) });
-  const sid = session_id || cur.studioSessionId || ('studio_' + Date.now());
-  cur.studioSessionId = sid;
+  const targetChat = cur;
+  if (!chats.includes(targetChat)) chats.unshift(targetChat);
+  if (!targetChat.msgs.length) { targetChat.title = ('Studio: ' + request).slice(0, 44); if (cur === targetChat) $('title').textContent = targetChat.title; renderList(); }
+  if (!reuseUser) targetChat.msgs.push({ role: 'user', text: rawText, images: images.slice(0, 4) });
+  const sid = session_id || targetChat.studioSessionId || ('studio_' + Date.now());
+  targetChat.studioSessionId = sid;
   const am = {
     role: 'assistant',
     text: '🎬 **Visual Orchestrator** inspecting canvas (Florence-2 / SAM 2) → planning masks & regions → dispatching FLUX.2 Klein (`' + sid + '`)…',
@@ -4543,9 +4927,10 @@ async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersi
     savedAt: Date.now(),
   };
   if (Array.isArray(priorVersions) && priorVersions.length) am.versions = priorVersions;
-  cur.msgs.push(am); cur.updatedAt = Date.now();
-  renderAll(); toBottom(true);
-  ctrl = new AbortController(); setBusy(true); mascotBusy(true);
+  targetChat.msgs.push(am); targetChat.updatedAt = Date.now();
+  ctrl = new AbortController(); genChat = targetChat; genMsg = am; genKind = 'studio';
+  setBusy(true); mascotBusy(true);
+  renderAll(); toBottom(true); syncGenBgUI();
   try {
     const r = await fetch(BRIDGE + '/studio/turn', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -4555,7 +4940,7 @@ async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersi
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
     const t = j.turn;
-    cur.studioSessionId = j.session_id;
+    targetChat.studioSessionId = j.session_id;
     am.studioOpts.session_id = j.session_id;
     am.studioOpts.parent_turn = t.parent_turn;
     const tries = (t.attempts || []).length;
@@ -4580,8 +4965,11 @@ async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersi
     am.text = '';
     am.error = e.name === 'AbortError' ? 'Visual Orchestrator stopped.' : ('Visual Orchestrator failed: ' + (e.message || e));
   } finally {
-    ctrl = null; setBusy(false); mascotBusy(false);
-    cur.updatedAt = Date.now(); save(); renderAll();
+    ctrl = null; genChat = null; genMsg = null; genKind = null;
+    setBusy(false); mascotBusy(false);
+    targetChat.updatedAt = Date.now(); save();
+    if (cur === targetChat) renderAll(true); else renderList();
+    syncGenBgUI();
   }
 }
 async function runSlashCommand(raw) {
@@ -5624,7 +6012,7 @@ if (location.search && /[?&]r=\d+/.test(location.search)) { try { history.replac
 async function doSignOut() { try { await fetch('/auth/logout', { method: 'POST' }); } catch { } location.replace('/'); }
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isIOS) $('attachDir').hidden = true;
-$('newChat').onclick = () => { if (!ctrl) newChat(); };
+$('newChat').onclick = () => newChat();
 // ---------- Harness X-Ray Inspector, Model Hub, and Agents & Plugins ----------
 let activeXray = null;
 function xrayTab(which) {
@@ -8332,7 +8720,7 @@ function liveShow(on) {
 $('liveBtn').onclick = () => liveShow(!cfg.live);
 $('liveClose').onclick = () => liveShow(false);
 if (cfg.live) liveShow(true);
-applyTheme(); $('think').classList.toggle('on', cfg.think); syncLoopBtn(); syncResistBtn(); $('web').classList.toggle('on', !!cfg.web); agentShow(); if (cfg.agent) agentInfo().then(agentShow);
+applyTheme(); $('think').classList.toggle('on', cfg.think); syncLoopBtn(); syncResistBtn(); syncComfyBtn(); $('web').classList.toggle('on', !!cfg.web); agentShow(); if (cfg.agent) agentInfo().then(agentShow);
 if (innerWidth < 760) document.body.classList.add('noside');
 newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => { if (!ctrl) { syncVram(true).then(check); } }, 10000);
 (async () => {      // load saved chats (moving them over from localStorage the first time) and sync with the host PC

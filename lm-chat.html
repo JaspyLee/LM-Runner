@@ -489,6 +489,31 @@ details.think.beat-think .beat-think-txt { white-space: pre-wrap; margin-top: 7p
 .kv-pill.low { color: #d69a1f; border-color: color-mix(in srgb, #d69a1f 45%, var(--line)); }
 .meta { margin-top: 8px; font-size: 12px; color: var(--muted); display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .meta button { padding: 2px 8px; font-size: 12px; color: var(--muted); } .meta button:hover { background: var(--side); color: var(--text); }
+details.ver-drawer { margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel) 80%, var(--bg)); overflow: hidden; }
+details.ver-drawer[open] { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); }
+details.ver-drawer > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 6px 10px; font-size: 12px; color: var(--muted); user-select: none; }
+details.ver-drawer > summary::-webkit-details-marker { display: none; }
+details.ver-drawer > summary::before { content: '▸'; font-size: 11px; color: var(--accent); transition: transform .15s ease; }
+details.ver-drawer[open] > summary::before { transform: rotate(90deg); }
+details.ver-drawer > summary:hover { color: var(--text); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+details.ver-drawer > summary b { color: var(--text); font-weight: 600; }
+details.ver-drawer > summary .vd-models { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+.ver-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+.ver-card { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 10px; }
+.ver-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px dashed color-mix(in srgb, var(--line) 85%, transparent); font-size: 11.5px; color: var(--muted); }
+.ver-card-head b { color: var(--text); font-size: 12px; }
+.ver-card-head .vc-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ver-card-head button { padding: 3px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 11.5px; font-weight: 500; }
+.ver-card-head button:hover { border-color: var(--accent); color: var(--accent); }
+.ver-card-head button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+.ver-card-body { max-height: 240px; overflow-y: auto; font-size: 13px; line-height: 1.5; color: var(--text); }
+.ver-card-body > :first-child { margin-top: 0; }
+.ver-card-body > :last-child { margin-bottom: 0; }
+.ver-card-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ver-card-imgs img { max-height: 120px; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.ver-card details.ver-think { margin-bottom: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: var(--panel); font-size: 11.5px; color: var(--muted); }
+.ver-card details.ver-think summary { cursor: pointer; font-weight: 500; }
+.ver-card details.ver-think pre { margin: 5px 0 0; white-space: pre-wrap; font: 11.5px/1.45 inherit; max-height: 160px; overflow-y: auto; }
 .err { color: var(--danger); }
 .cursor::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -1724,8 +1749,191 @@ function msgEl(m, i, archived) {
       }
     }
     if (m.stats) { const s = document.createElement('span'); s.textContent = m.stats; meta.append(s); }
+    if (!archived && Array.isArray(m.versions) && m.versions.length) {
+      el.append(buildVersionDrawer(m, i));
+    }
   }
   return el;
+}
+function snapshotVersion(m) {
+  if (!m) return null;
+  const hasContent = !!(m.text || m.think || m.error || (m.images && m.images.length) || (m.beats && m.beats.length));
+  if (!hasContent) return null;
+  const v = {
+    text: m.text || '',
+    think: m.think || '',
+    model: m.model || '',
+    modelName: m.modelName || '',
+    stats: m.stats || '',
+    error: m.error || '',
+    savedAt: m.savedAt || Date.now(),
+  };
+  if (m.beats && m.beats.length) v.beats = JSON.parse(JSON.stringify(m.beats));
+  if (m.loopCfg) v.loopCfg = Object.assign({}, m.loopCfg);
+  if (m.images && m.images.length) v.images = m.images.slice();
+  if (m.fluxOpts) v.fluxOpts = Object.assign({}, m.fluxOpts);
+  if (m.studioOpts) v.studioOpts = Object.assign({}, m.studioOpts);
+  return v;
+}
+function versionToMsg(v, siblingVersions) {
+  const m = {
+    role: 'assistant',
+    text: v.text || '',
+    think: v.think || '',
+    model: v.model || '',
+    modelName: v.modelName || '',
+    stats: v.stats || '',
+    savedAt: v.savedAt || Date.now(),
+  };
+  if (v.error) m.error = v.error;
+  if (v.beats && v.beats.length) m.beats = JSON.parse(JSON.stringify(v.beats));
+  if (v.loopCfg) m.loopCfg = Object.assign({}, v.loopCfg);
+  if (v.images && v.images.length) m.images = v.images.slice();
+  if (v.fluxOpts) m.fluxOpts = Object.assign({}, v.fluxOpts);
+  if (v.studioOpts) m.studioOpts = Object.assign({}, v.studioOpts);
+  if (siblingVersions && siblingVersions.length) m.versions = siblingVersions;
+  return m;
+}
+function forkFromVersion(msgIdx, verIdx) {
+  if (ctrl) return;
+  const orig = cur.msgs[msgIdx];
+  if (!orig || !Array.isArray(orig.versions) || !orig.versions[verIdx]) return;
+  const chosen = orig.versions[verIdx];
+  const siblings = orig.versions.filter((_, idx) => idx !== verIdx).map(v => JSON.parse(JSON.stringify(v)));
+  const origSnap = snapshotVersion(orig);
+  if (origSnap) siblings.push(origSnap);
+  const prefix = JSON.parse(JSON.stringify(cur.msgs.slice(0, msgIdx)));
+  const promoted = versionToMsg(chosen, siblings);
+  const baseTitle = (cur.title || 'Chat').replace(/\s*\(fork(?:\s+#?\d+)?\)$/i, '').trim() || 'Chat';
+  const forked = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    title: (baseTitle + ' (fork #' + (verIdx + 1) + ')').slice(0, 64),
+    msgs: [...prefix, promoted],
+    model: chosen.model || cur.model || '',
+    modelName: chosen.modelName || cur.modelName || '',
+    used: 0,
+    updatedAt: Date.now(),
+  };
+  if (cur.compact && cur.compact.before <= msgIdx) forked.compact = JSON.parse(JSON.stringify(cur.compact));
+  chats.unshift(forked);
+  cur = forked;
+  save();
+  renderAll();
+  if (innerWidth >= 760) $('input').focus();
+}
+function restoreVersion(msgIdx, verIdx) {
+  if (ctrl) return;
+  const orig = cur.msgs[msgIdx];
+  if (!orig || !Array.isArray(orig.versions) || !orig.versions[verIdx]) return;
+  const chosen = orig.versions[verIdx];
+  const nextVersions = orig.versions.slice();
+  const curSnap = snapshotVersion(orig);
+  if (curSnap) nextVersions[verIdx] = curSnap;
+  else nextVersions.splice(verIdx, 1);
+  cur.msgs[msgIdx] = versionToMsg(chosen, nextVersions);
+  if (msgIdx === cur.msgs.length - 1) {
+    if (chosen.model) cur.model = chosen.model;
+    if (chosen.modelName) cur.modelName = chosen.modelName;
+  }
+  cur.updatedAt = Date.now();
+  save();
+  renderAll(true);
+}
+function buildVersionDrawer(m, msgIdx) {
+  const det = document.createElement('details');
+  det.className = 'ver-drawer';
+  const vers = m.versions || [];
+  const sum = document.createElement('summary');
+  const title = document.createElement('b');
+  title.textContent = `🗂️ Previous take${vers.length === 1 ? '' : 's'} (${vers.length})`;
+  sum.append(title);
+  const mods = [...new Set(vers.map(v => v.modelName).filter(Boolean))];
+  if (mods.length) {
+    const ms = document.createElement('span');
+    ms.className = 'vd-models';
+    ms.textContent = mods.join(' · ');
+    sum.append(ms);
+  }
+  det.append(sum);
+
+  const list = document.createElement('div');
+  list.className = 'ver-list';
+  vers.forEach((v, vi) => {
+    const card = document.createElement('div');
+    card.className = 'ver-card';
+    const head = document.createElement('div');
+    head.className = 'ver-card-head';
+    const lbl = document.createElement('b');
+    lbl.textContent = `Take #${vi + 1}`;
+    head.append(lbl);
+    if (v.modelName) {
+      const mb = document.createElement('span');
+      mb.className = 'by';
+      mb.textContent = v.modelName;
+      head.append(mb);
+    }
+    if (v.stats) {
+      const st = document.createElement('span');
+      st.textContent = v.stats;
+      head.append(st);
+    }
+    if (v.savedAt) {
+      const tm = document.createElement('span');
+      try { tm.textContent = new Date(v.savedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch { }
+      head.append(tm);
+    }
+    const acts = document.createElement('div');
+    acts.className = 'vc-acts';
+    const forkBtn = document.createElement('button');
+    forkBtn.type = 'button';
+    forkBtn.className = 'primary';
+    forkBtn.textContent = '⑂ Fork chat';
+    forkBtn.title = 'Start a new conversation branch continuing from this earlier take';
+    forkBtn.onclick = () => forkFromVersion(msgIdx, vi);
+    const useBtn = document.createElement('button');
+    useBtn.type = 'button';
+    useBtn.textContent = '↩ Use here';
+    useBtn.title = 'Swap this take back in as the active response (current reply moves into this drawer)';
+    useBtn.onclick = () => restoreVersion(msgIdx, vi);
+    const cpBtn = document.createElement('button');
+    cpBtn.type = 'button';
+    cpBtn.textContent = 'Copy';
+    cpBtn.onclick = () => flash(cpBtn, v.text || '');
+    acts.append(forkBtn, useBtn, cpBtn);
+    head.append(acts);
+    card.append(head);
+
+    if (v.think) {
+      const td = document.createElement('details');
+      td.className = 'ver-think';
+      const ts = document.createElement('summary');
+      ts.textContent = '💭 Thought';
+      const tp = document.createElement('pre');
+      tp.textContent = v.think;
+      td.append(ts, tp);
+      card.append(td);
+    }
+    const body = document.createElement('div');
+    body.className = 'ver-card-body';
+    if (v.text) body.innerHTML = md(v.text);
+    else if (v.error) { const er = document.createElement('div'); er.className = 'err'; er.textContent = v.error; body.append(er); }
+    card.append(body);
+    if (v.images && v.images.length) {
+      const imgs = document.createElement('div');
+      imgs.className = 'ver-card-imgs';
+      for (const im of v.images) {
+        const src = typeof im === 'string' ? im : (im && (im.url || im.src));
+        if (!src) continue;
+        const img = document.createElement('img');
+        img.src = src; img.alt = 'Previous generated image';
+        imgs.append(img);
+      }
+      if (imgs.childNodes.length) card.append(imgs);
+    }
+    list.append(card);
+  });
+  det.append(list);
+  return det;
 }
 function chipEl(d, onRemove) {
   const c = document.createElement('div'); c.className = 'chip'; c.title = d.name;
@@ -2453,6 +2661,16 @@ async function regenerate() {
     if (!lastAssistant && popped && popped.role === 'assistant') lastAssistant = popped;
   }
   if (!cur.msgs.length) return;
+  // Archive the previous assistant response (plus any earlier archived takes) so the user can inspect, swap, or fork from it
+  const priorVersions = [];
+  if (lastAssistant) {
+    if (Array.isArray(lastAssistant.versions)) {
+      for (const pv of lastAssistant.versions) priorVersions.push(pv);
+    }
+    const snap = snapshotVersion(lastAssistant);
+    if (snap) priorVersions.push(snap);
+  }
+  const archivedVersions = priorVersions.slice(-20);
   const lastUser = cur.msgs[cur.msgs.length - 1];
   const uText = (lastUser.text || '').trim();
   if (/^\/imagine(?:\s|$)/i.test(uText) || (lastAssistant && lastAssistant.fluxOpts)) {
@@ -2471,7 +2689,7 @@ async function regenerate() {
       seed: hadError ? (baseOpts.seed ?? null) : null,
     });
     if (opts.prompt) {
-      await executeFluxImagine(opts, { raw: uText || baseOpts.raw || ('/imagine ' + opts.prompt), reuseUser: true });
+      await executeFluxImagine(opts, { raw: uText || baseOpts.raw || ('/imagine ' + opts.prompt), reuseUser: true, priorVersions: archivedVersions });
       return;
     }
   }
@@ -2480,10 +2698,10 @@ async function regenerate() {
     if (so.session_id && so.parent_turn != null) {
       try { await fetch(BRIDGE + '/studio/revert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: so.session_id, turn: so.parent_turn }) }); } catch { }
     }
-    await executeStudioTurn(Object.assign({}, so, { images: (lastUser.images && lastUser.images.length) ? lastUser.images.slice(0, 4) : [], seed: null }), { raw: uText, reuseUser: true });
+    await executeStudioTurn(Object.assign({}, so, { images: (lastUser.images && lastUser.images.length) ? lastUser.images.slice(0, 4) : [], seed: null }), { raw: uText, reuseUser: true, priorVersions: archivedVersions });
     return;
   }
-  await answer();
+  await answer(archivedVersions);
 }
 // Detect runaway self-correction spirals inside thinking blocks ("But wait..." / repeated n-grams).
 function detectReasoningLoop(thinkText) {
@@ -3244,9 +3462,10 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
     syncSteerBar(el, m);
   }
 }
-async function answer() {
+async function answer(priorVersions = null) {
   mascotBusy(true);
-  const m = { role: 'assistant', text: '', think: '', model: engineKey(), modelName: modelLabel(engineKey()) };
+  const m = { role: 'assistant', text: '', think: '', model: engineKey(), modelName: modelLabel(engineKey()), savedAt: Date.now() };
+  if (Array.isArray(priorVersions) && priorVersions.length) m.versions = priorVersions;
   cur.model = m.model; cur.modelName = m.modelName;
   cur.msgs.push(m); renderAll(true);
   const el = $('msgs').lastElementChild; el.querySelector('.meta').textContent = '';
@@ -3736,7 +3955,7 @@ function parseImagineCommand(arg) {
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
   return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires };
 }
-async function executeFluxImagine(opts, { raw = '', reuseUser = false } = {}) {
+async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
   const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false } = opts;
   const refs = (opts.images || []).slice(0, 4);
   const rawText = raw || ('/imagine ' + prompt);
@@ -3749,7 +3968,9 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false } = {}) {
     text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (hires ? ', ✨ Hires ' + (upscale || 2) + '×' : upscale ? (', 🔍 ' + upscale + '×' + (upscale_anime ? ' anime' : '') + ' upscale') : '') + (lora ? ', LoRA `' + lora + '`' : '') + (best_of > 1 ? ', Best-of-' + best_of + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…',
     modelName: 'FLUX.2 · ComfyUI',
     fluxOpts: savedOpts,
+    savedAt: Date.now(),
   };
+  if (Array.isArray(priorVersions) && priorVersions.length) am.versions = priorVersions;
   cur.msgs.push(am); cur.updatedAt = Date.now();
   renderAll(); toBottom(true);
   ctrl = new AbortController(); setBusy(true); mascotBusy(true);
@@ -3779,7 +4000,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false } = {}) {
     cur.updatedAt = Date.now(); save(); renderAll();
   }
 }
-async function executeStudioTurn(opts, { raw = '', reuseUser = false } = {}) {
+async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
   const { request, session_id = '', width = 1024, height = 1024, template = '', hard_lock = null, geometry_lock = '', seed = null, images = [] } = opts;
   const rawText = raw || ('/studio ' + request);
   if (!chats.includes(cur)) chats.unshift(cur);
@@ -3792,7 +4013,9 @@ async function executeStudioTurn(opts, { raw = '', reuseUser = false } = {}) {
     text: '🎬 **Visual Orchestrator** inspecting canvas (Florence-2 / SAM 2) → planning masks & regions → dispatching FLUX.2 Klein (`' + sid + '`)…',
     modelName: 'FLUX.2 Visual Orchestrator',
     studioOpts: { request, session_id: sid, width, height, template, hard_lock, geometry_lock, seed, parent_turn: null },
+    savedAt: Date.now(),
   };
+  if (Array.isArray(priorVersions) && priorVersions.length) am.versions = priorVersions;
   cur.msgs.push(am); cur.updatedAt = Date.now();
   renderAll(); toBottom(true);
   ctrl = new AbortController(); setBusy(true); mascotBusy(true);

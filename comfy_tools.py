@@ -615,6 +615,7 @@ def upsample_flux3_prompt(
     fast=None,
     chat_context=None,
     ref_rels=None,
+    use_cross_chat=False,
     llm_base="http://127.0.0.1:8080/v1",
 ):
     """Single-pass Context-Aware LLM Director + Prompt Upsampler for FLUX 3 Image Klein using the already-loaded local LLM
@@ -658,7 +659,7 @@ def upsample_flux3_prompt(
         picked.reverse()
         ctx_lines = picked
 
-    hist_block = flux_history_context_block(ref_rels=ref_rels, limit=5)
+    hist_block = flux_history_context_block(ref_rels=ref_rels, limit=5) if use_cross_chat else ""
     context_preamble = ""
     if ctx_lines:
         context_preamble += (
@@ -838,6 +839,7 @@ def flux_generate(
     user_set_steps=False,
     chat_context=None,
     ref_rels=None,
+    use_cross_chat=False,
 ):
     """Run FLUX 3 Image Klein (default) or FLUX.2 Klein Text-to-Image / Multi-Reference Image Edit via ComfyUI API,
     with single-pass local LLM Director + prompt upsampling, Lightning fast-draft mode (--fast / --turbo),
@@ -906,7 +908,7 @@ def flux_generate(
         up_txt, up_s, up_mid, tw = upsample_flux3_prompt(
             prompt, width=w, height=h, refs=refs or None,
             user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
-            fast=fast_mode, chat_context=chat_context, ref_rels=ref_rels,
+            fast=fast_mode, chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
         )
         director_tweaks = tw or {}
         if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):

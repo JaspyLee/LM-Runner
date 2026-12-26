@@ -1280,6 +1280,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     </div>
     <label class="mrow" style="margin-top:8px"><input type="checkbox" id="loopGuard" checked> Guard against reasoning &amp; tool loops (offers instant Skip &amp; Answer)</label>
     <label class="mrow" style="margin-top:6px"><input type="checkbox" id="safeAutoOpt" checked> Safe Auto-Code: auto-run safe tests/linters/git-status in Agent mode without prompting</label>
+    <label class="mrow" style="margin-top:6px" title="When unchecked, /imagine images &amp; Director prompts stay scoped to the current chat only"><input type="checkbox" id="fluxCrossChat"> Save &amp; recall /imagine Director prompts across future chats</label>
     <label for="api">Server address</label>
     <input id="api" type="text">
     <div class="btns"><button id="dlgCancel">Cancel</button><button class="primary" id="dlgSave">Save</button></div>
@@ -1502,7 +1503,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
 };
-const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, think: false, loopThink: false, loopMode: 'parallel', loopCount: 4, loopAutoStop: true, loopConsider: 65, loopSplit: 50, loopDepth: 'balanced', loopParas: '1-2', loopSteer: 'live', resistOn: false, resistLevel: 3, resistTheme: 'advocate', resistSteer: true, web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
+const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, fluxCrossChat: false, think: false, loopThink: false, loopMode: 'parallel', loopCount: 4, loopAutoStop: true, loopConsider: 65, loopSplit: 50, loopDepth: 'balanced', loopParas: '1-2', loopSteer: 'live', resistOn: false, resistLevel: 3, resistTheme: 'advocate', resistSteer: true, web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
 // Three runners: Gufo (Flash-Next), Lemonade (llama.cpp GGUFs Gufo cannot load) and halo-box (Strix Halo llama.cpp,
 // for ROCmFP4 models such as Chadrock). Only one large model fits in GPU memory, so switching engines pauses one
 // and starts the other (the LM-Runner tray does the Gufo and halo-box sides via the search bridge).
@@ -2275,7 +2276,7 @@ function paint(el, m, live) {
             try {
               const r = await fetch(BRIDGE + '/flux/upscale', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(Object.assign({ rel: g.rel, prompt: g.upsampledPrompt || g.prompt || '', job_id: upJobId, chat_id: cur ? cur.id : '' }, opts)),
+                body: JSON.stringify(Object.assign({ rel: g.rel, prompt: g.upsampledPrompt || g.prompt || '', job_id: upJobId, chat_id: cur ? cur.id : '', save_history: !!cfg.fluxCrossChat }, opts)),
               });
               const j = await r.json();
               if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -2657,6 +2658,7 @@ function trimAgentConvo(convo) {
 let _fluxHistoryCache = [];
 const pendingImgMeta = new Map();
 async function refreshFluxHistory() {
+  if (!cfg.fluxCrossChat) { _fluxHistoryCache = []; return; }
   try {
     const r = await fetch(BRIDGE + '/flux/history?limit=8', { cache: 'no-store' });
     if (r.ok) {
@@ -2666,7 +2668,7 @@ async function refreshFluxHistory() {
   } catch {}
 }
 function buildFluxHistorySysNote() {
-  if (!_fluxHistoryCache || !_fluxHistoryCache.length) return '';
+  if (!cfg.fluxCrossChat || !_fluxHistoryCache || !_fluxHistoryCache.length) return '';
   const lines = _fluxHistoryCache.slice(0, 5).map(it => {
     const dp = String(it.director_prompt || it.user_prompt || '').replace(/\s+/g, ' ').trim();
     const cut = dp.length > 260 ? (dp.slice(0, 256) + '…') : dp;
@@ -4428,7 +4430,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (cur && cur.title) || '', best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: cur ? cur.id : '' }),
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (cur && cur.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: cur ? cur.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -6160,10 +6162,10 @@ $('pwSave').onclick = () => updateWebPasscode(false);
 $('pwGen').onclick = () => updateWebPasscode(true);
 $('profSignOut').onclick = () => doSignOut();
 $('profClose').onclick = () => $('dlg').close();
-$('settings').onclick = () => { $('sys').value = cfg.sys; $('temp').value = cfg.temp; $('maxtok').value = cfg.maxtok; $('searchBudget').value = cfg.searchBudget || 12; $('reasonEffort').value = cfg.reasonEffort || 'medium'; $('loopGuard').checked = cfg.loopGuard !== false; $('safeAutoOpt').checked = cfg.safeAutoCode !== false; $('api').value = cfg.api; $('pwCur').value = ''; $('pwNew').value = ''; $('pwConf').value = ''; $('pwShow').checked = false; $('pwCur').type = $('pwNew').type = $('pwConf').type = 'password'; dlgTab('gen'); $('dlg').showModal(); };
+$('settings').onclick = () => { $('sys').value = cfg.sys; $('temp').value = cfg.temp; $('maxtok').value = cfg.maxtok; $('searchBudget').value = cfg.searchBudget || 12; $('reasonEffort').value = cfg.reasonEffort || 'medium'; $('loopGuard').checked = cfg.loopGuard !== false; $('safeAutoOpt').checked = cfg.safeAutoCode !== false; $('fluxCrossChat').checked = !!cfg.fluxCrossChat; $('api').value = cfg.api; $('pwCur').value = ''; $('pwNew').value = ''; $('pwConf').value = ''; $('pwShow').checked = false; $('pwCur').type = $('pwNew').type = $('pwConf').type = 'password'; dlgTab('gen'); $('dlg').showModal(); };
 $('dlgCancel').onclick = () => $('dlg').close();
 if ($('dlgX')) $('dlgX').onclick = () => { clearInterval(hubPollTimer); clearInterval(coderPollTimer); $('dlg').close(); };
-$('dlgSave').onclick = () => { cfg.sys = $('sys').value; cfg.temp = $('temp').value; cfg.maxtok = +$('maxtok').value || 8192; cfg.searchBudget = Math.max(4, Math.min(30, +$('searchBudget').value || 12)); cfg.reasonEffort = $('reasonEffort').value || 'medium'; cfg.loopGuard = $('loopGuard').checked; cfg.safeAutoCode = $('safeAutoOpt').checked; cfg.api = ($('api').value.trim() || 'http://127.0.0.1:8080').replace(/\/+$/, ''); saveCfg(); agentShow(); $('dlg').close(); check(); };
+$('dlgSave').onclick = () => { cfg.sys = $('sys').value; cfg.temp = $('temp').value; cfg.maxtok = +$('maxtok').value || 8192; cfg.searchBudget = Math.max(4, Math.min(30, +$('searchBudget').value || 12)); cfg.reasonEffort = $('reasonEffort').value || 'medium'; cfg.loopGuard = $('loopGuard').checked; cfg.safeAutoCode = $('safeAutoOpt').checked; cfg.fluxCrossChat = $('fluxCrossChat').checked; cfg.api = ($('api').value.trim() || 'http://127.0.0.1:8080').replace(/\/+$/, ''); saveCfg(); refreshFluxHistory(); agentShow(); $('dlg').close(); check(); };
 let switching = false, lmModels = [], supportedReasoningLevels = null;
 function readPropsCaps(p) {
   const lv = p && p.chat_template_caps && p.chat_template_caps.reasoning_effort_levels;
@@ -8489,15 +8491,19 @@ async function attachCurrentDocImage(prefillImagine = false) {
     }
     pending.push(dataUrl);
     if (it.rel) {
-      try {
-        const hr = await fetch(BRIDGE + '/flux/history?limit=1&rel=' + encodeURIComponent(it.rel), { cache: 'no-store' });
-        const hj = hr.ok ? await hr.json() : null;
-        const rec = hj && hj.items && hj.items[0];
-        pendingImgMeta.set(dataUrl, rec ? {
-          rel: it.rel, prompt: rec.user_prompt || '', director_prompt: rec.director_prompt || '',
-          director_note: rec.director_note || '', variant: rec.variant || '', width: rec.width, height: rec.height, seed: rec.seed,
-        } : { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
-      } catch {
+      if (cfg.fluxCrossChat) {
+        try {
+          const hr = await fetch(BRIDGE + '/flux/history?limit=1&rel=' + encodeURIComponent(it.rel), { cache: 'no-store' });
+          const hj = hr.ok ? await hr.json() : null;
+          const rec = hj && hj.items && hj.items[0];
+          pendingImgMeta.set(dataUrl, rec ? {
+            rel: it.rel, prompt: rec.user_prompt || '', director_prompt: rec.director_prompt || '',
+            director_note: rec.director_note || '', variant: rec.variant || '', width: rec.width, height: rec.height, seed: rec.seed,
+          } : { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
+        } catch {
+          pendingImgMeta.set(dataUrl, { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
+        }
+      } else {
         pendingImgMeta.set(dataUrl, { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
       }
     }

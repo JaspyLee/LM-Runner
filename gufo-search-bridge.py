@@ -1493,6 +1493,8 @@ class Handler(BaseHTTPRequestHandler):
                 alpha = float(alpha) if alpha not in (None, "", 0) else None
                 user_set_size = bool(req.get("user_set_size"))
                 user_set_steps = bool(req.get("user_set_steps"))
+                save_history = bool(req.get("save_history"))
+                use_cross_chat = bool(req.get("use_cross_chat"))
                 chat_id = str(req.get("chat_id") or "").strip()
                 chat_title = str(req.get("chat_title") or "").strip()[:80]
                 chat_context = req.get("chat_context") if isinstance(req.get("chat_context"), list) else None
@@ -1514,7 +1516,7 @@ class Handler(BaseHTTPRequestHandler):
                     upscale=upscale, upscale_anime=upscale_anime, hires=hires,
                     model_family=model_family, upsample=upsample, job_id=job_id,
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
-                    chat_context=chat_context, ref_rels=ref_rels or None,
+                    chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None
@@ -1528,22 +1530,23 @@ class Handler(BaseHTTPRequestHandler):
                     "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
                     "prompt": prompt, **meta,
                 }
-                comfy_tools.flux_history_record({
-                    "rel": rel,
-                    "chat_id": chat_id,
-                    "chat_title": chat_title,
-                    "user_prompt": prompt,
-                    "director_prompt": meta.get("upsampled_prompt") or prompt,
-                    "director_note": meta.get("director_note"),
-                    "upsample_model": meta.get("upsample_model"),
-                    "variant": meta.get("variant"),
-                    "width": meta.get("width"),
-                    "height": meta.get("height"),
-                    "steps": meta.get("steps"),
-                    "alpha": meta.get("alpha"),
-                    "seed": meta.get("seed"),
-                    "refs": meta.get("refs", 0),
-                })
+                if save_history:
+                    comfy_tools.flux_history_record({
+                        "rel": rel,
+                        "chat_id": chat_id,
+                        "chat_title": chat_title,
+                        "user_prompt": prompt,
+                        "director_prompt": meta.get("upsampled_prompt") or prompt,
+                        "director_note": meta.get("director_note"),
+                        "upsample_model": meta.get("upsample_model"),
+                        "variant": meta.get("variant"),
+                        "width": meta.get("width"),
+                        "height": meta.get("height"),
+                        "steps": meta.get("steps"),
+                        "alpha": meta.get("alpha"),
+                        "seed": meta.get("seed"),
+                        "refs": meta.get("refs", 0),
+                    })
                 comfy_tools.flux_job_finish(job_id, res_payload)
                 return self._send(200, res_payload)
             except Exception as e:
@@ -1574,6 +1577,7 @@ class Handler(BaseHTTPRequestHandler):
                 anime = bool(req.get("anime"))
                 hires = bool(req.get("hires"))
                 prompt = str(req.get("prompt") or "")
+                save_history = bool(req.get("save_history"))
                 chat_id = str(req.get("chat_id") or "").strip()
                 job_id = str(req.get("job_id") or "").strip() or f"up_{int(time.time()*1000)}"
                 comfy_tools.flux_job_init(job_id, variant=("Hires 2×" if hires else f"ESRGAN {scale}×"), prompt=prompt, chat_id=chat_id)
@@ -1589,17 +1593,18 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "prompt": prompt, **meta,
                 }
-                comfy_tools.flux_history_record({
-                    "rel": rel,
-                    "chat_id": chat_id,
-                    "user_prompt": prompt,
-                    "director_prompt": prompt,
-                    "director_note": ("Refine 2x" if hires else f"Upscale {scale}x"),
-                    "variant": ("FLUX Refine 2×" if hires else f"ESRGAN {scale}×"),
-                    "width": meta.get("width"),
-                    "height": meta.get("height"),
-                    "source_rel": rel_in,
-                })
+                if save_history:
+                    comfy_tools.flux_history_record({
+                        "rel": rel,
+                        "chat_id": chat_id,
+                        "user_prompt": prompt,
+                        "director_prompt": prompt,
+                        "director_note": ("Refine 2x" if hires else f"Upscale {scale}x"),
+                        "variant": ("FLUX Refine 2×" if hires else f"ESRGAN {scale}×"),
+                        "width": meta.get("width"),
+                        "height": meta.get("height"),
+                        "source_rel": rel_in,
+                    })
                 comfy_tools.flux_job_finish(job_id, res_payload)
                 return self._send(200, res_payload)
             except Exception as e:

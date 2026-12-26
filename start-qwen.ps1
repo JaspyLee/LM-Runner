@@ -209,7 +209,11 @@ if ($Model -eq 'qwen4') {
     $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
     $mm = "$nc\mmproj-BF16.gguf"
     $mmArg = if (Test-Path $mm) { "--mmproj `"$mm`"" } else { '' }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg --sessions $q4Sessions --context $Context --served-model-name nemochonk-95b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
+    # In 96 GB VRAM mode, the full 61.9 GiB model fits in dedicated GPU memory; disable auto expert-streaming
+    # (which otherwise triggers from 32 GB host RAM < 61.9 GiB and adds 25-75 ms/tok CPU routing overhead).
+    $streamArg = if (-not $vramMode64) { '--stream-experts=false' } else { '' }
+    $ncCacheBytes = if ($totalHostGb -le 36.0) { 1610612736 } else { $q4CacheBytes }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg $streamArg --sessions $q4Sessions --context $Context --served-model-name nemochonk-95b-heretic --cache-ram-bytes $ncCacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen36heretic') {
     if (Test-Path "$root\gufo-v039-npu\gufo.exe") {
         $exe = "$root\gufo-v039-npu\gufo.exe"

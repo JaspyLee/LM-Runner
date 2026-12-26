@@ -332,6 +332,9 @@ def flux_models(family=None):
     }
 
 
+_LAST_FLUX_FAMILY = None
+
+
 def flux_generate(
     prompt,
     out_path,
@@ -357,11 +360,17 @@ def flux_generate(
     """Run FLUX 3 Image Klein (default) or FLUX.2 Klein Text-to-Image / Multi-Reference Image Edit via ComfyUI API,
     with automatic Qwen4 prompt upsampling for FLUX 3, optional LocalAIConsistencyFilter Best-of-N ranking,
     OCR label verification, and Real-ESRGAN / Hires upscaling. Returns (Path, seconds, meta_dict)."""
+    global _LAST_FLUX_FAMILY
     import math, random
     info = flux_models(family=model_family)
     if not info["ready"]:
         raise RuntimeError("FLUX models not ready. Missing: " + ", ".join(info["missing"]))
     is_flux3 = (info.get("family") == "flux3")
+    cur_fam = info.get("family") or ("flux3" if is_flux3 else "flux2")
+    # Free cached ComfyUI weights when switching between FLUX 3 and FLUX 2 to prevent VRAM OOM alongside loaded LLMs
+    if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != cur_fam:
+        _comfy_free()
+    _LAST_FLUX_FAMILY = cur_fam
     w = max(512, min(1536, int(round(int(width) / 16) * 16)))
     h = max(512, min(1536, int(round(int(height) / 16) * 16)))
     st = max(1, min(60, int(steps if steps is not None else info["default_steps"])))
@@ -529,7 +538,15 @@ def flux_generate(
         else:
             wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": rep_prefix}}
 
-        imgs, secs = _run(wf, timeout=600)
+        try:
+            imgs, secs = _run(wf, timeout=600)
+        except RuntimeError as e:
+            if "out of memory" in str(e).lower() or "oom" in str(e).lower():
+                _comfy_free()
+                time.sleep(1.5)
+                imgs, secs = _run(wf, timeout=600)
+            else:
+                raise
         total_secs += secs
         if not imgs:
             raise RuntimeError("FLUX workflow completed without producing an image")

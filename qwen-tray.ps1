@@ -28,10 +28,12 @@ $json   = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $json.MaxJsonLength = 16MB
 
 $models    = [ordered]@{}
-$gufoEstGb = @{ qwen36heretic = 30.0; qwen4 = 44.0; qwen4heretic = 44.0; flashnext = 92.0; orca = 92.0 }
+$gufoEstGb = @{ qwen36heretic = 30.0; qwen4 = 44.0; qwen4heretic = 44.0; qwen4q6 = 44.0; nemochonk = 64.0; flashnext = 92.0; orca = 92.0 }
 if (Test-Path "$root\gufo-models\qwen36-35b-heretic\Qwen3.6-35B-A3B-heretic.Q4_K_XL.gguf") { $models['qwen36heretic'] = 'Qwen3.6-35B-A3B Heretic Q4_K_XL (+ NPU + DFlash2/MTP)' }
 if (Test-Path "$root\gufo-models\qwen4-35b\UD-Q4_K_XL\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf") { $models['qwen4'] = 'Unsloth Qwen4-35B-A3B UD-Q4_K_XL (+ Vision + MTP)' }
 if (Test-Path "$root\gufo-models\qwen4-35b-heretic\UD-Q4_K_XL\Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf") { $models['qwen4heretic'] = 'Qwen4-35B-A3B Heretic UD-Q4_K_XL (+ Vision + MTP)' }
+if (Test-Path "$root\gufo-models\qwen4-35b-q6\unsloth\UD-Q6_K_XL\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf") { $models['qwen4q6'] = 'Qwen4-35B-A3B Uncensored UD-Q6_K_XL (+ Vision + DFlash2)' }
+if (Test-Path "$root\gufo-models\nemochonk-95b-heretic\UD-Q4_K_XL\NemoChonk-Nano-95B-A7B-Heretic-Uncensored-UD-Q4_K_XL-00001-of-00002.gguf") { $models['nemochonk'] = 'NemoChonk 95B Heretic UD-Q4_K_XL (+ Vision + MTP)' }
 $models['flashnext'] = 'Unsloth Qwen3.8-Flash-Next UD-Q4_K_XL'
 # The uncensored build (NeosQ's Unsloth-style repack of OrcaRouter's abliteration) appears once it is downloaded.
 # Tested 2026-11-21: loads in 23 s, same speed as the official model, image input works.

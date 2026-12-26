@@ -109,6 +109,22 @@ def gufo_model_info() -> dict:
             "est_vram_gb": 44.0,
             "npu": (Path(r"D:\LocalAI\gufo\npu-tools\runtime_mk")).is_dir(),
         }
+    if (GUFO_MODELS_DIR / "qwen4-35b-q6" / "unsloth" / "UD-Q6_K_XL" / "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf").is_file():
+        info["qwen4q6"] = {
+            "label": "Qwen4 35B Uncensored Q6",
+            "served": "qwen4-35b-q6",
+            "size_gb": 48.6,
+            "est_vram_gb": 44.0,
+            "npu": False,
+        }
+    if (GUFO_MODELS_DIR / "nemochonk-95b-heretic" / "UD-Q4_K_XL" / "NemoChonk-Nano-95B-A7B-Heretic-Uncensored-UD-Q4_K_XL-00001-of-00002.gguf").is_file():
+        info["nemochonk"] = {
+            "label": "NemoChonk 95B Heretic",
+            "served": "nemochonk-95b-heretic",
+            "size_gb": 56.1,
+            "est_vram_gb": 64.0,
+            "npu": False,
+        }
     if (GUFO_MODELS_DIR / "qwen4-35b-heretic" / "UD-Q4_K_XL" / "Qwen4-35B-A3B-Uncensored-Heretic-UD-Q4_K_XL-00001-of-00002.gguf").is_file():
         info["qwen4heretic"] = {
             "label": "Qwen4 35B Heretic",

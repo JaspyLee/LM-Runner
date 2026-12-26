@@ -6,8 +6,8 @@
 #   .\start-qwen.ps1
 #   .\start-qwen.ps1 -Port 8081 -Context 65536 -Extra '--think','off'
 param(
-    [ValidateSet('flashnext', 'orca', 'qwen4', 'qwen4heretic', 'qwen36heretic', 'nemochonk')]
-    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4/qwen4heretic = Qwen4-35B-A3B (+ Vision + MTP); nemochonk = NemoChonk-Nano-95B-A7B Heretic (+ Vision + MTP); qwen36heretic = Qwen3.6-35B-A3B Heretic (+ NPU + DFlash2/MTP); orca = uncensored Flash-Next (+ DFlash2)
+    [ValidateSet('flashnext', 'orca', 'qwen4', 'qwen4heretic', 'qwen4q6', 'qwen36heretic', 'nemochonk')]
+    [string]$Model = 'flashnext',   # flashnext = Qwen3.8-Flash-Next; qwen4/qwen4heretic/qwen4q6 = Qwen4-35B-A3B (+ Vision + DFlash2/MTP); nemochonk = NemoChonk-Nano-95B-A7B Heretic (+ Vision + MTP); qwen36heretic = Qwen3.6-35B-A3B Heretic (+ NPU + DFlash2/MTP); orca = uncensored Flash-Next (+ DFlash2)
     [string]$Drafter = 'official',  # orca only: 'official' = the Unsloth MTP drafter (default; measured a hair faster with the NeosQ build, 2026-11-21), 'own' = NeosQ's drafter, 'off' = none
     [int]$Port = 8080,
     [int]$Context = 0,        # tokens per conversation (prompt + reply); 0 = the default below
@@ -70,8 +70,8 @@ function Wait-GpuRelease {
 }
 Wait-GpuRelease
 
-$needCommitGb = if ($Model -eq 'qwen36heretic') { 32.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } elseif ($Model -eq 'nemochonk') { 60.0 } else { 95.0 }
-$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic', 'nemochonk')) { 4.0 } else { 8.0 }
+$needCommitGb = if ($Model -eq 'qwen36heretic') { 32.0 } elseif ($Model -in @('qwen4', 'qwen4heretic')) { 42.0 } elseif ($Model -in @('qwen4q6', 'nemochonk')) { 56.0 } else { 95.0 }
+$needHostGb   = if ($Model -in @('qwen4', 'qwen4heretic', 'qwen4q6', 'qwen36heretic', 'nemochonk')) { 4.0 } else { 8.0 }
 $npuFloorRam    = if ($Model -eq 'orca' -and $Context -le 131072) { 16.0 } elseif ($Model -in @('qwen4', 'qwen4heretic', 'qwen36heretic')) { 9.0 } else { $needHostGb }
 $npuFloorCommit = if ($Model -eq 'orca' -and $Context -le 131072) { 100.0 } else { $needCommitGb }
 
@@ -187,12 +187,28 @@ if ($Model -eq 'qwen4') {
     $mm = "$qh\vision\mmproj-BF16.gguf"
     $mmArg = if (Test-Path $mm) { "--mmproj `"$mm`"" } else { '' }
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg --sessions $q4Sessions --context $Context --served-model-name qwen4-35b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
-} elseif ($Model -eq 'nemochonk') {
-    $first = "$root\halobox\models\NemoChonk-Nano-95B-A7B-Heretic-MXFP4_MOE-00001-of-00002.gguf"
+} elseif ($Model -eq 'qwen4q6') {
+    $q6 = "$root\gufo-models\qwen4-35b-q6"
+    $first = "$q6\unsloth\UD-Q6_K_XL\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
-    $mm = "$root\halobox\models\mmproj-NemoChonk-Nano-95B-A7B-Heretic-BF16.gguf"
+    $df = "$q6\DFlash2\Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf"
+    $mtp = "$q6\MTP\mtp-Qwen4-35B-A3B-Q8_0.gguf"
+    $spec = switch ($Drafter) {
+        'mtp' { if (Test-Path $mtp) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' } }
+        'off' { '--speculative off' }
+        default { if (Test-Path $df) { "--speculative dflash2 --dflash-model `"$df`"" } elseif (Test-Path $mtp) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' } }
+    }
+    $mm = "$q6\vision\mmproj-BF16.gguf"
     $mmArg = if (Test-Path $mm) { "--mmproj `"$mm`"" } else { '' }
-    $spec = if ($Drafter -ne 'off') { '--speculative mtp' } else { '--speculative off' }
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg --sessions $q4Sessions --context $Context --served-model-name qwen4-35b-q6 --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
+} elseif ($Model -eq 'nemochonk') {
+    $nc = "$root\gufo-models\nemochonk-95b-heretic"
+    $first = "$nc\UD-Q4_K_XL\NemoChonk-Nano-95B-A7B-Heretic-Uncensored-UD-Q4_K_XL-00001-of-00002.gguf"
+    if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing."); exit 1 }
+    $mtp = "$nc\mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf"
+    $spec = if ($Drafter -ne 'off' -and (Test-Path $mtp)) { "--speculative mtp --mtp-model `"$mtp`"" } else { '--speculative off' }
+    $mm = "$nc\mmproj-BF16.gguf"
+    $mmArg = if (Test-Path $mm) { "--mmproj `"$mm`"" } else { '' }
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$first`" $spec $mmArg --sessions $q4Sessions --context $Context --served-model-name nemochonk-95b-heretic --cache-ram-bytes $q4CacheBytes --stall-timeout-ms 120000 --reasoning-effort low --reasoning-budget 4000"
 } elseif ($Model -eq 'qwen36heretic') {
     if (Test-Path "$root\gufo-v039-npu\gufo.exe") {

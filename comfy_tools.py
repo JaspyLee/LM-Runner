@@ -170,43 +170,165 @@ def segment_parts(view_dir, parts, box_threshold=0.25, object_name=""):
 
 
 FLUX_PRESETS = [
-    ("FLUX.2 Klein 9B FP8", "flux-2-klein-9b-fp8.safetensors", "qwen_3_8b_fp8mixed.safetensors", 4, 1.0),
-    ("FLUX.2 Klein 9B", "flux-2-klein-9b.safetensors", "qwen_3_8b.safetensors", 4, 1.0),
-    ("FLUX.2 Klein 4B", "flux-2-klein-4b.safetensors", "qwen_3_4b.safetensors", 4, 1.0),
-    ("FLUX.2 Klein 4B Base", "flux-2-klein-base-4b.safetensors", "qwen_3_4b.safetensors", 20, 5.0),
+    ("FLUX 3 Image Klein", "flux3-image-klein-bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 16, 1.0, "flux3"),
+    ("FLUX 3 Image Klein Base", "flux3-image-klein-base-bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 36, 3.5, "flux3"),
+    ("FLUX.2 Klein 9B FP8", "flux-2-klein-9b-fp8.safetensors", "qwen_3_8b_fp8mixed.safetensors", 4, 1.0, "flux2"),
+    ("FLUX.2 Klein 9B", "flux-2-klein-9b.safetensors", "qwen_3_8b.safetensors", 4, 1.0, "flux2"),
+    ("FLUX.2 Klein 4B", "flux-2-klein-4b.safetensors", "qwen_3_4b.safetensors", 4, 1.0, "flux2"),
+    ("FLUX.2 Klein 4B Base", "flux-2-klein-base-4b.safetensors", "qwen_3_4b.safetensors", 20, 5.0, "flux2"),
 ]
 
+FLUX3_T2I_UPSAMPLE_SYS = (
+    "You are the prompt upsampler of a text-to-image model. Expand the user's short request into ONE detailed, "
+    "self-contained caption: the exact text the image model receives. Output only the caption, with no greetings, "
+    "explanations, refusals, questions, Markdown, headings, JSON, coordinates, ids or angle-bracket tokens, and no "
+    "quotes around it. If the input is not clearly an image request, caption a visualization of its concept. The "
+    "request may begin with a \"TARGET CANVAS: W:H\" line: compose for that canvas (wide spreads content sideways, "
+    "tall stacks it) and never mention the ratio or the canvas.\n\n"
+    "Fidelity and planning: keep every explicit subject, attribute, count, spatial constraint, style cue and piece "
+    "of wording; never contradict, substitute, drop or narrow the request, and keep an abstract concept abstract. "
+    "Decide everything left open as ONE concrete, consistent plan; never offer alternatives or hedge. Never "
+    "re-express a stated constraint through another mechanism; add camera optics (depth of field, bokeh, blur) only "
+    "when asked for or implied. Without a stated style, plan an actual photograph and open with the medium convention "
+    "(\"Full-color outdoor photograph, ...\", \"Full-color indoor photograph, ...\", \"Studio photograph, ...\", "
+    "\"Close-up photograph, ...\"); keep \"Photorealistic\" for renders, and turn \"photorealistic\" or \"realistic\" "
+    "requests for photos into the photograph convention. Give a photograph a few ordinary, non-ideal specifics drawn "
+    "from the scene's own objects instead of the stock-photo ideal. Do not invent names, brands, logos or celebrities; "
+    "keep user-named ones. Time of day is lighting, not rendered text.\n\n"
+    "Caption format: one continuous prose block in the generative voice, never \"this image shows\", \"we can see\" "
+    "or \"is visible\". Lead with medium and style, then scene, lighting and camera, then the subjects with concrete "
+    "colors, materials and state. Every person in focus gets an observable profile: ethnicity, gender, age range, "
+    "skin tone, hair and clothing. Make the layout reconstructable from words: frame-relative positions (frame-left, "
+    "frame-right, upper, lower, foreground, midground, background), sentence-initial anchors, relations and a "
+    "consistent order. Rendered text: transcribe every wording verbatim inside double quotes in its original language "
+    "and script, keep the line breaks of multi-line text, and give its typography, color and placement. Typical length "
+    "is 100 to 280 words. Output only the caption."
+)
 
-def flux_models():
-    """Detect installed FLUX.2 Klein stack in ComfyUI/models (prefers 9B if present, else 4B)."""
+FLUX3_I2I_UPSAMPLE_SYS = (
+    "You are the prompt upsampler of an image-editing model. You see the reference image(s), attached in order "
+    "(the first image, the second image, ...), and the user's short request. Expand it into ONE detailed, "
+    "self-contained instruction: the caption the editing model receives. Output only the instruction, with no "
+    "greetings, explanations, refusals, Markdown, JSON, or quotes around it.\n\n"
+    "When editing the first image directly, state the exact edit concretely (colors, scale, pose, materials, lighting, "
+    "shadows, reflections, perspective, what fills any removed region) and close with one compact clause naming what "
+    "stays unchanged. When combining references into a newly composed frame, write a generation request naming what to "
+    "take from each image by ordinal (first image, second image, ...) and what is newly generated. Transcribe on-image "
+    "text verbatim inside double quotes and match font, size and color when replacing it. Ground everything in what is "
+    "actually visible; keep transferred people's identity, face and accessories unless asked otherwise. Typical length "
+    "is 60 to 160 words. Output only the instruction."
+)
+
+
+def upsample_flux3_prompt(prompt, width=1024, height=1024, refs=None, llm_base="http://127.0.0.1:8080/v1"):
+    """Expand a user prompt into a rich FLUX 3 Image Klein caption/edit instruction using the already-loaded local LLM
+    (e.g. Qwen4 35B Uncensored Q6 with native Vision for reference images). Falls back cleanly to raw prompt if offline."""
+    import base64, io, math, re
+    raw = str(prompt or "").strip()
+    if not raw:
+        return raw, 0.0, None
+    t0 = time.time()
+    g = math.gcd(int(width), int(height)) or 1
+    rw, rh = int(width) // g, int(height) // g
+    is_edit = bool(refs)
+
+    for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=3) as mr:
+                md = json.load(mr)
+                m0 = (md.get("data") or [{}])[0]
+                mid = m0.get("id") or "local"
+                mods = ((m0.get("architecture") or {}).get("input_modalities")) or []
+                has_vision = ("image" in mods) or True  # Gufo serves Qwen4 mmproj even if /models omits modalities
+            if is_edit:
+                user_text = (
+                    "Reference images follow in order (the first image, the second image, ...).\n"
+                    f"User request: {raw}\nOutput the caption."
+                )
+                content = []
+                if has_vision:
+                    from PIL import Image
+                    for rp in list(refs)[:4]:
+                        try:
+                            with Image.open(rp) as im:
+                                im = im.convert("RGB")
+                                im.thumbnail((768, 768), Image.Resampling.LANCZOS)
+                                buf = io.BytesIO()
+                                im.save(buf, format="JPEG", quality=85)
+                                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+                        except Exception:
+                            pass
+                content.append({"type": "text", "text": user_text})
+                user_msg = content if len(content) > 1 else user_text
+                sys_msg = FLUX3_I2I_UPSAMPLE_SYS
+            else:
+                user_msg = f"TARGET CANVAS: {rw}:{rh}\n{raw}"
+                sys_msg = FLUX3_T2I_UPSAMPLE_SYS
+
+            body = json.dumps({
+                "model": mid,
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": 0.65,
+                "max_tokens": 700,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(base.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=45) as cr:
+                msg = (json.load(cr).get("choices") or [{}])[0].get("message") or {}
+                txt = (msg.get("content") or "").strip()
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            if len(txt) >= 2 and ((txt[0] == '"' and txt[-1] == '"') or (txt[0] == "'" and txt[-1] == "'")):
+                txt = txt[1:-1].strip()
+            if len(txt) >= 24:
+                return txt, round(time.time() - t0, 2), mid
+        except Exception:
+            continue
+    return raw, round(time.time() - t0, 2), None
+
+
+def flux_models(family=None):
+    """Detect installed FLUX 3 Klein / FLUX.2 Klein stacks in ComfyUI/models (prefers FLUX 3 Klein BF16 unless family='flux2')."""
     dm = COMFY_DIR / "models" / "diffusion_models"
     te = COMFY_DIR / "models" / "text_encoders"
     vd = COMFY_DIR / "models" / "vae"
     vae = next((n for n in ("flux2-vae.safetensors", "full_encoder_small_decoder.safetensors") if (vd / n).is_file()), None)
     wf_dir = COMFY_DIR / "user" / "default" / "workflows"
-    workflows = sorted(p.name for p in wf_dir.glob("*FLUX*.json")) if wf_dir.is_dir() else []
+    workflows = sorted(p.name for p in wf_dir.glob("*flux*.json")) if wf_dir.is_dir() else []
     lora_dir = COMFY_DIR / "models" / "loras"
     loras = sorted(p.name for p in lora_dir.glob("*.safetensors")) if lora_dir.is_dir() else []
     up_dir = COMFY_DIR / "models" / "upscale_models"
     upscalers = sorted(p.name for p in up_dir.iterdir() if p.is_file() and p.suffix.lower() in (".pth", ".safetensors", ".pt")) if up_dir.is_dir() else []
-    for label, unet, clip, def_steps, def_cfg in FLUX_PRESETS:
+    want_fam = (str(family or "").strip().lower() or None)
+    available = []
+    chosen = None
+    for label, unet, clip, def_steps, def_cfg, fam in FLUX_PRESETS:
         if (dm / unet).is_file() and (te / clip).is_file() and vae:
-            return {
-                "ready": True, "variant": label, "unet": unet, "clip": clip, "vae": vae,
-                "default_steps": def_steps, "default_cfg": def_cfg,
-                "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers, "missing": [],
-            }
+            available.append({"variant": label, "family": fam, "unet": unet, "clip": clip, "default_steps": def_steps, "default_cfg": def_cfg})
+            if chosen is None and (want_fam is None or fam == want_fam):
+                chosen = (label, unet, clip, def_steps, def_cfg, fam)
+    if chosen is not None:
+        label, unet, clip, def_steps, def_cfg, fam = chosen
+        return {
+            "ready": True, "variant": label, "family": fam, "unet": unet, "clip": clip, "vae": vae,
+            "default_steps": def_steps, "default_cfg": def_cfg,
+            "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
+            "available": available, "missing": [],
+        }
     missing = []
-    if not any((dm / u).is_file() for _, u, _, _, _ in FLUX_PRESETS):
-        missing.append("diffusion_models/flux-2-klein-4b.safetensors")
-    if not any((te / c).is_file() for _, _, c, _, _ in FLUX_PRESETS):
-        missing.append("text_encoders/qwen_3_4b.safetensors")
+    if not any((dm / u).is_file() for _, u, _, _, _, f in FLUX_PRESETS if want_fam is None or f == want_fam):
+        missing.append("diffusion_models/flux3-image-klein-bf16.safetensors" if want_fam != "flux2" else "diffusion_models/flux-2-klein-9b.safetensors")
+    if not any((te / c).is_file() for _, _, c, _, _, f in FLUX_PRESETS if want_fam is None or f == want_fam):
+        missing.append("text_encoders/qwen3vl_4b_bf16.safetensors" if want_fam != "flux2" else "text_encoders/qwen_3_8b.safetensors")
     if not vae:
         missing.append("vae/flux2-vae.safetensors")
     return {
-        "ready": False, "variant": "", "unet": None, "clip": None, "vae": vae,
-        "default_steps": 4, "default_cfg": 1.0,
-        "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "missing": missing,
+        "ready": False, "variant": "", "family": want_fam or "", "unet": None, "clip": None, "vae": vae,
+        "default_steps": 16 if want_fam != "flux2" else 4, "default_cfg": 1.0,
+        "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "available": available, "missing": missing,
     }
 
 
@@ -229,25 +351,28 @@ def flux_generate(
     upscale=0,
     upscale_anime=False,
     hires=False,
+    model_family=None,
+    upsample=None,
 ):
-    """Run FLUX.2 Klein Text-to-Image or Reference Image Edit via ComfyUI API, with optional LocalAIConsistencyFilter
-    Best-of-N ranking, OCR label verification, reference lock, and strict auto-reroll.
-    Returns (Path, seconds, meta_dict)."""
-    import random
-    info = flux_models()
+    """Run FLUX 3 Image Klein (default) or FLUX.2 Klein Text-to-Image / Multi-Reference Image Edit via ComfyUI API,
+    with automatic Qwen4 prompt upsampling for FLUX 3, optional LocalAIConsistencyFilter Best-of-N ranking,
+    OCR label verification, and Real-ESRGAN / Hires upscaling. Returns (Path, seconds, meta_dict)."""
+    import math, random
+    info = flux_models(family=model_family)
     if not info["ready"]:
-        raise RuntimeError("FLUX.2 Klein models not ready. Missing: " + ", ".join(info["missing"]))
+        raise RuntimeError("FLUX models not ready. Missing: " + ", ".join(info["missing"]))
+    is_flux3 = (info.get("family") == "flux3")
     w = max(512, min(1536, int(round(int(width) / 16) * 16)))
     h = max(512, min(1536, int(round(int(height) / 16) * 16)))
-    st = max(1, min(50, int(steps if steps is not None else info["default_steps"])))
+    st = max(1, min(60, int(steps if steps is not None else info["default_steps"])))
     c = float(cfg if cfg is not None else info["default_cfg"])
     has_quoted_text = bool((expected_text or "").strip()) or ('"' in str(prompt)) or ('\u201c' in str(prompt))
-    # Auto-enable Best-of-4 + strict OCR ranking whenever explicit text is requested in the scene
-    if has_quoted_text and int(best_of or 1) <= 1:
+    # Auto-enable Best-of-4 + strict OCR only on FLUX.2; FLUX 3 handles text natively in 1 pass unless user opts in
+    if (not is_flux3) and has_quoted_text and int(best_of or 1) <= 1:
         batch = 4
     else:
         batch = max(1, min(4, int(best_of or 1)))
-    effective_strict = bool(strict) or has_quoted_text
+    effective_strict = bool(strict) or ((not is_flux3) and has_quoted_text)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     refs = []
@@ -256,67 +381,130 @@ def flux_generate(
     for im in (images or []):
         if im:
             refs.append(im)
-    refs = refs[:4]
-    use_filter = (batch > 1) or has_quoted_text or bool(strict)
+    refs = refs[:10 if is_flux3 else 4]
+    use_filter = (batch > 1) or bool(strict) or bool((expected_text or "").strip()) or ((not is_flux3) and has_quoted_text)
+
+    # FLUX 3 Image Klein performs much better with rich scene captions; upsample via local Qwen4 unless --raw
+    do_upsample = (is_flux3 if upsample is None else bool(upsample))
+    effective_prompt = str(prompt)
+    upsampled_prompt = None
+    upsample_secs = 0.0
+    upsample_model = None
+    if do_upsample:
+        up_txt, up_s, up_mid = upsample_flux3_prompt(prompt, width=w, height=h, refs=refs or None)
+        if up_mid and up_txt and up_txt != effective_prompt:
+            effective_prompt = up_txt
+            upsampled_prompt = up_txt
+            upsample_secs = up_s
+            upsample_model = up_mid
 
     attempts = (1 + max(0, int(max_retries if strict else 1))) if effective_strict else 1
     base_seed = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
     best_overall = None
-    total_secs = 0.0
+    total_secs = upsample_secs
 
     for attempt in range(attempts):
         sd = base_seed if attempt == 0 else random.randint(1, 2**48 - 1)
         stamp = int(time.time() * 1000)
-        wf = {
-            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
-            "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}},
-            "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
-            "4": {"class_type": "CLIPTextEncode", "inputs": {"text": str(prompt), "clip": ["2", 0]}},
-            "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
-            "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": w, "height": h, "batch_size": batch}},
-            "7": {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}},
-            "9": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
-            "10": {"class_type": "Flux2Scheduler", "inputs": {"steps": st, "width": w, "height": h}},
-        }
 
-        pos_ref, neg_ref = ["4", 0], ["5", 0]
-        first_ref_load = None
-        for idx, ref_path in enumerate(refs):
-            ref_name = _upload(ref_path, f"lmr_flux_ref_{stamp}_{idx}{Path(ref_path).suffix or '.png'}")
-            lid, sid, eid, pid_n, nid_n = f"ref_load_{idx}", f"ref_scale_{idx}", f"ref_enc_{idx}", f"ref_pos_{idx}", f"ref_neg_{idx}"
-            if first_ref_load is None:
-                first_ref_load = lid
-            wf[lid] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
-            wf[sid] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": [lid, 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 1}}
-            wf[eid] = {"class_type": "VAEEncode", "inputs": {"pixels": [sid, 0], "vae": ["3", 0]}}
-            wf[pid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": pos_ref, "latent": [eid, 0]}}
-            wf[nid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": neg_ref, "latent": [eid, 0]}}
-            pos_ref, neg_ref = [pid_n, 0], [nid_n, 0]
+        if is_flux3:
+            # Official BFL FLUX 3 Image Klein ComfyUI graph (alpha=16.0 -> shift=log(16)=2.77259, euler/simple)
+            flux3_shift = round(math.log(16.0), 5)
+            wf = {
+                "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
+                "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux3", "device": "default"}},
+                "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
+                "4": {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}},
+                "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["2", 0]}},
+                "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": w, "height": h, "batch_size": batch}},
+            }
+            pos_ref, neg_ref = ["4", 0], ["5", 0]
+            first_ref_load = None
+            for idx, ref_path in enumerate(refs):
+                ref_name = _upload(ref_path, f"lmr_flux3_ref_{stamp}_{idx}{Path(ref_path).suffix or '.png'}")
+                lid, sid, eid, pid_n, nid_n = f"ref_load_{idx}", f"ref_scale_{idx}", f"ref_enc_{idx}", f"ref_pos_{idx}", f"ref_neg_{idx}"
+                if first_ref_load is None:
+                    first_ref_load = lid
+                wf[lid] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+                wf[sid] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": [lid, 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 16}}
+                wf[eid] = {"class_type": "VAEEncode", "inputs": {"pixels": [sid, 0], "vae": ["3", 0]}}
+                wf[pid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": pos_ref, "latent": [eid, 0]}}
+                wf[nid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": neg_ref, "latent": [eid, 0]}}
+                pos_ref, neg_ref = [pid_n, 0], [nid_n, 0]
 
-        if refs and ref_method:
-            wf["ref_m_pos"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": pos_ref, "reference_latents_method": ref_method}}
-            wf["ref_m_neg"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": neg_ref, "reference_latents_method": ref_method}}
-            pos_ref, neg_ref = ["ref_m_pos", 0], ["ref_m_neg", 0]
+            model_ref = ["1", 0]
+            lora_dir = COMFY_DIR / "models" / "loras"
+            applied_loras = []
+            if (lora or "").strip():
+                for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
+                    parts = raw_l.rsplit(":", 1)
+                    lname = parts[0].strip()
+                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
+                        lname += ".safetensors"
+                    if (lora_dir / lname).is_file():
+                        lnode = f"lora_{lidx}"
+                        wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
+                        model_ref = [lnode, 0]
+                        applied_loras.append(f"{lname}:{lstrength}")
 
-        model_ref = ["1", 0]
-        lora_dir = COMFY_DIR / "models" / "loras"
-        applied_loras = []
-        if (lora or "").strip():
-            for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                parts = raw_l.rsplit(":", 1)
-                lname = parts[0].strip()
-                lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
-                if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
-                    lname += ".safetensors"
-                if (lora_dir / lname).is_file():
-                    lnode = f"lora_{lidx}"
-                    wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
-                    model_ref = [lnode, 0]
-                    applied_loras.append(f"{lname}:{lstrength}")
+            wf["10"] = {"class_type": "ModelSamplingFlux", "inputs": {"model": model_ref, "max_shift": flux3_shift, "base_shift": flux3_shift, "width": w, "height": h}}
+            wf["11"] = {"class_type": "KSampler", "inputs": {
+                "model": ["10", 0], "positive": pos_ref, "negative": neg_ref, "latent_image": ["6", 0],
+                "seed": sd, "steps": st, "cfg": c, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0,
+            }}
+            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+        else:
+            wf = {
+                "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
+                "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}},
+                "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
+                "4": {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}},
+                "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
+                "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": w, "height": h, "batch_size": batch}},
+                "7": {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}},
+                "9": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+                "10": {"class_type": "Flux2Scheduler", "inputs": {"steps": st, "width": w, "height": h}},
+            }
 
-        wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": pos_ref, "negative": neg_ref, "cfg": c}}
-        wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
-        wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+            pos_ref, neg_ref = ["4", 0], ["5", 0]
+            first_ref_load = None
+            for idx, ref_path in enumerate(refs):
+                ref_name = _upload(ref_path, f"lmr_flux_ref_{stamp}_{idx}{Path(ref_path).suffix or '.png'}")
+                lid, sid, eid, pid_n, nid_n = f"ref_load_{idx}", f"ref_scale_{idx}", f"ref_enc_{idx}", f"ref_pos_{idx}", f"ref_neg_{idx}"
+                if first_ref_load is None:
+                    first_ref_load = lid
+                wf[lid] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+                wf[sid] = {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": [lid, 0], "upscale_method": "lanczos", "megapixels": 1.0, "resolution_steps": 1}}
+                wf[eid] = {"class_type": "VAEEncode", "inputs": {"pixels": [sid, 0], "vae": ["3", 0]}}
+                wf[pid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": pos_ref, "latent": [eid, 0]}}
+                wf[nid_n] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": neg_ref, "latent": [eid, 0]}}
+                pos_ref, neg_ref = [pid_n, 0], [nid_n, 0]
+
+            if refs and ref_method:
+                wf["ref_m_pos"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": pos_ref, "reference_latents_method": ref_method}}
+                wf["ref_m_neg"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": neg_ref, "reference_latents_method": ref_method}}
+                pos_ref, neg_ref = ["ref_m_pos", 0], ["ref_m_neg", 0]
+
+            model_ref = ["1", 0]
+            lora_dir = COMFY_DIR / "models" / "loras"
+            applied_loras = []
+            if (lora or "").strip():
+                for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
+                    parts = raw_l.rsplit(":", 1)
+                    lname = parts[0].strip()
+                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
+                        lname += ".safetensors"
+                    if (lora_dir / lname).is_file():
+                        lnode = f"lora_{lidx}"
+                        wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
+                        model_ref = [lnode, 0]
+                        applied_loras.append(f"{lname}:{lstrength}")
+
+            wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": pos_ref, "negative": neg_ref, "cfg": c}}
+            wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
+            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
 
         rep_prefix = f"lmrunner/flux_{stamp}"
         if use_filter:
@@ -367,10 +555,14 @@ def flux_generate(
         shutil.copy(best_overall["grid_src"], grid_out)
 
     meta = {
-        "variant": info["variant"], "unet": info["unet"], "clip": info["clip"], "vae": info["vae"],
+        "variant": info["variant"], "family": info.get("family", "flux2"),
+        "unet": info["unet"], "clip": info["clip"], "vae": info["vae"],
         "width": w, "height": h, "steps": st, "cfg": c, "seed": best_overall["seed"],
         "refs": len(refs), "best_of": batch, "attempts": best_overall["attempts"],
         "loras": applied_loras,
+        "upsampled_prompt": upsampled_prompt,
+        "upsample_model": upsample_model,
+        "upsample_secs": upsample_secs,
         "secs": round(total_secs, 2),
         "grid_path": str(grid_out) if grid_out else None,
         "consistency": best_overall["rep"],
@@ -379,7 +571,7 @@ def flux_generate(
     if up_scale in (2, 4):
         up_out, up_secs, up_meta = flux_upscale(
             out, out, scale=up_scale, anime=bool(upscale_anime), hires=bool(hires),
-            prompt=str(prompt), seed=best_overall["seed"], lora=lora,
+            prompt=effective_prompt, seed=best_overall["seed"], lora=lora, model_family=info.get("family"),
         )
         total_secs += up_secs
         meta["width"] = up_meta["width"]
@@ -404,10 +596,10 @@ def _pick_upscaler(anime=False):
     return avail[0]
 
 
-def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt="", seed=None, lora=""):
-    """Fast neural Real-ESRGAN upscale pass (2x supersampled or 4x native) with optional FLUX.2 Klein low-denoise
+def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt="", seed=None, lora="", model_family=None):
+    """Fast neural Real-ESRGAN upscale pass (2x supersampled or 4x native) with optional FLUX 3 / FLUX.2 Klein low-denoise
     hires detail refine pass via ComfyUI API. Returns (Path, secs, meta)."""
-    import random
+    import math, random
     from PIL import Image
     src = Path(image_path)
     if not src.is_file():
@@ -440,16 +632,18 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     final_img = ["4", 0]
 
     if hires:
-        info = flux_models()
+        info = flux_models(family=model_family)
         if not info["ready"]:
-            raise RuntimeError("FLUX.2 models required for --hires detail refine pass")
+            raise RuntimeError("FLUX models required for --hires detail refine pass")
+        is_flux3 = (info.get("family") == "flux3")
         sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
         p_txt = str(prompt or "").strip() or "ultra detailed crisp high resolution textures, sharp clean edges, natural lighting"
         wf["10"] = {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}}
-        wf["11"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux2", "device": "default"}}
+        wf["11"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "flux3" if is_flux3 else "flux2", "device": "default"}}
         wf["12"] = {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}}
         wf["13"] = {"class_type": "CLIPTextEncode", "inputs": {"text": p_txt, "clip": ["11", 0]}}
-        wf["14"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["13", 0]}}
+        wf["14"] = ({"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["11", 0]}}
+                    if is_flux3 else {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["13", 0]}})
         wf["15"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["4", 0], "vae": ["12", 0]}}
         model_ref = ["10", 0]
         lora_dir = COMFY_DIR / "models" / "loras"
@@ -464,13 +658,21 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
                     ln = f"hlora_{lidx}"
                     wf[ln] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
                     model_ref = [ln, 0]
-        wf["16"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": ["13", 0], "negative": ["14", 0], "cfg": info["default_cfg"]}}
-        wf["17"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}}
-        wf["18"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
-        # 6-step FLUX.2 schedule split at step 4 -> light 2-step high-res detail refine (~0.32 denoise)
-        wf["19"] = {"class_type": "Flux2Scheduler", "inputs": {"steps": 6, "width": tw, "height": th}}
-        wf["20"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": ["19", 0], "step": 4}}
-        wf["21"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["17", 0], "guider": ["16", 0], "sampler": ["18", 0], "sigmas": ["20", 1], "latent_image": ["15", 0]}}
+        if is_flux3:
+            flux3_shift = round(math.log(16.0), 5)
+            wf["16"] = {"class_type": "ModelSamplingFlux", "inputs": {"model": model_ref, "max_shift": flux3_shift, "base_shift": flux3_shift, "width": tw, "height": th}}
+            wf["21"] = {"class_type": "KSampler", "inputs": {
+                "model": ["16", 0], "positive": ["13", 0], "negative": ["14", 0], "latent_image": ["15", 0],
+                "seed": sd, "steps": 14, "cfg": info["default_cfg"], "sampler_name": "euler", "scheduler": "simple", "denoise": 0.35,
+            }}
+        else:
+            wf["16"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": ["13", 0], "negative": ["14", 0], "cfg": info["default_cfg"]}}
+            wf["17"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}}
+            wf["18"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+            # 6-step FLUX.2 schedule split at step 4 -> light 2-step high-res detail refine (~0.32 denoise)
+            wf["19"] = {"class_type": "Flux2Scheduler", "inputs": {"steps": 6, "width": tw, "height": th}}
+            wf["20"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": ["19", 0], "step": 4}}
+            wf["21"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["17", 0], "guider": ["16", 0], "sampler": ["18", 0], "sigmas": ["20", 1], "latent_image": ["15", 0]}}
         wf["22"] = {"class_type": "VAEDecode", "inputs": {"samples": ["21", 0], "vae": ["12", 0]}}
         final_img = ["22", 0]
 
@@ -937,7 +1139,7 @@ def live2d_mascot_outfit(
     import random, re
     from PIL import Image
 
-    info = flux_models()
+    info = flux_models(family="flux2")
     if not info["ready"]:
         raise RuntimeError("FLUX.2 Klein models not ready.")
 

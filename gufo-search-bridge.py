@@ -1415,7 +1415,7 @@ class Handler(BaseHTTPRequestHandler):
                 ref_dir = _ws_path("flux/_refs")
                 ref_dir.mkdir(parents=True, exist_ok=True)
                 stamp = int(time.time() * 1000)
-                for idx, raw_ref in enumerate((req.get("images") or [])[:4]):
+                for idx, raw_ref in enumerate((req.get("images") or [])[:10]):
                     s = str(raw_ref or "").strip()
                     if s.startswith("data:image/"):
                         hdr, b64 = s.split(",", 1)
@@ -1439,11 +1439,16 @@ class Handler(BaseHTTPRequestHandler):
                 upscale = int(req.get("upscale") or 0)
                 upscale_anime = bool(req.get("upscale_anime"))
                 hires = bool(req.get("hires"))
+                model_family = str(req.get("model_family") or "").strip().lower() or None
+                upsample = req.get("upsample")
+                if upsample is not None:
+                    upsample = bool(upsample)
                 creative_tools._ensure_comfy()
                 saved, secs, meta = comfy_tools.flux_generate(
                     prompt, out, width=w, height=h, steps=steps, seed=seed,
                     images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
                     upscale=upscale, upscale_anime=upscale_anime, hires=hires,
+                    model_family=model_family, upsample=upsample,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None

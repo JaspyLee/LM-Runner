@@ -122,7 +122,7 @@ async def generate_image(
     path: str = "",
     width: int = 1024,
     height: int = 1024,
-    steps: int = 4,
+    steps: int = 0,
     seed: int = -1,
     image: str = "",
     best_of: int = 1,
@@ -130,7 +130,7 @@ async def generate_image(
     strict: bool = False,
     lora: str = "",
 ) -> str:
-    """Generate or edit an image with FLUX.2 Klein via ComfyUI into the workspace, with optional LoRA & Best-of-N/OCR consistency filter."""
+    """Generate or edit an image with FLUX 3 Image Klein (or FLUX.2 Klein) via ComfyUI into the workspace, with automatic Qwen4 prompt upsampling and optional LoRA & Best-of-N/OCR consistency filter."""
     rel_target = str(path or "").strip() or f"flux/flux_{int(time.time())}.png"
     if not rel_target.lower().endswith(".png"):
         rel_target += ".png"

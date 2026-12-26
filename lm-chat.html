@@ -3840,7 +3840,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 // ---------- composer, / slash commands & @ mentions ----------
 const SLASH_COMMANDS = [
   { cmd: '/studio', arg: '<request> [--duo|--duo-cover|--layout|--edit|--multiref|--depth|--canny|--nolock|--new|revert N|status]', desc: 'FLUX.2 Visual Orchestrator: Florence-2 + SAM 2 auto-mask, spatial #HEX layout, HARD_LOCK multi-ref & branching history' },
-  { cmd: '/imagine', arg: '<prompt> [--duo|--duo-cover|--16:9|--9:16|--2x|--hires|--best=3|--lora=file:0.8]', desc: 'FLUX.2 Klein image gen/edit + iPhone Duo presets + Real-ESRGAN/Hires upscaler + Consistency Filter' },
+  { cmd: '/imagine', arg: '<prompt> [--duo|--16:9|--9:16|--2x|--hires|--raw|--flux2|--best=3|--lora=file:0.8]', desc: 'FLUX 3 Image Klein (Qwen4 upsampler, up to 10 refs) + iPhone Duo presets + Real-ESRGAN/Hires + --flux2 fallback' },
   { cmd: '/live2d', arg: '<create [--count=3] | prompt | psd | expr | outfit name : style | review>', desc: 'Live2D Studio: Autonomous Rigged Character Creator, 24-layer Cubism PSD, Expressions, or Haru Outfits' },
   { cmd: '/pose', arg: '<hero_landing | power_up | victory | invent <idea> | list>', desc: 'Perform a dramatic mascot Hero Pose or ask the model to invent a unique animation' },
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
@@ -3928,7 +3928,7 @@ function appendLocalCard(userCmd, markdownText, builder) {
   save(); toBottom();
 }
 function parseImagineCommand(arg) {
-  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false;
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, upsample = null;
   if (/(?:^|\s)--duo-cover-land\b/i.test(prompt)) { width = 1264; height = 848; prompt = prompt.replace(/(?:^|\s)--duo-cover-land\b/ig, ' '); }
   else if (/(?:^|\s)--(?:duo-cover|cover)\b/i.test(prompt)) { width = 848; height = 1264; prompt = prompt.replace(/(?:^|\s)--(?:duo-cover|cover)\b/ig, ' '); }
   else if (/(?:^|\s)--(?:duo-portrait|duo-tall)\b/i.test(prompt)) { width = 880; height = 1248; prompt = prompt.replace(/(?:^|\s)--(?:duo-portrait|duo-tall)\b/ig, ' '); }
@@ -3946,6 +3946,10 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--2x\b/i.test(prompt)) { upscale = 2; prompt = prompt.replace(/(?:^|\s)--2x\b/ig, ' '); }
   if (/(?:^|\s)--hires\b/i.test(prompt)) { hires = true; if (!upscale) upscale = 2; prompt = prompt.replace(/(?:^|\s)--hires\b/ig, ' '); }
   if (/(?:^|\s)--anime\b/i.test(prompt)) { upscale_anime = true; prompt = prompt.replace(/(?:^|\s)--anime\b/ig, ' '); }
+  if (/(?:^|\s)--flux2\b/i.test(prompt)) { model_family = 'flux2'; prompt = prompt.replace(/(?:^|\s)--flux2\b/ig, ' '); }
+  else if (/(?:^|\s)--flux3\b/i.test(prompt)) { model_family = 'flux3'; prompt = prompt.replace(/(?:^|\s)--flux3\b/ig, ' '); }
+  if (/(?:^|\s)--(?:raw|no-upsample)\b/i.test(prompt)) { upsample = false; prompt = prompt.replace(/(?:^|\s)--(?:raw|no-upsample)\b/ig, ' '); }
+  else if (/(?:^|\s)--upsample\b/i.test(prompt)) { upsample = true; prompt = prompt.replace(/(?:^|\s)--upsample\b/ig, ' '); }
   const stM = /(?:^|\s)--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; prompt = prompt.replace(stM[0], ' '); }
   const sdM = /(?:^|\s)--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ' '); }
   const boM = /(?:^|\s)--best=(\d+)\b/i.exec(prompt); if (boM) { best_of = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ' '); }
@@ -3953,20 +3957,21 @@ function parseImagineCommand(arg) {
   const lrM = /(?:^|\s)--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ' '); }
   if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
-  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires };
+  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample };
 }
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
-  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false } = opts;
-  const refs = (opts.images || []).slice(0, 4);
+  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, upsample = null } = opts;
+  const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : 10);
   const rawText = raw || ('/imagine ' + prompt);
-  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, raw: rawText };
+  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, raw: rawText };
+  const labelModel = model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein';
   if (!chats.includes(cur)) chats.unshift(cur);
   if (!cur.msgs.length) { cur.title = prompt.slice(0, 44); $('title').textContent = cur.title; renderList(); }
   if (!reuseUser) cur.msgs.push({ role: 'user', text: rawText, images: refs });
   const am = {
     role: 'assistant',
-    text: '🎨 Rendering with **FLUX.2 Klein** via ComfyUI (`' + width + '×' + height + '`' + (hires ? ', ✨ Hires ' + (upscale || 2) + '×' : upscale ? (', 🔍 ' + upscale + '×' + (upscale_anime ? ' anime' : '') + ' upscale') : '') + (lora ? ', LoRA `' + lora + '`' : '') + (best_of > 1 ? ', Best-of-' + best_of + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' : '') + ')…',
-    modelName: 'FLUX.2 · ComfyUI',
+    text: '🎨 Rendering with **' + labelModel + '** via ComfyUI (`' + width + '×' + height + '`' + (model_family !== 'flux2' && upsample !== false ? ', ✨ Qwen4 prompt upsampler' : '') + (hires ? ', ✨ Hires ' + (upscale || 2) + '×' : upscale ? (', 🔍 ' + upscale + '×' + (upscale_anime ? ' anime' : '') + ' upscale') : '') + (lora ? ', LoRA `' + lora + '`' : '') + (best_of > 1 ? ', Best-of-' + best_of + ' consistency filter' : '') + (refs.length ? ', ' + refs.length + ' ref image' + (refs.length > 1 ? 's' : '') : '') + ')…',
+    modelName: (model_family === 'flux2' ? 'FLUX.2' : 'FLUX 3') + ' · ComfyUI',
     fluxOpts: savedOpts,
     savedAt: Date.now(),
   };
@@ -3978,12 +3983,15 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of, expected_text, strict, lora, upscale, upscale_anime, hires }),
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-    am.modelName = (j.variant || 'FLUX.2 Klein') + (j.upscaled ? (j.upscaled.hires ? ' · Hires ' + (j.upscaled.scale || 2) + '×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
+    am.modelName = (j.variant || labelModel) + (j.upscaled ? (j.upscaled.hires ? ' · Hires ' + (j.upscaled.scale || 2) + '×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
     let caption = '> ' + prompt;
+    if (j.upsampled_prompt) {
+      caption += `\n\n*✨ Upsampled via \`${j.upsample_model || 'Qwen4'}\` (${j.upsample_secs || 0}s):* ${j.upsampled_prompt}`;
+    }
     if (j.consistency && j.consistency.winner) {
       const w = j.consistency.winner;
       const ocrFound = (w.detected_text || []).slice(0, 6).join(', ') || 'none';

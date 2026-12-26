@@ -231,7 +231,7 @@ def _parse_florence_json(raw_text: str) -> dict:
 
 
 def _flux_stack() -> dict:
-    fm = comfy_tools.flux_models()
+    fm = comfy_tools.flux_models(family="flux2")
     if not fm.get("ready"):
         raise RuntimeError("FLUX.2 Klein stack not ready: " + ", ".join(fm.get("missing") or []))
     return fm
@@ -1465,7 +1465,7 @@ def orchestrate_turn(
 
 
 def status() -> dict:
-    fm = comfy_tools.flux_models()
+    fm = comfy_tools.flux_models(family="flux2")
     tpls = sorted(p.name for p in TEMPLATE_DIR.glob("*.json")) if TEMPLATE_DIR.is_dir() else []
     model_id, has_vision = _llm_info()
     return {

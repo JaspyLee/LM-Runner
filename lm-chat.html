@@ -346,7 +346,17 @@ body.noside #side { margin-left: -260px; }
 .chips button { border: 1px solid var(--line); background: var(--panel); padding: 7px 13px; border-radius: 99px; font-size: 13.5px; }
 .chips button:hover { border-color: var(--accent); }
 
-.msg { margin: 0 0 20px; }
+.msg { margin: 0 0 20px; position: relative; }
+.msg-del { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--muted); font-size: 13px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .15s ease, color .15s ease, border-color .15s ease, background .15s ease; z-index: 3; }
+.msg.user .msg-del { top: -8px; right: -8px; }
+.msg:hover .msg-del, .msg:focus-within .msg-del, .msg-del:focus-visible { opacity: .82; pointer-events: auto; }
+.msg-del:hover { opacity: 1 !important; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 14%, var(--panel)); }
+@media (hover: none) { .msg-del { opacity: .38; pointer-events: auto; } }
+#delMsgDlg { max-width: 420px; }
+#delMsgDlg .del-prev { margin: 10px 0 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12.5px; color: var(--muted); max-height: 110px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+#delMsgDlg .btns button.danger { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; }
+#delMsgDlg .btns button.danger-soft { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
+#delMsgDlg .btns button.danger-soft:hover { background: color-mix(in srgb, var(--danger) 20%, var(--bg)); }
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg.user .bubble { background: var(--user); border-radius: 16px 16px 4px 16px; padding: 9px 14px; max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user img { max-width: 240px; max-height: 200px; border-radius: 10px; margin-bottom: 6px; display: block; }
@@ -1483,6 +1493,16 @@ OPENAI_API_KEY=lm-runner
   <p class="dim" id="cStatus" style="margin-top:12px"></p>
   <div class="btns"><button id="cCancel">Cancel</button><button class="primary" id="cGo">Compact</button></div>
 </dialog>
+<dialog id="delMsgDlg" aria-label="Remove message from conversation history">
+  <h3 id="delMsgTitle">Are you sure?</h3>
+  <p class="dim" id="delMsgDesc">This will remove this message from the conversation history so the model no longer sees it.</p>
+  <div class="del-prev" id="delMsgPrev"></div>
+  <div class="btns">
+    <button type="button" id="delMsgCancel">Cancel</button>
+    <button type="button" class="danger-soft" id="delMsgPair" hidden>Delete with reply</button>
+    <button type="button" class="danger" id="delMsgConfirm">Delete</button>
+  </div>
+</dialog>
 <dialog id="xdlg" aria-label="Turn X-Ray Inspector">
   <h3>Harness X-Ray Inspector</h3>
   <div class="kpi-grid" id="xKpis"></div>
@@ -1738,9 +1758,54 @@ function renderAll(keepScroll = false) {
   if (keepScroll && prevTop != null && sc) { sc.scrollTop = prevTop; updateJumpBot(); }
   else toBottom(true);
 }
+let _delMsgIdx = -1;
+function askDeleteMsg(idx) {
+  if (ctrl || !cur || !Array.isArray(cur.msgs) || idx < 0 || idx >= cur.msgs.length) return;
+  const m = cur.msgs[idx];
+  const isUser = m.role === 'user';
+  const hasNextBot = isUser && idx + 1 < cur.msgs.length && cur.msgs[idx + 1].role !== 'user';
+  _delMsgIdx = idx;
+  $('delMsgTitle').textContent = isUser ? 'Delete this query? Are you sure?' : 'Delete this generation? Are you sure?';
+  $('delMsgDesc').textContent = isUser
+    ? 'Removes this query from the conversation history so future prompts and the model no longer see it.'
+    : 'Removes this generation from the conversation history so future prompts and the model no longer see it.';
+  const rawPrev = (m.text || '').trim() || (m.genImages && m.genImages.length ? ('[Generated image: ' + m.genImages.map(g => g.rel || 'image').join(', ') + ']') : (m.images && m.images.length ? '[Attached image]' : '(empty message)'));
+  $('delMsgPrev').textContent = rawPrev.length > 220 ? (rawPrev.slice(0, 217) + '…') : rawPrev;
+  $('delMsgPair').hidden = !hasNextBot;
+  $('delMsgDlg').showModal();
+}
+function commitDeleteMsg(count) {
+  const idx = _delMsgIdx;
+  _delMsgIdx = -1;
+  $('delMsgDlg').close();
+  if (ctrl || !cur || !Array.isArray(cur.msgs) || idx < 0 || idx >= cur.msgs.length) return;
+  const n = Math.min(Math.max(1, count || 1), cur.msgs.length - idx);
+  cur.msgs.splice(idx, n);
+  if (cur.compact && typeof cur.compact.upto === 'number') {
+    const removedBefore = Math.max(0, Math.min(idx + n, cur.compact.upto) - idx);
+    cur.compact.upto = Math.max(0, cur.compact.upto - removedBefore);
+    if (cur.compact.upto <= 0) cur.compact = null;
+  }
+  cur.used = 0;
+  cur.updatedAt = Date.now();
+  save();
+  renderAll(true);
+}
+$('delMsgCancel').onclick = () => { _delMsgIdx = -1; $('delMsgDlg').close(); };
+$('delMsgConfirm').onclick = () => commitDeleteMsg(1);
+$('delMsgPair').onclick = () => commitDeleteMsg(2);
+
 function msgEl(m, i, archived) {
   const el = document.createElement('div'); el.className = 'msg ' + (m.role === 'user' ? 'user' : 'bot');
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'msg-del';
+  delBtn.textContent = '×';
+  delBtn.title = m.role === 'user' ? 'Delete this query from conversation history' : 'Delete this generation from conversation history';
+  delBtn.setAttribute('aria-label', delBtn.title);
+  delBtn.onclick = (e) => { e.stopPropagation(); askDeleteMsg(i); };
   if (m.role === 'user') {
+    el.append(delBtn);
     for (const src of m.images || []) { const im = document.createElement('img'); im.src = src; im.alt = 'attached image'; el.append(im); }
     if (m.docs && m.docs.length) {
       const row = document.createElement('div'); row.className = 'chips2';
@@ -1757,6 +1822,7 @@ function msgEl(m, i, archived) {
     if (!archived) el.append(eb);
   } else {
     el.innerHTML = '<details class="think" hidden><summary>Thinking</summary><div></div></details><div class="steps"></div><div class="body"></div><div class="steer-slot" hidden></div><div class="meta"></div>';
+    el.prepend(delBtn);
     paint(el, m, false);
     const last = !archived && i === cur.msgs.length - 1;
     const meta = el.querySelector('.meta');

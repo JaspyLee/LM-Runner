@@ -1381,6 +1381,7 @@ def direct_remote_sdxl_prompt(
     user_set_steps=False,
     user_ckpt="",
     user_lora="",
+    user_vae="",
     user_upscaler="",
     user_post_pass=False,
     chat_context=None,
@@ -1434,7 +1435,7 @@ def direct_remote_sdxl_prompt(
         "   - `sampler`: one of euler_ancestral (anime/expressive), dpmpp_2m_sde (detailed/realistic), dpmpp_2m (clean/fast), dpmpp_sde, euler, heun, uni_pc\n"
         "   - `scheduler`: one of normal, karras (best with dpmpp), sgm_uniform, simple, beta, exponential\n"
         "   - `clip_skip`: -2 (Illustrious/Anime/2.5D) or -1 (pure Realism)\n"
-        "   - `vae`: \"baked\" (recommended default) or an exact name from AVAILABLE VAES if needed\n"
+        "   - `vae`: strongly prefer `sharpspectrumvaexl_v1.safetensors` (user's favorite SDXL VAE — use it on most renders for crisp contrast & vivid color), or choose `baked` / another SDXL VAE from AVAILABLE VAES only when a soft/vintage/specific look benefits\n"
         "   - `pag_scale`: float 0.0 (off) or 1.5..3.5 to engage PerturbedAttentionGuidance (sharper anatomy/composition on complex scenes)\n"
         "   - `rescale_cfg`: float 0.0 (off) or 0.55..0.75 to engage RescaleCFG (prevents color burn when cfg >= 6)\n"
         "   - `freeu`: boolean (true engages FreeU_V2 for extra micro-contrast/detail on crisp scenes; false for soft watercolor/pastel)\n"
@@ -1468,8 +1469,11 @@ def direct_remote_sdxl_prompt(
         parts.append(f"LOCKED LORA (keep user's; return empty loras array): {user_lora}")
     elif short_loras:
         parts.append("AVAILABLE LORAS (shortlist relevant to request):\n" + "\n".join(short_loras))
-    if vaes:
-        parts.append("AVAILABLE VAES:\nbaked\n" + "\n".join(vaes[:12]))
+    if user_vae:
+        parts.append(f"LOCKED VAE (keep exact): {user_vae}")
+    elif vaes:
+        sdxl_vaes = [v for v in vaes if not any(bad in v.lower() for bad in ("flux", "pixel_space")) and v.lower() != "ae.safetensors"]
+        parts.append("AVAILABLE VAES (prefer sharpspectrumvaexl_v1.safetensors for most renders):\n" + "\n".join(sdxl_vaes[:12]) + "\nbaked")
     if upscalers and not user_upscaler:
         fast_ups = [u for u in upscalers if not any(slow in u.lower() for slow in ("dat", "swinir", "yandereneoxl", "8x"))]
         parts.append("AVAILABLE UPSCALERS:\n" + "\n".join((fast_ups or upscalers)[:12]))
@@ -1555,11 +1559,14 @@ def direct_remote_sdxl_prompt(
                 tw["scheduler"] = sch
             if isinstance(obj.get("clip_skip"), (int, float)):
                 tw["clip_skip"] = -1 if int(round(obj["clip_skip"])) == -1 else -2
-            vae_raw = str(obj.get("vae") or "baked").strip()
-            if vae_raw.lower() != "baked":
-                vhit = vae_lookup.get(vae_raw.lower())
-                if vhit and vhit.lower() != "pixel_space":
-                    tw["vae"] = vhit
+            vae_raw = str(obj.get("vae") or "").strip()
+            if (not user_vae) and vae_raw:
+                if vae_raw.lower() == "baked":
+                    tw["vae"] = "baked"
+                else:
+                    vhit = vae_lookup.get(vae_raw.lower())
+                    if vhit and vhit.lower() not in ("pixel_space", "ae.safetensors") and "flux" not in vhit.lower():
+                        tw["vae"] = vhit
             if isinstance(obj.get("pag_scale"), (int, float)) and float(obj["pag_scale"]) >= 1.0:
                 tw["pag_scale"] = round(min(4.5, float(obj["pag_scale"])), 2)
             if isinstance(obj.get("rescale_cfg"), (int, float)) and 0.2 <= float(obj["rescale_cfg"]) <= 0.9:
@@ -1682,6 +1689,7 @@ def flux_generate(
     use_cross_chat=False,
     checkpoint="",
     adetailer="",
+    vae="",
 ):
     """Run FLUX 3 Image Klein (default), Krea 2 Turbo (12B), FLUX.2 Klein, or Remote RTX 5070 Ti Illustrious/SDXL
     (with its 300+ LoRA catalog & 32 checkpoints, auto-falling back to local FLUX 3 if offline) via ComfyUI API.
@@ -1740,6 +1748,16 @@ def flux_generate(
             user_ad = str(adetailer or "").strip().lower()
             if user_ad == "auto":
                 user_ad = ""
+            user_vae_raw = str(vae or "").strip()
+            if user_vae_raw.lower() == "auto":
+                user_vae_raw = ""
+            vae_lookup_r = {v.lower(): v for v in rem_vaes}
+            locked_vae = ""
+            if user_vae_raw:
+                if user_vae_raw.lower() == "baked":
+                    locked_vae = "baked"
+                else:
+                    locked_vae = vae_lookup_r.get(user_vae_raw.lower()) or next((v for v in rem_vaes if Path(v).stem.lower() == Path(user_vae_raw).stem.lower()), "")
 
             do_dir = (True if upsample is None else bool(upsample))
             effective_prompt = str(prompt)
@@ -1757,7 +1775,7 @@ def flux_generate(
                     prompt, ckpts, rem_loras, vaes=rem_vaes, upscalers=rem_upscalers, controlnets=rem_cns,
                     has_ref=bool(refs), has_facedetailer=rem_has_ad, user_adetailer=user_ad, width=w, height=h,
                     user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
-                    user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(),
+                    user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(), user_vae=locked_vae,
                     user_upscaler=str(upscaler or "").strip(), user_post_pass=user_post_pass,
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
                 )
@@ -1801,7 +1819,17 @@ def flux_generate(
             sampler_name = director_tweaks.get("sampler") or "euler_ancestral"
             scheduler_name = director_tweaks.get("scheduler") or "normal"
             clip_skip = int(director_tweaks.get("clip_skip") or -2)
-            ext_vae = director_tweaks.get("vae") or ""
+            pref_sharp = next((v for v in rem_vaes if "sharpspectrum" in v.lower()), "")
+            if locked_vae == "baked":
+                ext_vae = ""
+            elif locked_vae:
+                ext_vae = locked_vae
+            elif director_tweaks.get("vae") == "baked":
+                ext_vae = ""
+            elif director_tweaks.get("vae"):
+                ext_vae = director_tweaks["vae"]
+            else:
+                ext_vae = pref_sharp
             pag_scale = float(director_tweaks.get("pag_scale") or 0.0)
             rescale_cfg = float(director_tweaks.get("rescale_cfg") or 0.0)
             use_freeu = bool(director_tweaks.get("freeu"))
@@ -1872,6 +1900,14 @@ def flux_generate(
                 "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": clip_skip}},
             }
             model_ref, clip_ref, vae_ref = ["1", 0], ["2", 0], ["1", 2]
+    rem_vaes = rem.get("vaes") or []
+    pref_ad_vae = str(vae or "").strip()
+    if pref_ad_vae.lower() != "baked":
+        ad_vae_hit = (next((v for v in rem_vaes if v.lower() == pref_ad_vae.lower()), "") if pref_ad_vae and pref_ad_vae.lower() != "auto"
+                      else next((v for v in rem_vaes if "sharpspectrum" in v.lower()), ""))
+        if ad_vae_hit:
+            wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": ad_vae_hit}}
+            vae_ref = ["1v", 0]
             if ext_vae:
                 wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": ext_vae}}
                 vae_ref = ["1v", 0]
@@ -2504,6 +2540,7 @@ def remote_adetailer(
     negative="",
     checkpoint="",
     lora="",
+    vae="",
     denoise=None,
     seed=None,
     job_id=None,
@@ -2552,6 +2589,14 @@ def remote_adetailer(
         "3": {"class_type": "LoadImage", "inputs": {"image": in_name}},
     }
     model_ref, clip_ref, vae_ref = ["1", 0], ["2", 0], ["1", 2]
+    rem_vaes = rem.get("vaes") or []
+    pref_ad_vae = str(vae or "").strip()
+    if pref_ad_vae.lower() != "baked":
+        ad_vae_hit = (next((v for v in rem_vaes if v.lower() == pref_ad_vae.lower()), "") if pref_ad_vae and pref_ad_vae.lower() != "auto"
+                      else next((v for v in rem_vaes if "sharpspectrum" in v.lower()), ""))
+        if ad_vae_hit:
+            wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": ad_vae_hit}}
+            vae_ref = ["1v", 0]
     rem_loras = rem.get("loras") or []
     lora_lookup = {x.replace("/", "\\").lower(): x for x in rem_loras}
     lora_stem_lookup = {Path(x).stem.lower(): x for x in rem_loras}
@@ -2608,6 +2653,7 @@ def remote_impact_upscale(
     negative="",
     checkpoint="",
     lora="",
+    vae="",
     upscaler="",
     denoise=0.34,
     seed=None,
@@ -2673,8 +2719,17 @@ def remote_impact_upscale(
             "schedule_for_iteration": "simple", "target_denoise": max(0.18, float(denoise) - 0.12),
         }},
     }
+    vae_ref_u = ["1", 2]
+    rem_vaes_u = rem.get("vaes") or []
+    pref_u_vae = str(vae or "").strip()
+    if pref_u_vae.lower() != "baked":
+        u_vae_hit = (next((v for v in rem_vaes_u if v.lower() == pref_u_vae.lower()), "") if pref_u_vae and pref_u_vae.lower() != "auto"
+                     else next((v for v in rem_vaes_u if "sharpspectrum" in v.lower()), ""))
+        if u_vae_hit:
+            wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": u_vae_hit}}
+            vae_ref_u = ["1v", 0]
     pks_inp = {
-        "scale_method": "lanczos", "model": ["1", 0], "vae": ["1", 2],
+        "scale_method": "lanczos", "model": ["1", 0], "vae": vae_ref_u,
         "seed": sd, "steps": 12, "cfg": 5.5,
         "sampler_name": "euler_ancestral", "scheduler": "normal",
         "positive": ["4", 0], "negative": ["5", 0],
@@ -2687,7 +2742,7 @@ def remote_impact_upscale(
     wf["8"] = {"class_type": "PixelKSampleUpscalerProvider", "inputs": pks_inp}
     wf["9"] = {"class_type": "IterativeImageUpscale", "inputs": {
         "pixels": ["3", 0], "upscale_factor": fac, "steps": iters, "temp_prefix": "",
-        "upscaler": ["8", 0], "vae": ["1", 2], "step_mode": "geometric", "vae_compression": 8,
+        "upscaler": ["8", 0], "vae": vae_ref_u, "step_mode": "geometric", "vae_compression": 8,
     }}
     wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": f"lmrunner/impup_{stamp}"}}
 

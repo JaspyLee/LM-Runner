@@ -2476,7 +2476,7 @@ function paint(el, m, live) {
               const fo = g.fluxOpts || m.fluxOpts || {};
               const r = await fetch(BRIDGE + '/flux/detail', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rel: g.rel, mode, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', lora: fo.lora || '', job_id: adJobId, chat_id: cur ? cur.id : '' }),
+                body: JSON.stringify({ rel: g.rel, mode, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', lora: fo.lora || '', vae: fo.vae || comfyCfg().vae || 'auto', job_id: adJobId, chat_id: cur ? cur.id : '' }),
               });
               const j = await r.json();
               if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -2505,7 +2505,7 @@ function paint(el, m, live) {
               const fo = g.fluxOpts || m.fluxOpts || {};
               const r = await fetch(BRIDGE + '/flux/impact-upscale', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rel: g.rel, scale, iterations: 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', job_id: iuJobId, chat_id: cur ? cur.id : '' }),
+                body: JSON.stringify({ rel: g.rel, scale, iterations: 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', vae: fo.vae || comfyCfg().vae || 'auto', job_id: iuJobId, chat_id: cur ? cur.id : '' }),
               });
               const j = await r.json();
               if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -4351,7 +4351,8 @@ function comfyDefaults() {
     postPass: 'none',   // 'none' | '2x' | 'refine' | '4x'
     director: true,
     checkpoint: '',     // optional remote 5070 Ti checkpoint override ('' = Director auto-picks)
-    adetailer: 'auto',  // 'auto' | 'face' | 'face+hands' | 'none'
+    vae: 'auto',        // 'auto' (prefers sharpspectrumvaexl_v1) | 'baked' | '<vae>.safetensors'
+    adetailer: 'auto',  // 'auto' | 'face' | 'face+hands' | 'person+face' | 'all' | 'none'
     lora: '',
     loraStrength: 0.85,
     upscaler: '',
@@ -4432,6 +4433,10 @@ function renderComfyMenu() {
     shownLoras.map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l.replace(/^Lora\\/i, '')) + '</option>').join('');
   const ckptOpts = '<option value="">🤖 Auto (Director picks from ' + (rem.checkpoints || []).length + ')</option>' +
     (rem.checkpoints || []).map(k => '<option value="' + esc(k) + '"' + (c.checkpoint === k ? ' selected' : '') + '>' + esc(k) + '</option>').join('');
+  const sdxlVaes = (rem.vaes || []).filter(v => !/flux|pixel_space|^ae\.safetensors$/i.test(v));
+  const vaeOpts = '<option value="auto"' + (!c.vae || c.vae === 'auto' ? ' selected' : '') + '>🤖 Auto (prefers SharpSpectrum XL)</option>' +
+    '<option value="baked"' + (c.vae === 'baked' ? ' selected' : '') + '>Baked (checkpoint default)</option>' +
+    sdxlVaes.map(v => '<option value="' + esc(v) + '"' + (c.vae === v ? ' selected' : '') + '>' + (/sharpspectrum/i.test(v) ? '★ ' : '') + esc(v) + '</option>').join('');
   const upList = isRem && (rem.upscalers || []).length ? rem.upscalers : (_comfyAssets.upscalers || []);
   const upOpts = '<option value="">Auto (best installed)</option>' + upList.map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
   m.innerHTML =
@@ -4465,10 +4470,17 @@ function renderComfyMenu() {
       pill('family', 'remote_sdxl', (rem.online ? '🟢 ' : '⚪ ') + '5070 Ti · Illustrious') +
     '</div></div>' +
     (isRem ? (
-      '<div class="cm-row"><div class="cm-lbl"><span>5070 Ti Checkpoint</span><span>' + (rem.checkpoints || []).length + ' installed</span></div>' +
-        '<select id="cmCkpt" style="width:100%">' + ckptOpts + '</select>' +
+      '<div class="cm-grid" style="margin-bottom:8px">' +
+        '<div><div class="cm-lbl"><span>5070 Ti Checkpoint</span><span>' + (rem.checkpoints || []).length + '</span></div>' +
+          '<select id="cmCkpt" style="width:100%">' + ckptOpts + '</select></div>' +
+        '<div><div class="cm-lbl"><span>SDXL VAE</span><span>★ SharpSpectrum</span></div>' +
+          '<select id="cmVae" style="width:100%">' + vaeOpts + '</select></div>' +
       '</div>'
-    ) : '') +
+    ) : (c.family === 'auto' && sdxlVaes.length ? (
+      '<div class="cm-row"><div class="cm-lbl"><span>5070 Ti SDXL VAE</span><span>★ SharpSpectrum preferred</span></div>' +
+        '<select id="cmVae" style="width:100%">' + vaeOpts + '</select>' +
+      '</div>'
+    ) : '')) +
     ((isRem || c.family === 'auto') && rem.has_facedetailer ? (
       '<div class="cm-row"><div class="cm-lbl"><span>Impact ADetailer (YOLO + SAM)</span><span>Regional &amp; Noise Hook auto</span></div><div class="cm-pills">' +
         pill('adetailer', 'auto', '🤖 Auto (Director)') +
@@ -4534,6 +4546,9 @@ function renderComfyMenu() {
   };
   if (m.querySelector('#cmCkpt')) {
     m.querySelector('#cmCkpt').onchange = (e) => { c.checkpoint = e.target.value; saveCfg(); syncComfyBtn(); };
+  }
+  if (m.querySelector('#cmVae')) {
+    m.querySelector('#cmVae').onchange = (e) => { c.vae = e.target.value; saveCfg(); };
   }
   if (m.querySelector('#cmLoraSearch')) {
     m.querySelector('#cmLoraSearch').oninput = (e) => {
@@ -4658,7 +4673,7 @@ function openImageLightbox(g, m) {
 
 function parseImagineCommand(arg) {
   const cm = comfyCfg();
-  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = (cm.lora ? (cm.lora + ':' + (cm.loraStrength || 0.85)) : ''), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', adetailer = cm.adetailer || 'auto', upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = (cm.lora ? (cm.lora + ':' + (cm.loraStrength || 0.85)) : ''), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = cm.adetailer || 'auto', upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
   if (cm.aspect && cm.aspect !== 'auto' && COMFY_ASPECT_DIMS[cm.aspect]) {
     [width, height] = COMFY_ASPECT_DIMS[cm.aspect]; user_set_size = true;
   }
@@ -4697,6 +4712,7 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--krea2?\b/i.test(prompt)) { model_family = 'krea2'; prompt = prompt.replace(/(?:^|\s)--krea2?\b/ig, ' '); }
   else if (/(?:^|\s)--(?:5070ti|remote|illustrious|sdxl)\b/i.test(prompt)) { model_family = 'remote_sdxl'; prompt = prompt.replace(/(?:^|\s)--(?:5070ti|remote|illustrious|sdxl)\b/ig, ' '); }
   const ckM = /(?:^|\s)--(?:ckpt|checkpoint)=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (ckM) { checkpoint = (ckM[1] || ckM[2] || ckM[3] || '').trim(); if (!model_family || model_family === 'flux3') model_family = 'remote_sdxl'; prompt = prompt.replace(ckM[0], ' '); }
+  const vaeM = /(?:^|\s)--vae=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (vaeM) { vae = (vaeM[1] || vaeM[2] || vaeM[3] || '').trim(); prompt = prompt.replace(vaeM[0], ' '); }
   if (/(?:^|\s)--(?:raw|no-upsample)\b/i.test(prompt)) { upsample = false; prompt = prompt.replace(/(?:^|\s)--(?:raw|no-upsample)\b/ig, ' '); }
   else if (/(?:^|\s)--upsample\b/i.test(prompt)) { upsample = true; prompt = prompt.replace(/(?:^|\s)--upsample\b/ig, ' '); }
   const stM = /(?:^|\s)--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; fast = null; user_set_steps = true; prompt = prompt.replace(stM[0], ' '); }
@@ -4712,7 +4728,7 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--face\b/i.test(prompt)) { adetailer = 'face'; prompt = prompt.replace(/(?:^|\s)--face\b/ig, ' '); }
   if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
-  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, adetailer, upsample, fast, alpha, user_set_size, user_set_steps };
+  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, vae, adetailer, upsample, fast, alpha, user_set_size, user_set_steps };
 }
 const _localFluxJobs = new Set();
 const _insertedRemoteFluxJobs = new Set();
@@ -5022,13 +5038,13 @@ function startGlobalFluxWatcher() {
 }
 
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
-  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', adetailer = 'auto', upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false } = opts;
+  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false } = opts;
   const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'remote_sdxl' ? 1 : 10));
   const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
   const chatContext = buildFluxChatContext();
   for (const u of refs) pendingImgMeta.delete(u);
   const rawText = raw || ('/imagine ' + prompt);
-  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, checkpoint, adetailer, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
+  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, checkpoint, vae, adetailer, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
   const labelModel = (model_family === 'auto' ? 'Auto Director' : (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein')))) + (model_family !== 'auto' && model_family !== 'krea2' && model_family !== 'remote_sdxl' ? (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : '')) : '');
   const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   _localFluxJobs.add(jobId);
@@ -5063,7 +5079,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, adetailer, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));

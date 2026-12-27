@@ -1518,6 +1518,7 @@ class Handler(BaseHTTPRequestHandler):
                 model_family = str(req.get("model_family") or "").strip().lower() or None
                 checkpoint = str(req.get("checkpoint") or "").strip()
                 adetailer = str(req.get("adetailer") or "").strip().lower()
+                vae = str(req.get("vae") or "").strip()
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
@@ -1561,7 +1562,7 @@ class Handler(BaseHTTPRequestHandler):
                     model_family=model_family, upsample=upsample, job_id=job_id,
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
-                    checkpoint=checkpoint, adetailer=adetailer,
+                    checkpoint=checkpoint, adetailer=adetailer, vae=vae,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None
@@ -1651,6 +1652,7 @@ class Handler(BaseHTTPRequestHandler):
                 iterations = int(req.get("iterations") or 2)
                 prompt = str(req.get("prompt") or "")
                 checkpoint = str(req.get("checkpoint") or "").strip()
+                vae = str(req.get("vae") or "").strip()
                 upscaler = str(req.get("upscaler") or "").strip()
                 denoise = float(req.get("denoise") or 0.34)
                 chat_id = str(req.get("chat_id") or "").strip()
@@ -1660,7 +1662,7 @@ class Handler(BaseHTTPRequestHandler):
                 out = _ws_path(f"flux/{src.stem}_imp{int(scale)}x_{stamp % 10000}.png")
                 saved, secs, meta = comfy_tools.remote_impact_upscale(
                     src, out, scale=scale, iterations=iterations, prompt=prompt,
-                    checkpoint=checkpoint, upscaler=upscaler, denoise=denoise, job_id=job_id,
+                    checkpoint=checkpoint, vae=vae, upscaler=upscaler, denoise=denoise, job_id=job_id,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 res_payload = {
@@ -1693,6 +1695,7 @@ class Handler(BaseHTTPRequestHandler):
                 negative = str(req.get("negative") or "")
                 checkpoint = str(req.get("checkpoint") or "").strip()
                 lora = str(req.get("lora") or "").strip()
+                vae = str(req.get("vae") or "").strip()
                 denoise = req.get("denoise")
                 denoise = float(denoise) if denoise not in (None, "", 0) else None
                 chat_id = str(req.get("chat_id") or "").strip()
@@ -1702,7 +1705,7 @@ class Handler(BaseHTTPRequestHandler):
                 out = _ws_path(f"flux/{src.stem}_ad_{stamp % 10000}.png")
                 saved, secs, meta = comfy_tools.remote_adetailer(
                     src, out, mode=mode, prompt=prompt, negative=negative,
-                    checkpoint=checkpoint, lora=lora, denoise=denoise, job_id=job_id,
+                    checkpoint=checkpoint, lora=lora, vae=vae, denoise=denoise, job_id=job_id,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 res_payload = {

@@ -250,24 +250,51 @@ ALLOWED_ARGS.update(browser_tools.ALLOWED)
 # The model can list, read and write files and download from the web, all inside WORKSPACE (never outside it: paths
 # are resolved and checked). Nothing is ever run or opened. Downloads go to WORKSPACE\downloads, http(s) only, not
 # to this PC or the local network, at most 500 MB, never overwriting; LM Chat asks you before each one.
+if str(Path(__file__).parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).parent))
+import lm_paths
 WORKSPACE = Path(r"D:\LocalAI\agent-workspace")
+IMAGES_DIR = lm_paths.IMAGES_DIR
 MAX_WRITE, MAX_READ, MAX_DOWNLOAD = 2_000_000, 120_000, 500 * 2**20
 
 
 def _ws_path(rel: str) -> Path:
     rel = str(rel or "").replace("\\", "/").strip()
     ws = str(WORKSPACE).replace("\\", "/").rstrip("/")
-    if rel.lower().startswith(ws.lower()):      # the workspace's own full path (models often give it): make it relative
+    img_root = str(IMAGES_DIR).replace("\\", "/").rstrip("/")
+    if rel.lower().startswith(img_root.lower()):
+        sub = rel[len(img_root):].lstrip("/")
+        rel = ("flux/" + sub) if sub else "flux"
+    elif rel.lower().startswith(ws.lower()):      # the workspace's own full path (models often give it): make it relative
         rel = rel[len(ws):] or "."
     rel = re.sub(r"^/?(agent-)?workspace(/|$)", "", rel, flags=re.I).lstrip("/")      # "/workspace/x" -> "x"
     if rel in ("", "."):
         return WORKSPACE.resolve()
+    if rel.lower() == "flux" or rel.lower().startswith("flux/"):
+        sub = rel[5:].lstrip("/") if len(rel) > 4 else ""
+        IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+        ir = IMAGES_DIR.resolve()
+        target = (ir / sub).resolve() if sub else ir
+        if target != ir and ir not in target.parents:
+            raise ValueError("That path is outside the Images folder.")
+        return target
     if re.match(r"^[a-zA-Z]:", rel):
         raise ValueError("Give a path inside the workspace, like src/app.py.")
     target = (WORKSPACE / rel).resolve()
     if target != WORKSPACE.resolve() and WORKSPACE.resolve() not in target.parents:
         raise ValueError("That path is outside the workspace.")
     return target
+
+
+def _ws_rel(path: Path) -> str:
+    """Return a stable workspace-relative POSIX path (mapping Documents\\LM-Runner\\Images back to 'flux/...')."""
+    rp = Path(path).resolve()
+    ir = IMAGES_DIR.resolve()
+    if rp == ir:
+        return "flux"
+    if ir in rp.parents:
+        return "flux/" + rp.relative_to(ir).as_posix()
+    return rp.relative_to(WORKSPACE.resolve()).as_posix()
 
 
 def _size(n: int) -> str:
@@ -892,6 +919,28 @@ class Handler(BaseHTTPRequestHandler):
                             if q_str and q_str not in rel.lower():
                                 continue
                             all_imgs.append((st.st_mtime, rel, p, st.st_size, folder))
+                if proj == ws_root and IMAGES_DIR.is_dir():
+                    ir = IMAGES_DIR.resolve()
+                    for dp, dns, fns in os.walk(ir):
+                        dns[:] = sorted(d for d in dns if not d.startswith("."))
+                        for fn in fns:
+                            ext = Path(fn).suffix.lower()
+                            if ext not in img_exts:
+                                continue
+                            p = Path(dp) / fn
+                            try:
+                                st = p.stat()
+                            except OSError:
+                                continue
+                            sub_rel = p.relative_to(ir).as_posix()
+                            rel = "flux/" + sub_rel
+                            folder = rel.rsplit("/", 1)[0]
+                            folders_set.add(folder)
+                            if folder_flt and folder != folder_flt:
+                                continue
+                            if q_str and q_str not in rel.lower():
+                                continue
+                            all_imgs.append((st.st_mtime, rel, p, st.st_size, folder))
                 if sort_mode == "name":
                     all_imgs.sort(key=lambda x: x[1].lower())
                 else:
@@ -913,9 +962,7 @@ class Handler(BaseHTTPRequestHandler):
                             pass
                     ws_rel = None
                     try:
-                        rp = p.resolve()
-                        if rp == ws_root or ws_root in rp.parents:
-                            ws_rel = rp.relative_to(ws_root).as_posix()
+                        ws_rel = _ws_rel(p)
                     except Exception:
                         pass
                     items.append({
@@ -944,9 +991,12 @@ class Handler(BaseHTTPRequestHandler):
                 raw_p = (qs.get("path") or [""])[0].strip().lstrip("@")
                 if not raw_p or raw_p in (".", "./", "\\"):
                     return self._send(400, {"error": "Provide an image path"})
-                target = (proj / raw_p).resolve()
-                if target != proj and proj not in target.parents:
-                    return self._send(403, {"error": "Path escapes workspace"})
+                if proj == WORKSPACE.resolve() and (raw_p.lower() == "flux" or raw_p.lower().startswith("flux/")):
+                    target = _ws_path(raw_p)
+                else:
+                    target = (proj / raw_p).resolve()
+                    if target != proj and proj not in target.parents:
+                        return self._send(403, {"error": "Path escapes workspace"})
                 types = {
                     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                     ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
@@ -1565,12 +1615,12 @@ class Handler(BaseHTTPRequestHandler):
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
                     checkpoint=checkpoint, adetailer=adetailer, vae=vae, research_brief=research_brief,
                 )
-                rel = saved.relative_to(_ws_path(".")).as_posix()
+                rel = _ws_rel(saved)
                 grid_rel = None
                 if meta.get("grid_path"):
                     gp = Path(meta["grid_path"])
                     if gp.is_file():
-                        grid_rel = gp.relative_to(_ws_path(".")).as_posix()
+                        grid_rel = _ws_rel(gp)
                 res_payload = {
                     "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "grid_rel": grid_rel,
@@ -1665,7 +1715,7 @@ class Handler(BaseHTTPRequestHandler):
                     src, out, scale=scale, iterations=iterations, prompt=prompt,
                     checkpoint=checkpoint, vae=vae, upscaler=upscaler, denoise=denoise, job_id=job_id,
                 )
-                rel = saved.relative_to(_ws_path(".")).as_posix()
+                rel = _ws_rel(saved)
                 res_payload = {
                     "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel,
                     "url": f"/ws-image?path={urllib.parse.quote(rel)}",
@@ -1708,7 +1758,7 @@ class Handler(BaseHTTPRequestHandler):
                     src, out, mode=mode, prompt=prompt, negative=negative,
                     checkpoint=checkpoint, lora=lora, vae=vae, denoise=denoise, job_id=job_id,
                 )
-                rel = saved.relative_to(_ws_path(".")).as_posix()
+                rel = _ws_rel(saved)
                 res_payload = {
                     "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel,
                     "url": f"/ws-image?path={urllib.parse.quote(rel)}",
@@ -1750,7 +1800,7 @@ class Handler(BaseHTTPRequestHandler):
                 out = _ws_path(f"flux/{src.stem}_{tag}_{stamp % 10000}.png")
                 creative_tools._ensure_comfy()
                 saved, secs, meta = comfy_tools.flux_upscale(src, out, scale=scale, anime=anime, hires=hires, prompt=prompt, upscaler=upscaler, job_id=job_id)
-                rel = saved.relative_to(_ws_path(".")).as_posix()
+                rel = _ws_rel(saved)
                 res_payload = {
                     "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
                     "prompt": prompt, **meta,

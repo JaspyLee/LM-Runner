@@ -20,11 +20,12 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlparse
+import lm_paths
 
 ROOT = Path(r"D:\LocalAI")
 AUTH_FILE = ROOT / "web-auth.json"
 PASSCODE_FILE = ROOT / "remote-passcode.txt"
-CHATS_FILE = ROOT / "chats-sync.json"
+CHATS_FILE = lm_paths.JSON_DIR / "chats-sync.json"
 LM_CHAT = ROOT / "lm-chat.html"
 ICON_PNG = ROOT / "lm-icon-180.png"
 

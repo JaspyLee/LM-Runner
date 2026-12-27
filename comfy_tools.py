@@ -5,12 +5,13 @@ results into the agent workspace. Only these workflows are exposed; the agent pi
 Usable from the bridge (agent tools) and from the command line:  python comfy_tools.py "<prompt>" <out_dir>"""
 import json, shutil, struct, sys, threading, time, urllib.request, uuid
 from pathlib import Path
+import lm_paths
 
 COMFY = "http://127.0.0.1:8188"
 COMFY_WS = "ws://127.0.0.1:8188/ws"
 COMFY_DIR = Path(r"D:\LocalAI\ComfyUI_windows_portable\ComfyUI")
-FLUX_HISTORY_FILE = Path(r"D:\LocalAI\agent-workspace\flux\director_history.jsonl")
-REMOTE_COMFY_CONFIG = Path(r"D:\LocalAI\agent-workspace\flux\remote_config.json")
+FLUX_HISTORY_FILE = lm_paths.JSON_DIR / "director_history.jsonl"
+REMOTE_COMFY_CONFIG = lm_paths.JSON_DIR / "remote_config.json"
 REMOTE_COMFY_DEFAULT_URL = "https://jaspers-pc.tail56c836.ts.net"
 VIEW_NAMES = ["front", "front_right", "right", "back", "left", "front_left"]
 NEGATIVE = "watermark, text, ugly, deformed, noisy, blurry, low contrast, cropped, multiple objects, shadow, background clutter"

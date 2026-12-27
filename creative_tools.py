@@ -9,6 +9,7 @@ from pathlib import Path
 
 import blender_tools
 import comfy_tools
+import lm_paths
 
 resolve = None      # set by the bridge
 COMFY_PY = Path(r"D:\LocalAI\ComfyUI_windows_portable\python_embeded\python.exe")
@@ -22,8 +23,8 @@ def _ensure_comfy():
         if comfy_tools.up():
             return
         if _comfy is None or _comfy.poll() is not None:
-            Path(r"D:\LocalAI\logs").mkdir(parents=True, exist_ok=True)
-            with open(r"D:\LocalAI\logs\comfyui.log", "ab") as log:
+            lm_paths.LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            with open(lm_paths.LOGS_DIR / "comfyui.log", "ab") as log:
                 _comfy = subprocess.Popen([str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
                                            "--enable-dynamic-vram", "--disable-auto-launch",
                                            "--preview-method", "auto",

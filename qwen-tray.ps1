@@ -23,6 +23,9 @@ if (-not $createdNew) {
 }
 
 $root   = 'D:\LocalAI'
+$docsRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'LM-Runner'
+$logsDir  = Join-Path $docsRoot 'Logs'
+$null = New-Item -ItemType Directory -Force -Path $logsDir, (Join-Path $docsRoot 'JSON'), (Join-Path $docsRoot 'Images')
 $url    = "http://127.0.0.1:$Port"
 $json   = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $json.MaxJsonLength = 16MB
@@ -142,7 +145,7 @@ function Start-Server {
     $script:proc = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
         -ArgumentList $srvArgs `
         -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput "$root\logs\server.out.log" -RedirectStandardError "$root\logs\server.err.log"
+        -RedirectStandardOutput "$logsDir\server.out.log" -RedirectStandardError "$logsDir\server.err.log"
 }
 
 function Stop-Server {
@@ -398,9 +401,9 @@ function Start-Pair {
     Unload-Lemonade; Stop-Halobox
     $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     $script:hbProc = Start-Process -FilePath $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$root\start-halobox.ps1`"", '-Model', "`"$hands`"", '-Mode', 'ngram', '-Port', '8083' `
-        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$root\logs\halobox.out.log" -RedirectStandardError "$root\logs\halobox.err.log"
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logsDir\halobox.out.log" -RedirectStandardError "$logsDir\halobox.err.log"
     $script:hbProc2 = Start-Process -FilePath $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$root\start-halobox.ps1`"", '-Model', "`"$brain`"", '-Mode', 'mtp', '-Port', '8084' `
-        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$root\logs\halobox-brain.out.log" -RedirectStandardError "$root\logs\halobox-brain.err.log"
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logsDir\halobox-brain.out.log" -RedirectStandardError "$logsDir\halobox-brain.err.log"
     Set-Tray 'loading' (New-TrayIcon 'P' $amber) 'LM-Runner: loading...' 'Loading the coding pair on halo-box...'
 }
 function Get-BestHaloboxMode([string]$file) {
@@ -429,7 +432,7 @@ function Start-Halobox([string]$file, [string]$mode) {
     Unload-Lemonade; Stop-Halobox
     $script:hbProc = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
         -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$root\start-halobox.ps1`"", '-Model', "`"$file`"", '-Mode', $mode `
-        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$root\logs\halobox.out.log" -RedirectStandardError "$root\logs\halobox.err.log"
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logsDir\halobox.out.log" -RedirectStandardError "$logsDir\halobox.err.log"
     Set-Tray 'loading' (New-TrayIcon 'H' $amber) 'LM-Runner: loading...' "Loading $([IO.Path]::GetFileNameWithoutExtension($file)) on halo-box ($mode)..."
 }
 function Switch-Runner([string]$to, [string]$model) {
@@ -574,11 +577,11 @@ $miCopy.add_Click({
 })
 $miLog.add_Click({
     if ($script:runner -eq 'pair') {
-        Start-Process notepad.exe "$root\logs\halobox.err.log"
-        if (Test-Path "$root\logs\halobox-brain.err.log") { Start-Process notepad.exe "$root\logs\halobox-brain.err.log" }
-    } elseif ($script:runner -eq 'halobox') { Start-Process notepad.exe "$root\logs\halobox.err.log" }
+        Start-Process notepad.exe "$logsDir\halobox.err.log"
+        if (Test-Path "$logsDir\halobox-brain.err.log") { Start-Process notepad.exe "$logsDir\halobox-brain.err.log" }
+    } elseif ($script:runner -eq 'halobox') { Start-Process notepad.exe "$logsDir\halobox.err.log" }
     elseif ($script:runner -eq 'lemonade') { Start-Process notepad.exe "$root\lemonade-data\lemond.out.log" }
-    else { Start-Process notepad.exe "$root\logs\server.err.log" }
+    else { Start-Process notepad.exe "$logsDir\server.err.log" }
 })
 $miRestart.add_Click({
     $script:vramGb = Get-VramMode
@@ -788,7 +791,7 @@ try {
     $req.GetResponse().Close()
 } catch {
     $script:bridge = Start-Process -FilePath "$root\mcp-venv\Scripts\python.exe" -ArgumentList '-I', "`"$root\gufo-search-bridge.py`"" `
-        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$root\logs\search-bridge.out.log" -RedirectStandardError "$root\logs\search-bridge.log"
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logsDir\search-bridge.out.log" -RedirectStandardError "$logsDir\search-bridge.log"
 }
 
 # Lemonade (D:\LocalAI\lemonade, 127.0.0.1:13305) for the GGUF models Gufo cannot run; LM Chat can switch to it.

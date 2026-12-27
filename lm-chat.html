@@ -2501,7 +2501,7 @@ function paint(el, m, live) {
         bar.append(reroll);
       }
       if (!IS_WEB) {
-        const cf = document.createElement('a'); cf.href = 'http://127.0.0.1:8188/'; cf.target = '_blank'; cf.rel = 'noopener'; cf.textContent = 'ComfyUI ↗';
+        const cf = document.createElement('a'); cf.href = comfyUiUrl(); cf.target = '_blank'; cf.rel = 'noopener'; cf.textContent = 'ComfyUI ↗';
         bar.append(cf);
       }
       card.append(im, bar); gal.append(card);
@@ -4246,6 +4246,10 @@ function appendLocalCard(userCmd, markdownText, builder) {
   }
   save(); toBottom();
 }
+function comfyUiUrl() {
+  if (location.hostname && location.hostname.endsWith('.ts.net')) return 'https://' + location.hostname + ':8188/';
+  return 'https://rog-flow.tail56c836.ts.net:8188/';
+}
 function comfyDefaults() {
   return {
     imagineMode: false,
@@ -4370,7 +4374,7 @@ function renderComfyMenu() {
     '<div class="cm-foot">' +
       '<button type="button" id="cmFreeVram" title="Ask ComfyUI to unload cached models from VRAM">🧹 Free Comfy VRAM</button>' +
       '<button type="button" id="cmReset">↺ Reset</button>' +
-      '<a href="http://127.0.0.1:8188" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
+      '<a href="' + esc(comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
     '</div>';
   m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
   m.querySelector('#cmDirect').onchange = (e) => { c.imagineMode = e.target.checked; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
@@ -5051,7 +5055,7 @@ async function runSlashCommand(raw) {
         appendLocalCard(raw, [
           '### 🎨 FLUX.2 ComfyUI Status',
           `- **Ready:** ${st.ready ? '✅ Yes (`' + st.variant + '`)' : '⚠ Missing: `' + (st.missing || []).join(', ') + '`'}`,
-          `- **ComfyUI Server:** ${st.comfy_up ? '🟢 Running at `' + st.comfy_url + '`' : '⚪ On-demand (auto-starts at `127.0.0.1:8188`)'}`,
+          `- **ComfyUI Server:** ${st.comfy_up ? '🟢 Running at [' + comfyUiUrl() + '](' + comfyUiUrl() + ')' : '⚪ On-demand (auto-starts at `' + comfyUiUrl() + '`)'}`,
           `- **Models:** UNet \`${st.unet || '-'}\` · Text Encoder \`${st.clip || '-'}\` · VAE \`${st.vae || '-'}\``,
           `- **Installed LoRAs:** ${lrs}`,
           `- **Upscalers:** ${(st.upscalers || []).map(u => '`' + u + '`').join(', ') || '*none*'}`,

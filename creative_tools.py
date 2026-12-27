@@ -130,8 +130,10 @@ async def generate_image(
     expected_text: str = "",
     strict: bool = False,
     lora: str = "",
+    engine: str = "auto",
+    checkpoint: str = "",
 ) -> str:
-    """Generate or edit an image with FLUX 3 Image Klein (or FLUX.2 Klein) via ComfyUI into the workspace, with automatic Qwen4 prompt upsampling and optional LoRA & Best-of-N/OCR consistency filter."""
+    """Generate or edit an image using Auto Director routing (Remote RTX 5070 Ti Illustrious/SDXL with 300+ LoRAs when online, local Krea 2 Turbo, or local FLUX 3 Image Klein)."""
     rel_target = str(path or "").strip() or f"flux/flux_{int(time.time())}.png"
     if not rel_target.lower().endswith(".png"):
         rel_target += ".png"
@@ -139,8 +141,10 @@ async def generate_image(
     ref = resolve(image) if image else None
     if ref is not None and not ref.is_file():
         return f"No such reference image: {image}"
+    fam = str(engine or "auto").strip().lower() or "auto"
     def work():
-        _ensure_comfy()
+        if fam not in ("auto", "auto_best", "remote", "remote_sdxl", "illustrious", "5070ti"):
+            _ensure_comfy()
         return comfy_tools.flux_generate(
             prompt, out, width=int(width), height=int(height),
             steps=int(steps) if steps else None,
@@ -150,6 +154,8 @@ async def generate_image(
             expected_text=str(expected_text or ""),
             strict=bool(strict),
             lora=str(lora or ""),
+            model_family=fam,
+            checkpoint=str(checkpoint or ""),
         )
     saved, secs, meta = await asyncio.to_thread(work)
     rel = saved.relative_to(resolve('.')).as_posix()
@@ -332,7 +338,7 @@ TOOLS = {"generate_image": generate_image, "create_rigged_live2d_character": cre
          "generate_live2d_expressions": generate_live2d_expressions, "restyle_mascot_outfit": restyle_mascot_outfit,
          "generate_views": generate_views, "views_to_mesh": views_to_mesh,
          "blender_run": blender_run, "view_image": view_image, "segment_parts": segment_parts}
-ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image", "best_of", "expected_text", "strict", "lora"},
+ALLOWED = {"generate_image": {"prompt", "path", "width", "height", "steps", "seed", "image", "best_of", "expected_text", "strict", "lora", "engine", "checkpoint"},
            "create_rigged_live2d_character": {"prompt", "name", "tagline", "auto_design", "resolution", "steps", "seed", "lora"},
            "animate_mascot": {"pose", "name", "duration", "fx", "fx_color", "keyframes_json", "save"},
            "generate_live2d_psd": {"prompt", "image", "folder", "resolution", "steps", "seed", "lora"},

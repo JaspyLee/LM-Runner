@@ -2473,8 +2473,19 @@ function paint(el, m, live) {
           const prevImages = (prevUser && prevUser.images && prevUser.images.length) ? prevUser.images.slice(0, 4) : [];
           if (g.fluxOpts || m.fluxOpts) {
             const base = Object.assign({}, g.fluxOpts || m.fluxOpts);
+            const cmNow = comfyCfg();
             const rawCmd = base.raw || (prevUser && /^\/imagine\b/i.test(prevUser.text || '') ? prevUser.text : ('/imagine ' + (base.prompt || g.prompt)));
-            executeFluxImagine(Object.assign({}, base, { seed: null, images: prevImages }), { raw: rawCmd, reuseUser: false });
+            const hasExplicitFam = /(?:^|\s)--(?:auto|flux2|flux3|krea2?|5070ti|remote|illustrious|sdxl)\b/i.test(rawCmd);
+            const effFam = hasExplicitFam ? base.model_family : (cmNow.family || base.model_family || 'auto');
+            const famChanged = effFam !== base.model_family;
+            executeFluxImagine(Object.assign({}, base, {
+              model_family: effFam,
+              checkpoint: famChanged ? (cmNow.checkpoint || '') : (cmNow.checkpoint || base.checkpoint || ''),
+              lora: famChanged ? (cmNow.lora ? (cmNow.lora + ':' + (cmNow.loraStrength || 0.85)) : '') : (cmNow.lora ? (cmNow.lora + ':' + (cmNow.loraStrength || 0.85)) : (base.lora || '')),
+              upsample: (cmNow.director === false ? false : null),
+              seed: null,
+              images: prevImages,
+            }), { raw: rawCmd, reuseUser: false });
             return;
           }
           if (prevUser && /^\/imagine\s+/i.test((prevUser.text || '').trim())) {
@@ -2581,8 +2592,8 @@ const AGENT_TOOLS = [
       parameters: { type: 'object', properties: { image_path: { type: 'string', description: 'Relative workspace image path' }, target_phrase: { type: 'string', description: 'Optional referring expression to ground and segment (e.g. "the mug on the left")' } }, required: ['image_path'] } } },
   { type: 'function', function: { name: 'visual_revert', description: 'Revert a Studio visual orchestration session back to a prior turn (e.g. turn 0) so subsequent edits branch cleanly from that state.',
       parameters: { type: 'object', properties: { session_id: { type: 'string' }, turn: { type: 'integer' } }, required: ['session_id', 'turn'] } } },
-  { type: 'function', function: { name: 'generate_image', description: 'Generate a high-quality image (or edit an existing workspace reference image) using local FLUX.2 Klein in ComfyUI (4 steps, fast) with optional LoRA and Image & Text Consistency Filter (Best-of-N ranking, OCR label check, reference lock).',
-      parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Detailed visual prompt or edit instruction' }, path: { type: 'string', description: 'Optional relative output path, e.g. "flux/concept.png"' }, width: { type: 'integer', description: 'Width (multiple of 16, default 1024)' }, height: { type: 'integer', description: 'Height (multiple of 16, default 1024)' }, steps: { type: 'integer', description: 'Diffusion steps (default 4 for Klein distilled)' }, seed: { type: 'integer', description: 'Optional seed (-1 for random)' }, image: { type: 'string', description: 'Optional relative workspace path of a reference image to edit' }, lora: { type: 'string', description: 'Optional LoRA filename and strength, e.g. "my_lora.safetensors:0.85"' }, best_of: { type: 'integer', description: 'Generate N candidates (1-4) and pick the highest Image/Text/OCR consistency winner' }, expected_text: { type: 'string', description: 'Comma-separated exact labels/words to verify via OCR (e.g. "L3M, ESC, ENTER")' }, strict: { type: 'boolean', description: 'Auto-reroll up to 2 extra times if candidates fall below consistency thresholds' } }, required: ['prompt'] } } },
+  { type: 'function', function: { name: 'generate_image', description: 'Generate or edit an image via ComfyUI using Auto Director routing across Remote RTX 5070 Ti Illustrious (33 ckpts + 313 LoRAs when online), local Krea 2 Turbo (12B), or local FLUX 3 Image Klein.',
+      parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Detailed visual prompt or edit instruction' }, engine: { type: 'string', enum: ['auto', 'remote_sdxl', 'krea2', 'flux3', 'flux2'], description: 'Engine/GPU target (default auto — Director chooses best available GPU & model)' }, checkpoint: { type: 'string', description: 'Optional remote 5070 Ti checkpoint name (omit for Director auto-pick)' }, path: { type: 'string', description: 'Optional relative output path, e.g. "flux/concept.png"' }, width: { type: 'integer', description: 'Width (multiple of 16, default 1024)' }, height: { type: 'integer', description: 'Height (multiple of 16, default 1024)' }, steps: { type: 'integer', description: 'Diffusion steps (omit or 0 for auto)' }, seed: { type: 'integer', description: 'Optional seed (-1 for random)' }, image: { type: 'string', description: 'Optional relative workspace path of a reference image to edit' }, lora: { type: 'string', description: 'Optional LoRA filename and strength, e.g. "my_lora.safetensors:0.85"' }, best_of: { type: 'integer', description: 'Generate N candidates (1-4) and pick the highest Image/Text/OCR consistency winner' }, expected_text: { type: 'string', description: 'Comma-separated exact labels/words to verify via OCR (e.g. "L3M, ESC, ENTER")' }, strict: { type: 'boolean', description: 'Auto-reroll up to 2 extra times if candidates fall below consistency thresholds' } }, required: ['prompt'] } } },
   { type: 'function', function: { name: 'create_rigged_live2d_character', description: 'End-to-end autonomous Live2D character creation: generates illustration (FLUX.2), decomposes into 20+ RGBA pieces (ComfyUI-See-through), exports Cubism .psd, auto-rigs 2.5D skeleton/eyes/mouth/hair physics, and installs live into LM Chat.',
       parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Character visual description (or leave empty with auto_design=true to invent one)' }, name: { type: 'string' }, tagline: { type: 'string' }, auto_design: { type: 'boolean' }, resolution: { type: 'integer' }, steps: { type: 'integer' }, seed: { type: 'integer' }, lora: { type: 'string' } } } } },
   { type: 'function', function: { name: 'animate_mascot', description: 'Make the live on-screen mascot perform a dramatic hero pose (hero_landing, power_up, victory, salute, dramatic_reveal, float_magic, spin_flourish, bow, battle_ready, shy_fidget) OR invent a unique custom keyframe animation with PIXI FX.',
@@ -2994,11 +3005,19 @@ async function regenerate() {
       await runSlashCommand(uText);
       return;
     }
+    const cmNow = comfyCfg();
     const baseOpts = (lastAssistant && lastAssistant.fluxOpts)
       ? Object.assign({}, lastAssistant.fluxOpts)
       : parseImagineCommand(arg);
+    const hasExplicitFam = /(?:^|\s)--(?:auto|flux2|flux3|krea2?|5070ti|remote|illustrious|sdxl)\b/i.test(uText || baseOpts.raw || '');
+    const effFam = hasExplicitFam ? baseOpts.model_family : (cmNow.family || baseOpts.model_family || 'auto');
+    const famChanged = effFam !== baseOpts.model_family;
     const hadError = !!(lastAssistant && lastAssistant.error);
     const opts = Object.assign({}, baseOpts, {
+      model_family: effFam,
+      checkpoint: famChanged ? (cmNow.checkpoint || '') : (cmNow.checkpoint || baseOpts.checkpoint || ''),
+      lora: famChanged ? (cmNow.lora ? (cmNow.lora + ':' + (cmNow.loraStrength || 0.85)) : '') : (cmNow.lora ? (cmNow.lora + ':' + (cmNow.loraStrength || 0.85)) : (baseOpts.lora || '')),
+      upsample: (cmNow.director === false ? false : null),
       images: (lastUser.images && lastUser.images.length) ? lastUser.images.slice(0, 4) : [],
       seed: hadError ? (baseOpts.seed ?? null) : null,
     });
@@ -4262,7 +4281,7 @@ function comfyUiUrl() {
 function comfyDefaults() {
   return {
     imagineMode: false,
-    family: 'flux3',    // 'flux3' | 'krea2' | 'flux2' | 'remote_sdxl'
+    family: 'auto',     // 'auto' | 'flux3' | 'krea2' | 'flux2' | 'remote_sdxl'
     speed: 'auto',      // 'turbo' | 'fast' | 'auto' | 'hq'
     aspect: 'auto',     // 'auto' | '1:1' | 'duo' | 'duo-cover' | '16:9' | '9:16' | '3:2' | '2:3' | '4:3' | '3:4' | '21:9'
     steps: 0,           // 0 = auto
@@ -4496,6 +4515,9 @@ function renderComfyMenu() {
     } catch { b.textContent = '⚠ Err'; setTimeout(() => { b.disabled = false; b.textContent = '🧹 Free Comfy VRAM'; }, 1400); }
   };
 }
+if ($('comfyMenu')) {
+  $('comfyMenu').addEventListener('click', (e) => { e.stopPropagation(); });
+}
 if ($('comfyBtn')) {
   $('comfyBtn').onclick = async (e) => {
     e.stopPropagation();
@@ -4505,7 +4527,7 @@ if ($('comfyBtn')) {
     if ($('resistMenu')) $('resistMenu').hidden = true;
     if ($('presetMenu')) $('presetMenu').hidden = true;
     m.hidden = !willOpen;
-    if (willOpen) { renderComfyMenu(); await loadComfyStudioInfo(); if (!m.hidden) renderComfyMenu(); }
+    if (willOpen) { renderComfyMenu(); await loadComfyStudioInfo(true); if (!m.hidden) renderComfyMenu(); }
   };
 }
 document.addEventListener('click', (e) => {
@@ -4761,10 +4783,12 @@ function insertCompletedFluxResultIntoChat(j) {
     role: 'assistant',
     text: caption,
     modelName: (j.variant || 'FLUX 3 Image Klein') + ' · ComfyUI',
+    fluxOpts: { prompt: j.prompt || '', width: j.width || 1024, height: j.height || 1024, model_family: j.family || comfyCfg().family || 'auto', checkpoint: j.checkpoint || '' },
     genImages: [{
       rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled,
-      prompt: j.prompt || '', upsampledPrompt: j.upsampled_prompt || null,
+      prompt: j.prompt || '', upsampledPrompt: j.upsampled_prompt || null, directorNote: j.director_note || null,
       width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant,
+      fluxOpts: { prompt: j.prompt || '', width: j.width || 1024, height: j.height || 1024, model_family: j.family || comfyCfg().family || 'auto', checkpoint: j.checkpoint || '' },
     }],
     stats: `${j.width || ''}×${j.height || ''} · ${j.steps || ''} steps · ${j.secs || ''}s`,
     savedAt: Date.now(),

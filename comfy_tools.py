@@ -115,6 +115,7 @@ def remote_comfy_status(force=False, timeout=2.5):
         "vaes": [],
         "loras": [],
         "lora_categories": {},
+        "controlnets": [],
         "upscalers": [],
         "checked_at": int(now),
     }
@@ -149,6 +150,7 @@ def remote_comfy_status(force=False, timeout=2.5):
             ("CLIPLoader", "clip_name", "clips"),
             ("VAELoader", "vae_name", "vaes"),
             ("LoraLoader", "lora_name", "loras"),
+            ("ControlNetLoader", "control_net_name", "controlnets"),
             ("UpscaleModelLoader", "model_name", "upscalers"),
         ):
             try:
@@ -301,6 +303,12 @@ _NODE_STAGE_LABELS = {
     "VAELoader": ("loading", "Loading VAE…"),
     "LoraLoader": ("loading", "Applying LoRA…"),
     "LoraLoaderModelOnly": ("loading", "Applying LoRA…"),
+    "PerturbedAttentionGuidance": ("loading", "Applying PAG guidance…"),
+    "RescaleCFG": ("loading", "Applying RescaleCFG…"),
+    "FreeU_V2": ("loading", "Applying FreeU v2…"),
+    "ControlNetLoader": ("loading", "Loading ControlNet / T2I-Adapter…"),
+    "Canny": ("encoding", "Extracting Canny edges…"),
+    "ControlNetApplyAdvanced": ("encoding", "Applying ControlNet guidance…"),
     "LoadImage": ("encoding", "Loading reference image…"),
     "ImageScaleToTotalPixels": ("encoding", "Scaling reference image…"),
     "VAEEncode": ("encoding", "Encoding reference latent…"),
@@ -468,13 +476,16 @@ def flux_job_preview(job_id=None):
 
 def flux_interrupt(base_url=None):
     ok = False
-    targets = [base_url] if base_url else list(dict.fromkeys([COMFY] + list(_ACTIVE_JOB_BACKEND.values())))
+    targets = [base_url] if base_url else list(dict.fromkeys([COMFY] + list(_ACTIVE_JOB_BACKEND.values()) + [remote_comfy_get_config().get("url")]))
     for t in targets:
         if not t:
             continue
         try:
-            _post("/interrupt", {}, base_url=t)
-            ok = True
+            req = urllib.request.Request(_norm_comfy_url(t) + "/interrupt", b"{}", {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=4) as r:
+                r.read()
+                if r.status < 300:
+                    ok = True
         except Exception:
             pass
     return ok
@@ -1069,24 +1080,101 @@ def upsample_flux3_prompt(
     return raw, round(time.time() - t0, 2), None, {}
 
 
+_SDXL_SAMPLERS = {"euler_ancestral", "dpmpp_2m_sde", "dpmpp_2m", "dpmpp_sde", "euler", "heun", "uni_pc"}
+_SDXL_SCHEDULERS = {"normal", "karras", "sgm_uniform", "simple", "beta", "exponential"}
+_FLUX_SAMPLERS = {"euler", "heun", "dpmpp_2m", "uni_pc"}
+_FLUX_SCHEDULERS = {"simple", "sgm_uniform", "beta", "normal"}
+
+
+def route_engine_director(prompt, refs=None, chat_context=None, llm_base="http://127.0.0.1:8080/v1"):
+    """Auto-Router: picks the optimal image engine (remote_sdxl on 5070 Ti vs krea2 vs flux3)
+    based on what hardware/models are live right now, reference count, quoted text, and style."""
+    raw = str(prompt or "").strip()
+    n_refs = len(refs or [])
+    has_quotes = ('"' in raw) or ('\u201c' in raw)
+    # Hard technical routing rules first (instant, 0 latency)
+    if n_refs >= 2:
+        return "flux3", "multi-ref (2+ images) → FLUX 3 Klein"
+    rem = remote_comfy_status(force=False)
+    local_info = flux_models()
+    avail_fams = {a["family"] for a in (local_info.get("available") or [])}
+    rem_ok = bool(rem.get("online") and rem.get("checkpoints"))
+
+    opts = []
+    if rem_ok:
+        opts.append(f"- \"remote_sdxl\": Remote RTX 5070 Ti with 32 Illustrious/NoobAI/SDXL checkpoints (Anime, 2.5D, Realism, Toon), {len(rem.get('loras') or [])} LoRAs, SDXL Canny ControlNet, PAG/RescaleCFG/FreeU, and 16 ESRGAN upscalers. Best for anime, 2.5D, toon, stylized art, specialized LoRA styles, or fast high-res renders.")
+    if "krea2" in avail_fams:
+        opts.append("- \"krea2\": Local Krea 2 Turbo (12B BF16, 8 steps + style-ref). Best for natural editorial/analog photography, organic textures, rich painterly T2I without generic AI gloss.")
+    if "flux3" in avail_fams:
+        opts.append("- \"flux3\": Local FLUX 3 Image Klein (BF16). Best for exact quoted text/typography/signage/UI, complex compositional edits with a reference image, or general photorealistic scenes.")
+    if len(opts) <= 1:
+        if rem_ok:
+            return "remote_sdxl", "5070 Ti online"
+        return ("flux3" if "flux3" in avail_fams else ("krea2" if "krea2" in avail_fams else "flux3")), "single engine available"
+    if has_quotes and "flux3" in avail_fams:
+        return "flux3", "quoted text/typography → FLUX 3 Klein"
+
+    valid_choices = ([("remote_sdxl")] if rem_ok else []) + [f for f in ("krea2", "flux3") if f in avail_fams]
+    sys_msg = (
+        "Pick the single best image engine for the user's request from the options below. "
+        "Return ONLY compact JSON: {\"engine\": \"<choice>\", \"reason\": \"3-6 word reason\"}.\n\n"
+        + "\n".join(opts)
+    )
+    ctx_snip = ""
+    if isinstance(chat_context, list) and chat_context:
+        last_u = [str(t.get("content") or "")[:200] for t in chat_context[-3:] if isinstance(t, dict)]
+        if last_u:
+            ctx_snip = "Recent context: " + " | ".join(last_u) + "\n"
+    user_msg = f"{ctx_snip}Reference images attached: {n_refs}\nRequest: {raw}"
+    for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=3) as mr:
+                mid = ((json.load(mr).get("data") or [{}])[0]).get("id") or "local"
+            payload = json.dumps({
+                "model": mid,
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+                "temperature": 0.1,
+                "max_tokens": 90,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as cr:
+                txt = (((json.load(cr).get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+            idx = txt.find("{")
+            if idx >= 0:
+                obj, _ = json.JSONDecoder().raw_decode(txt[idx:])
+                eng = str(obj.get("engine") or "").strip().lower()
+                if eng in valid_choices:
+                    return eng, str(obj.get("reason") or f"Auto → {eng}").strip()[:60]
+        except Exception:
+            continue
+    return ("remote_sdxl" if rem_ok else "flux3"), "default route"
+
+
 def direct_remote_sdxl_prompt(
     prompt,
     checkpoints,
     loras,
+    vaes=None,
+    upscalers=None,
+    controlnets=None,
+    has_ref=False,
     width=1024,
     height=1024,
     user_set_size=False,
     user_set_steps=False,
     user_ckpt="",
     user_lora="",
+    user_upscaler="",
+    user_post_pass=False,
     chat_context=None,
     ref_rels=None,
     use_cross_chat=False,
     llm_base="http://127.0.0.1:8080/v1",
 ):
-    """LLM Director for the remote RTX 5070 Ti Illustrious/SDXL ComfyUI peer.
-    Selects the best matching checkpoint from the remote catalog, optionally picks 0-3 relevant LoRAs from the
-    shortlisted remote LoRA catalog, and formats an Illustrious/NoobAI-friendly prompt + negative prompt.
+    """Full-Toolset LLM Director for the remote RTX 5070 Ti ComfyUI peer.
+    Controls checkpoint, 0-3 LoRAs, VAE, CLIP skip, sampler/scheduler, PAG, RescaleCFG, FreeU_V2,
+    img2img denoise + SDXL Canny ControlNet, and 2-pass Hires Fix + ESRGAN upscaler selection.
     Returns (caption, negative, secs, model_id, tweaks_dict)."""
     import re
     raw = str(prompt or "").strip()
@@ -1095,6 +1183,11 @@ def direct_remote_sdxl_prompt(
         return raw, SDXL_DEFAULT_NEGATIVE, 0.0, None, {}
 
     short_loras = _shortlist_remote_loras(raw, loras, chat_context=chat_context, limit=45)
+    vaes = list(vaes or [])
+    upscalers = list(upscalers or [])
+    controlnets = list(controlnets or [])
+    has_sdxl_canny = any("canny" in c.lower() and "sdxl" in c.lower() for c in controlnets)
+
     ctx_lines = []
     if isinstance(chat_context, list) and chat_context:
         budget, used, picked = 3200, 0, []
@@ -1115,22 +1208,31 @@ def direct_remote_sdxl_prompt(
     hist_block = flux_history_context_block(ref_rels=ref_rels, limit=4) if use_cross_chat else ""
 
     sys_msg = (
-        "You are the Creative Director for an Illustrious / NoobAI / SDXL ComfyUI renderer running on an RTX 5070 Ti.\n"
-        "Your job is to translate the user's request (and any relevant prior chat context) into:\n"
-        "1) A crisp Illustrious/SDXL positive prompt (`caption`) combining strong quality cues (e.g. 'masterpiece, best quality, amazing quality') with concrete visual descriptors/tags (subject, clothing, lighting, framing, medium, colors).\n"
-        "2) A concise tailored negative prompt (`negative`).\n"
-        "3) The best matching `checkpoint` EXACTLY as spelled in AVAILABLE CHECKPOINTS (choose Anime\\ for anime/cel-shaded, 2.5D\\ for semi-realistic/3DCG/painterly, Realism\\ for photorealistic/cinematic photography, Toon\\ for cartoon/western toon).\n"
-        "4) Optional `loras` (0 to 2 items max, each as \"<exact_name_from_list>:<strength>\" where strength is 0.45..0.95) ONLY when a LoRA from AVAILABLE LORAS clearly enhances the requested art style or concept. Do not force LoRAs if none fit well.\n\n"
+        "You are the Full-Toolset ComfyUI Creative Director for an RTX 5070 Ti running Illustrious / NoobAI / SDXL.\n"
+        "Translate the user's request (and any relevant prior chat context) into an optimal ComfyUI pipeline plan:\n"
+        "1) `caption`: crisp Illustrious/SDXL positive prompt combining quality tags + concrete visual descriptors.\n"
+        "2) `negative`: tailored negative prompt.\n"
+        "3) `checkpoint`: exact filename from AVAILABLE CHECKPOINTS (Anime\\ for anime, 2.5D\\ for painterly/2.5D/3DCG, Realism\\ for photographic, Toon\\ for cartoon).\n"
+        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (0.45..0.95) ONLY when clearly helpful.\n"
+        "5) Full ComfyUI node controls:\n"
+        "   - `sampler`: one of euler_ancestral (anime/expressive), dpmpp_2m_sde (detailed/realistic), dpmpp_2m (clean/fast), dpmpp_sde, euler, heun, uni_pc\n"
+        "   - `scheduler`: one of normal, karras (best with dpmpp), sgm_uniform, simple, beta, exponential\n"
+        "   - `clip_skip`: -2 (Illustrious/Anime/2.5D) or -1 (pure Realism)\n"
+        "   - `vae`: \"baked\" (recommended default) or an exact name from AVAILABLE VAES if needed\n"
+        "   - `pag_scale`: float 0.0 (off) or 1.5..3.5 to engage PerturbedAttentionGuidance (sharper anatomy/composition on complex scenes)\n"
+        "   - `rescale_cfg`: float 0.0 (off) or 0.55..0.75 to engage RescaleCFG (prevents color burn when cfg >= 6)\n"
+        "   - `freeu`: boolean (true engages FreeU_V2 for extra micro-contrast/detail on crisp scenes; false for soft watercolor/pastel)\n"
+        + ("   - `denoise`: float 0.30..0.85 (reference image attached: lower preserves more, higher reimagines)\n"
+           + ("   - `controlnet`: \"none\" or \"canny\" (use \"canny\" to lock the reference image's exact outline/pose/architecture)\n"
+              "   - `cn_strength`: float 0.45..0.85\n" if has_sdxl_canny else "")
+           if has_ref else "")
+        + "   - `upscaler`: leave empty unless user requested upscale\n\n"
         "Return ONLY one compact JSON object (no markdown fences, no commentary) with keys:\n"
-        "- \"caption\": string\n"
-        "- \"negative\": string\n"
-        "- \"checkpoint\": exact string from AVAILABLE CHECKPOINTS\n"
-        "- \"loras\": array of 0-2 strings like \"Lora\\\\Styles\\\\foo.safetensors:0.75\"\n"
-        "- \"aspect\": one of \"keep\", \"1:1\", \"16:9\", \"9:16\", \"3:2\", \"2:3\", \"4:3\", \"3:4\""
-        + (" (MUST be \"keep\")\n" if user_set_size else "\n")
-        + "- \"steps\": integer 24 to 34\n"
-        "- \"cfg\": float 4.5 to 7.0\n"
-        "- \"note\": very short 4-8 word summary of checkpoint/LoRA choices"
+        "caption, negative, checkpoint, loras, aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
+        + (" - MUST be \"keep\"" if user_set_size else "")
+        + "), steps (24..36), cfg (4.5..7.5), sampler, scheduler, clip_skip, vae, pag_scale, rescale_cfg, freeu"
+        + (", denoise, controlnet, cn_strength" if has_ref else "")
+        + ", note (very short 4-9 word rationale)."
     )
 
     parts = []
@@ -1139,19 +1241,27 @@ def direct_remote_sdxl_prompt(
     if hist_block:
         parts.append(hist_block)
     if user_ckpt:
-        parts.append(f"LOCKED CHECKPOINT (keep this exact value): {user_ckpt}")
+        parts.append(f"LOCKED CHECKPOINT (keep exact): {user_ckpt}")
     else:
         parts.append("AVAILABLE CHECKPOINTS:\n" + "\n".join(checkpoints[:40]))
     if user_lora:
-        parts.append(f"LOCKED LORA (user explicitly picked; return empty loras array so theirs is preserved): {user_lora}")
+        parts.append(f"LOCKED LORA (keep user's; return empty loras array): {user_lora}")
     elif short_loras:
-        parts.append("AVAILABLE LORAS (shortlist relevant to this request):\n" + "\n".join(short_loras))
+        parts.append("AVAILABLE LORAS (shortlist relevant to request):\n" + "\n".join(short_loras))
+    if vaes:
+        parts.append("AVAILABLE VAES:\nbaked\n" + "\n".join(vaes[:12]))
+    if upscalers and not user_upscaler:
+        fast_ups = [u for u in upscalers if not any(slow in u.lower() for slow in ("dat", "swinir", "yandereneoxl", "8x"))]
+        parts.append("AVAILABLE UPSCALERS:\n" + "\n".join((fast_ups or upscalers)[:12]))
     parts.append(f"USER REQUEST:\n{raw}\nReturn the JSON object.")
     user_msg = "\n\n".join(parts)
 
     ckpt_lookup = {c.lower(): c for c in checkpoints}
     lora_lookup = {l.replace("/", "\\").lower(): l for l in loras}
     lora_stem_lookup = {Path(l).stem.lower(): l for l in loras}
+    vae_lookup = {v.lower(): v for v in vaes}
+    up_lookup = {u.replace("/", "\\").lower(): u for u in upscalers}
+    up_stem_lookup = {Path(u).stem.lower(): u for u in upscalers}
 
     _META_REFUSAL_RE = re.compile(
         r"^(?:i(?:'m| am)?\s+(?:sorry|unable|cannot|can't)|sorry[,.! ]|as an ai\b|"
@@ -1168,7 +1278,7 @@ def direct_remote_sdxl_prompt(
                 "model": mid,
                 "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
                 "temperature": 0.45,
-                "max_tokens": 900,
+                "max_tokens": 1100,
                 "chat_template_kwargs": {"enable_thinking": False},
             }).encode("utf-8")
             req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
@@ -1190,9 +1300,7 @@ def direct_remote_sdxl_prompt(
             tw = {}
             if (not user_ckpt) and isinstance(obj.get("checkpoint"), str):
                 ck_raw = obj["checkpoint"].strip().replace("/", "\\")
-                ck_hit = ckpt_lookup.get(ck_raw.lower())
-                if not ck_hit:
-                    ck_hit = next((c for c in checkpoints if Path(c).stem.lower() == Path(ck_raw).stem.lower()), None)
+                ck_hit = ckpt_lookup.get(ck_raw.lower()) or next((c for c in checkpoints if Path(c).stem.lower() == Path(ck_raw).stem.lower()), None)
                 if ck_hit:
                     tw["checkpoint"] = ck_hit
             if (not user_lora) and isinstance(obj.get("loras"), list):
@@ -1219,6 +1327,39 @@ def direct_remote_sdxl_prompt(
                 tw["steps"] = max(20, min(40, int(round(obj["steps"]))))
             if isinstance(obj.get("cfg"), (int, float)):
                 tw["cfg"] = round(max(3.5, min(8.5, float(obj["cfg"]))), 2)
+            smp = str(obj.get("sampler") or "").strip().lower()
+            if smp in _SDXL_SAMPLERS:
+                tw["sampler"] = smp
+            sch = str(obj.get("scheduler") or "").strip().lower()
+            if sch in _SDXL_SCHEDULERS:
+                tw["scheduler"] = sch
+            if isinstance(obj.get("clip_skip"), (int, float)):
+                tw["clip_skip"] = -1 if int(round(obj["clip_skip"])) == -1 else -2
+            vae_raw = str(obj.get("vae") or "baked").strip()
+            if vae_raw.lower() != "baked":
+                vhit = vae_lookup.get(vae_raw.lower())
+                if vhit and vhit.lower() != "pixel_space":
+                    tw["vae"] = vhit
+            if isinstance(obj.get("pag_scale"), (int, float)) and float(obj["pag_scale"]) >= 1.0:
+                tw["pag_scale"] = round(min(4.5, float(obj["pag_scale"])), 2)
+            if isinstance(obj.get("rescale_cfg"), (int, float)) and 0.2 <= float(obj["rescale_cfg"]) <= 0.9:
+                tw["rescale_cfg"] = round(float(obj["rescale_cfg"]), 2)
+            if isinstance(obj.get("freeu"), bool) and obj["freeu"]:
+                tw["freeu"] = True
+            if has_ref:
+                if isinstance(obj.get("denoise"), (int, float)):
+                    tw["denoise"] = round(max(0.25, min(0.92, float(obj["denoise"]))), 2)
+                if has_sdxl_canny and str(obj.get("controlnet") or "").strip().lower() == "canny":
+                    tw["controlnet"] = "canny"
+                    cns = obj.get("cn_strength")
+                    tw["cn_strength"] = round(max(0.35, min(0.95, float(cns))), 2) if isinstance(cns, (int, float)) else 0.65
+            if (not user_post_pass) and isinstance(obj.get("hires_fix"), bool) and obj["hires_fix"]:
+                tw["hires_fix"] = True
+            if (not user_upscaler) and isinstance(obj.get("upscaler"), str) and obj["upscaler"].strip():
+                uraw = obj["upscaler"].strip().replace("/", "\\")
+                uhit = up_lookup.get(uraw.lower()) or up_stem_lookup.get(Path(uraw).stem.lower())
+                if uhit:
+                    tw["upscaler"] = uhit
             if obj.get("note"):
                 tw["note"] = str(obj["note"]).strip()[:90]
             return cap, neg, round(time.time() - t0, 2), mid, tw
@@ -1315,10 +1456,20 @@ def flux_generate(
     import math, random
 
     req_fam = str(model_family or "").strip().lower()
-    want_remote = req_fam in ("remote", "remote_sdxl", "illustrious", "5070ti")
-    fallback_prefix = ""
+    route_note = ""
+    if req_fam in ("auto", "auto_best"):
+        all_refs_preview = ([image] if image else []) + [im for im in (images or []) if im]
+        if job_id:
+            flux_job_update(job_id, stage="upsampling", label="LLM Director choosing best GPU & engine…", pct=2)
+        picked_fam, route_reason = route_engine_director(prompt, refs=all_refs_preview, chat_context=chat_context)
+        req_fam = picked_fam
+        model_family = picked_fam
+        route_note = f"Auto → {picked_fam} ({route_reason})"
 
-    # --- Optional Remote RTX 5070 Ti ComfyUI Peer (Illustrious / SDXL + 300+ LoRAs) ---
+    want_remote = req_fam in ("remote", "remote_sdxl", "illustrious", "5070ti")
+    fallback_prefix = route_note
+
+    # --- Optional Remote RTX 5070 Ti ComfyUI Peer (Full-Toolset Illustrious / SDXL) ---
     if want_remote:
         rem = remote_comfy_status(force=True, timeout=3.0)
         if rem.get("online") and rem.get("checkpoints"):
@@ -1340,11 +1491,15 @@ def flux_generate(
 
             ckpts = rem["checkpoints"]
             rem_loras = rem.get("loras") or []
+            rem_vaes = rem.get("vaes") or []
+            rem_upscalers = rem.get("upscalers") or []
+            rem_cns = rem.get("controlnets") or []
             chosen_ckpt = ""
             if str(checkpoint or "").strip():
                 cq = str(checkpoint).strip().replace("/", "\\").lower()
                 chosen_ckpt = next((x for x in ckpts if x.replace("/", "\\").lower() == cq or Path(x).stem.lower() == Path(cq).stem.lower()), "")
             user_locked_ckpt = bool(chosen_ckpt)
+            user_post_pass = bool(hires or int(upscale or 0) in (2, 4))
 
             do_dir = (True if upsample is None else bool(upsample))
             effective_prompt = str(prompt)
@@ -1357,11 +1512,13 @@ def flux_generate(
             if do_dir:
                 if job_id:
                     flux_job_update(job_id, variant=f"{gpu_lbl} · Illustrious", width=w, height=h, max_steps=st,
-                                    stage="upsampling", label=f"LLM Director picking checkpoint & LoRAs ({len(rem_loras)} available)…", pct=4)
+                                    stage="upsampling", label=f"LLM Director planning full 5070 Ti pipeline ({len(rem_loras)} LoRAs, {len(rem_upscalers)} upscalers)…", pct=4)
                 cap, neg, up_s, up_mid, tw = direct_remote_sdxl_prompt(
-                    prompt, ckpts, rem_loras, width=w, height=h,
+                    prompt, ckpts, rem_loras, vaes=rem_vaes, upscalers=rem_upscalers, controlnets=rem_cns,
+                    has_ref=bool(refs), width=w, height=h,
                     user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
                     user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(),
+                    user_upscaler=str(upscaler or "").strip(), user_post_pass=user_post_pass,
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
                 )
                 director_tweaks = tw or {}
@@ -1383,7 +1540,6 @@ def flux_generate(
                     upsample_model = up_mid
 
             if not chosen_ckpt:
-                # Sensible default from remote catalog
                 chosen_ckpt = next((x for x in ckpts if "hassaku" in x.lower() or "waiillustrious" in x.lower() or "jibmix" in x.lower()), ckpts[0])
 
             # Resolve user-specified + Director-picked LoRAs against remote catalog
@@ -1401,11 +1557,53 @@ def flux_generate(
                 if hit:
                     resolved_loras.append((hit, lstr))
 
+            # Resolve full ComfyUI pipeline controls
+            sampler_name = director_tweaks.get("sampler") or "euler_ancestral"
+            scheduler_name = director_tweaks.get("scheduler") or "normal"
+            clip_skip = int(director_tweaks.get("clip_skip") or -2)
+            ext_vae = director_tweaks.get("vae") or ""
+            pag_scale = float(director_tweaks.get("pag_scale") or 0.0)
+            rescale_cfg = float(director_tweaks.get("rescale_cfg") or 0.0)
+            use_freeu = bool(director_tweaks.get("freeu"))
+            use_canny = bool(refs and director_tweaks.get("controlnet") == "canny")
+            canny_cn = next((x for x in rem_cns if "canny" in x.lower() and "sdxl" in x.lower()), "") if use_canny else ""
+            cn_strength = float(director_tweaks.get("cn_strength") or 0.65)
+            do_hires = bool(hires)
+            do_upscale_only = (not do_hires) and int(upscale or 0) in (2, 4)
+            chosen_up = ""
+            if do_hires or do_upscale_only:
+                if str(upscaler or "").strip() and str(upscaler).strip() in rem_upscalers:
+                    chosen_up = str(upscaler).strip()
+                elif director_tweaks.get("upscaler") and director_tweaks["upscaler"] in rem_upscalers:
+                    chosen_up = director_tweaks["upscaler"]
+                elif rem_upscalers:
+                    chosen_up = next((x for x in rem_upscalers if "ultrasharp" in x.lower() or "faceupsharp" in x.lower() or "realesrgan_x4plus" in x.lower()), rem_upscalers[0])
+
             ckpt_short = Path(chosen_ckpt).stem
             v_label = f"5070 Ti · {ckpt_short}"
-            dn_parts = [gpu_lbl, ckpt_short]
+            tools_used = [f"{sampler_name}/{scheduler_name}"]
+            if pag_scale >= 1.0:
+                tools_used.append(f"PAG={pag_scale:g}")
+            if rescale_cfg > 0:
+                tools_used.append(f"RescaleCFG={rescale_cfg:g}")
+            if use_freeu:
+                tools_used.append("FreeU")
+            if canny_cn:
+                tools_used.append(f"CannyCN={cn_strength:g}")
+            if ext_vae:
+                tools_used.append(f"VAE={Path(ext_vae).stem[:16]}")
+            if do_hires and chosen_up:
+                tools_used.append(f"HiresFix({Path(chosen_up).stem[:18]})")
+            elif do_upscale_only and chosen_up:
+                tools_used.append(f"Upscale {int(upscale)}×")
+
+            dn_parts = []
+            if route_note:
+                dn_parts.append(route_note)
+            dn_parts.extend([gpu_lbl, ckpt_short])
             if resolved_loras:
                 dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(Path(x[0]).stem[:24] for x in resolved_loras) + ")")
+            dn_parts.append(" ".join(tools_used))
             if director_tweaks.get("note"):
                 dn_parts.append(director_tweaks["note"])
             director_note = " · ".join(dn_parts)
@@ -1422,9 +1620,12 @@ def flux_generate(
             stamp = int(time.time() * 1000)
             wf = {
                 "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
-                "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}},
+                "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": clip_skip}},
             }
             model_ref, clip_ref, vae_ref = ["1", 0], ["2", 0], ["1", 2]
+            if ext_vae:
+                wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": ext_vae}}
+                vae_ref = ["1v", 0]
             applied_loras = []
             for lidx, (lname, lstr) in enumerate(resolved_loras):
                 lnode = f"lora_{lidx}"
@@ -1435,34 +1636,85 @@ def flux_generate(
                 model_ref, clip_ref = [lnode, 0], [lnode, 1]
                 applied_loras.append(f"{lname}:{lstr:.2f}")
 
+            model_base_ref = model_ref
+            if use_freeu:
+                wf["m_freeu"] = {"class_type": "FreeU_V2", "inputs": {"model": model_ref, "b1": 1.3, "b2": 1.4, "s1": 0.9, "s2": 0.2}}
+                model_ref = ["m_freeu", 0]
+            if pag_scale >= 1.0:
+                wf["m_pag"] = {"class_type": "PerturbedAttentionGuidance", "inputs": {"model": model_ref, "scale": pag_scale}}
+                model_ref = ["m_pag", 0]
+            if rescale_cfg > 0:
+                wf["m_rcfg"] = {"class_type": "RescaleCFG", "inputs": {"model": model_ref, "multiplier": rescale_cfg}}
+                model_ref = ["m_rcfg", 0]
+
             wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": clip_ref}}
             wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": neg_prompt, "clip": clip_ref}}
+            pos_ref, neg_ref = ["4", 0], ["5", 0]
             denoise_v = 1.0
             if refs:
                 ref_name = _upload(refs[0], f"lmr_rem_ref_{stamp}{Path(refs[0]).suffix or '.png'}", base_url=base_url)
                 wf["6a"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
                 wf["6b"] = {"class_type": "ImageScale", "inputs": {"image": ["6a", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
                 wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6b", 0], "vae": vae_ref}}
-                denoise_v = 0.65
+                denoise_v = float(director_tweaks.get("denoise") or 0.65)
+                if canny_cn:
+                    wf["cn_load"] = {"class_type": "ControlNetLoader", "inputs": {"control_net_name": canny_cn}}
+                    wf["cn_prep"] = {"class_type": "Canny", "inputs": {"image": ["6b", 0], "low_threshold": 0.35, "high_threshold": 0.75}}
+                    wf["cn_apply"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {
+                        "positive": pos_ref, "negative": neg_ref, "control_net": ["cn_load", 0],
+                        "image": ["cn_prep", 0], "strength": cn_strength, "start_percent": 0.0, "end_percent": 0.85,
+                    }}
+                    pos_ref, neg_ref = ["cn_apply", 0], ["cn_apply", 1]
             else:
                 wf["6"] = {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}}
 
             wf["11"] = {"class_type": "KSampler", "inputs": {
-                "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
-                "seed": sd, "steps": st, "cfg": c, "sampler_name": "euler_ancestral", "scheduler": "normal", "denoise": denoise_v,
+                "model": model_ref, "positive": pos_ref, "negative": neg_ref, "latent_image": ["6", 0],
+                "seed": sd, "steps": st, "cfg": c, "sampler_name": sampler_name, "scheduler": scheduler_name, "denoise": denoise_v,
             }}
             wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": vae_ref}}
-            wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": f"lmrunner/rem_{stamp}"}}
+            final_img_ref = ["12", 0]
+            out_w, out_h = w, h
+            upscaled_meta = None
 
-            imgs, secs = _run(wf, timeout=300, job_id=job_id, stage_prefix="5070 Ti", base_url=base_url)
+            if (do_hires or do_upscale_only) and chosen_up:
+                sc_fac = 1.5 if do_hires else (4.0 if int(upscale or 2) >= 4 else 2.0)
+                tw = int(round((w * sc_fac) / 16) * 16)
+                th = int(round((h * sc_fac) / 16) * 16)
+                if do_hires and max(tw, th) > 1920:
+                    rat = 1920.0 / max(tw, th)
+                    tw = int(round((tw * rat) / 16) * 16)
+                    th = int(round((th * rat) / 16) * 16)
+                wf["20"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": chosen_up}}
+                wf["21"] = {"class_type": "ImageUpscaleWithModel", "inputs": {"upscale_model": ["20", 0], "image": ["12", 0]}}
+                wf["22"] = {"class_type": "ImageScale", "inputs": {"image": ["21", 0], "upscale_method": "lanczos", "width": tw, "height": th, "crop": "disabled"}}
+                if do_hires:
+                    wf["23"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["22", 0], "vae": vae_ref}}
+                    wf["24"] = {"class_type": "KSampler", "inputs": {
+                        "model": model_base_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["23", 0],
+                        "seed": sd + 1, "steps": 10, "cfg": max(4.5, c - 0.5), "sampler_name": sampler_name, "scheduler": scheduler_name, "denoise": 0.36,
+                    }}
+                    wf["25"] = {"class_type": "VAEDecode", "inputs": {"samples": ["24", 0], "vae": vae_ref}}
+                    final_img_ref = ["25", 0]
+                else:
+                    final_img_ref = ["22", 0]
+                out_w, out_h = tw, th
+                upscaled_meta = {"scale": (1.5 if do_hires else int(upscale or 2)), "model": chosen_up, "hires": do_hires, "width": tw, "height": th}
+
+            wf["13"] = {"class_type": "SaveImage", "inputs": {"images": final_img_ref, "filename_prefix": f"lmrunner/rem_{stamp}"}}
+
+            imgs, secs = _run(wf, timeout=360, job_id=job_id, stage_prefix="5070 Ti", base_url=base_url)
             if not imgs:
                 raise RuntimeError("Remote 5070 Ti workflow completed without producing an image")
             _fetch_output_image(imgs[0], out, base_url=base_url)
             total_secs = upsample_secs + secs
             meta = {
                 "variant": v_label, "family": "remote_sdxl", "remote": True, "remote_url": base_url,
-                "checkpoint": chosen_ckpt, "unet": chosen_ckpt, "clip": "SDXL CLIP", "vae": "baked",
-                "width": w, "height": h, "steps": st, "cfg": c, "alpha": None,
+                "checkpoint": chosen_ckpt, "unet": chosen_ckpt, "clip": f"CLIP {clip_skip}", "vae": ext_vae or "baked",
+                "width": out_w, "height": out_h, "steps": st, "cfg": c, "alpha": None,
+                "sampler": sampler_name, "scheduler": scheduler_name,
+                "pag_scale": pag_scale or None, "rescale_cfg": rescale_cfg or None, "freeu": use_freeu,
+                "controlnet": canny_cn or None, "upscaled": upscaled_meta,
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
                 "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
@@ -1475,6 +1727,15 @@ def flux_generate(
         else:
             fallback_prefix = "5070 Ti offline → local FLUX 3"
             model_family = "flux3"
+
+    if not up():
+        try:
+            import creative_tools
+            if job_id:
+                flux_job_update(job_id, stage="starting", label="Starting local ComfyUI backend…", pct=2)
+            creative_tools._ensure_comfy()
+        except Exception:
+            pass
 
     info = flux_models(family=model_family)
     if not info["ready"]:

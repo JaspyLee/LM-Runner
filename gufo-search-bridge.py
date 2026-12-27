@@ -1539,16 +1539,17 @@ class Handler(BaseHTTPRequestHandler):
                     ref_rels.append(str(req.get("image")).strip())
                 job_id = str(req.get("job_id") or "").strip() or f"fx_{stamp}"
                 init_var = (
-                    "5070 Ti · Illustrious" if model_family in ("remote", "remote_sdxl", "illustrious", "5070ti")
-                    else ("Krea 2 Turbo" if model_family == "krea2"
-                          else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"))
+                    "Auto Director" if model_family in ("auto", "auto_best")
+                    else ("5070 Ti · Illustrious" if model_family in ("remote", "remote_sdxl", "illustrious", "5070ti")
+                          else ("Krea 2 Turbo" if model_family == "krea2"
+                                else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein")))
                 )
                 comfy_tools.flux_job_init(job_id, variant=init_var, width=w, height=h, prompt=prompt, chat_id=chat_id)
-                use_remote_now = (
+                skip_local_wake = model_family in ("auto", "auto_best") or (
                     model_family in ("remote", "remote_sdxl", "illustrious", "5070ti")
                     and bool(comfy_tools.remote_comfy_status(force=True, timeout=2.5).get("online"))
                 )
-                if not use_remote_now:
+                if not skip_local_wake:
                     if not comfy_tools.up():
                         comfy_tools.flux_job_update(job_id, stage="starting", label="Starting local ComfyUI backend…", pct=2)
                     creative_tools._ensure_comfy()

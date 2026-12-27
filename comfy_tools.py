@@ -701,9 +701,16 @@ def upsample_flux3_prompt(
         "- \"caption\": string (the full expanded self-contained caption/edit instruction following all rules above; keep every quoted text verbatim)\n"
         "- \"aspect\": one of \"keep\", \"1:1\", \"16:9\", \"9:16\", \"3:2\", \"2:3\", \"4:3\", \"3:4\" "
         + ("(MUST be \"keep\" because the user locked the canvas size)\n" if user_set_size else "(pick the most natural composition ratio when the prompt implies landscape/portrait/cinematic/wallpaper, else \"keep\")\n")
-        + "- \"steps\": integer 8 to 16 (8-10 for simple clean scenes/edits, 12-16 for crowded multi-subject scenes or dense small text)\n"
+        + "- \"steps\": integer 12 to 16 (12-14 for simple clean scenes/edits, 15-16 for crowded multi-subject scenes or dense small text)\n"
         "- \"alpha\": float 7.5 to 17.0 (timestep shift: 14-16 for rich from-scratch composition, 8-11 for subtle edits or fine texture tweaks)\n"
         "- \"note\": very short 3-7 word tuning rationale (mention if chat context was used)"
+    )
+
+    _META_REFUSAL_RE = re.compile(
+        r"^(?:i(?:'m| am)?\s+(?:sorry|unable|cannot|can't)|sorry[,.! ]|as an ai\b|"
+        r"i\s+(?:cannot|can't|won't|will not)\s+(?:fulfill|generate|assist|comply|create|expand|write|provide)|"
+        r"unable to (?:fulfill|generate|assist|comply|create))",
+        re.I,
     )
 
     for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
@@ -712,6 +719,7 @@ def upsample_flux3_prompt(
                 md = json.load(mr)
                 m0 = (md.get("data") or [{}])[0]
                 mid = m0.get("id") or "local"
+            user_text = ""
             if is_edit:
                 user_text = (
                     context_preamble
@@ -738,20 +746,36 @@ def upsample_flux3_prompt(
                 user_msg = f"{context_preamble}TARGET CANVAS: {rw}:{rh}\nCURRENT IMAGE REQUEST:\n{raw}"
                 sys_msg = FLUX3_T2I_UPSAMPLE_SYS + director_addendum
 
-            body = json.dumps({
-                "model": mid,
-                "messages": [
-                    {"role": "system", "content": sys_msg},
-                    {"role": "user", "content": user_msg},
-                ],
-                "temperature": 0.55,
-                "max_tokens": 780,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }).encode("utf-8")
-            req = urllib.request.Request(base.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=45) as cr:
-                msg = (json.load(cr).get("choices") or [{}])[0].get("message") or {}
-                txt = (msg.get("content") or "").strip()
+            def _call_director(u_msg):
+                payload = json.dumps({
+                    "model": mid,
+                    "messages": [
+                        {"role": "system", "content": sys_msg},
+                        {"role": "user", "content": u_msg},
+                    ],
+                    "temperature": 0.55,
+                    "max_tokens": 1024,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }).encode("utf-8")
+                req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=45) as cr:
+                    ch = (json.load(cr).get("choices") or [{}])[0]
+                    return ((ch.get("message") or {}).get("content") or "").strip(), str(ch.get("finish_reason") or "")
+
+            try:
+                txt, finish_reason = _call_director(user_msg)
+            except urllib.error.HTTPError as he:
+                # Non-vision servers (e.g. Gufo text-only Qwen4 builds) return HTTP 400/422 on image_url payloads:
+                # retry text-only so I2I Director expansion still runs using the user request + chat context.
+                if is_edit and isinstance(user_msg, list) and he.code in (400, 422):
+                    txt, finish_reason = _call_director(
+                        context_preamble
+                        + f"({len(refs)} reference image(s) are attached directly to the image editor; do not invent unseen details from them.)\n"
+                        + f"User edit request: {raw}\nReturn the JSON object."
+                    )
+                else:
+                    raise
+
             txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
             txt_clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I).strip()
 
@@ -762,23 +786,25 @@ def upsample_flux3_prompt(
                 try:
                     obj, _ = json.JSONDecoder().raw_decode(txt_clean[idx:])
                     if isinstance(obj, dict) and isinstance(obj.get("caption"), str) and len(obj["caption"].strip()) >= 20:
-                        caption = obj["caption"].strip()
-                        asp = str(obj.get("aspect") or "keep").strip()
-                        if (not user_set_size) and asp in _ASPECT_MAP:
-                            tweaks["aspect"] = asp
-                            tweaks["width"], tweaks["height"] = _ASPECT_MAP[asp]
-                        if (not user_set_steps) and (not fast) and isinstance(obj.get("steps"), (int, float)):
-                            tweaks["steps"] = max(8, min(16, int(round(obj["steps"]))))
-                        if isinstance(obj.get("alpha"), (int, float)):
-                            tweaks["alpha"] = round(max(7.0, min(18.0, float(obj["alpha"]))), 2)
-                        if obj.get("note"):
-                            tweaks["note"] = str(obj["note"]).strip()[:80]
+                        cand = obj["caption"].strip()
+                        if not _META_REFUSAL_RE.match(cand):
+                            caption = cand
+                            asp = str(obj.get("aspect") or "keep").strip()
+                            if (not user_set_size) and asp in _ASPECT_MAP:
+                                tweaks["aspect"] = asp
+                                tweaks["width"], tweaks["height"] = _ASPECT_MAP[asp]
+                            if (not user_set_steps) and (not fast) and isinstance(obj.get("steps"), (int, float)):
+                                tweaks["steps"] = max(12, min(16, int(round(obj["steps"]))))
+                            if isinstance(obj.get("alpha"), (int, float)):
+                                tweaks["alpha"] = round(max(7.0, min(18.0, float(obj["alpha"]))), 2)
+                            if obj.get("note"):
+                                tweaks["note"] = str(obj["note"]).strip()[:80]
                 except Exception:
                     pass
-            if caption is None:
+            if caption is None and finish_reason != "length":
                 if len(txt_clean) >= 2 and ((txt_clean[0] == '"' and txt_clean[-1] == '"') or (txt_clean[0] == "'" and txt_clean[-1] == "'")):
                     txt_clean = txt_clean[1:-1].strip()
-                if len(txt_clean) >= 24 and not txt_clean.startswith("{"):
+                if len(txt_clean) >= 24 and not txt_clean.startswith("{") and not _META_REFUSAL_RE.match(txt_clean):
                     caption = txt_clean
             if caption:
                 return caption, round(time.time() - t0, 2), mid, tweaks

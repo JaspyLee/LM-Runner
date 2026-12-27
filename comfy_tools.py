@@ -14,7 +14,9 @@ REMOTE_COMFY_CONFIG = Path(r"D:\LocalAI\agent-workspace\flux\remote_config.json"
 REMOTE_COMFY_DEFAULT_URL = "https://jaspers-pc.tail56c836.ts.net"
 VIEW_NAMES = ["front", "front_right", "right", "back", "left", "front_left"]
 NEGATIVE = "watermark, text, ugly, deformed, noisy, blurry, low contrast, cropped, multiple objects, shadow, background clutter"
-SDXL_DEFAULT_NEGATIVE = "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry"
+SDXL_DEFAULT_NEGATIVE = "lowres, bad anatomy, bad hands, mutated hands, poorly drawn hands, extra fingers, too many fingers, six fingers, fused fingers, missing fingers, polydactyly, malformed limbs, text, error, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry"
+SDXL_HAND_POSITIVE = "masterpiece, best quality, anatomically correct hand, five fingers, four fingers and one thumb, natural hand pose, well-drawn hands, clean finger proportions, detailed knuckles, sharp focus"
+SDXL_HAND_NEGATIVE = "extra fingers, too many fingers, six fingers, seven fingers, fused fingers, mutated hands, malformed hands, poorly drawn hands, bad hands, missing fingers, polydactyly, deformed fingers, extra digits, twisted fingers, merged fingers, lowres, blurry, worst quality, low quality"
 
 _FLUX_HIST_LOCK = threading.Lock()
 _REMOTE_LOCK = threading.Lock()
@@ -1250,11 +1252,13 @@ def _attach_facedetailer(
         applied.append("person")
 
     # 3. Face & Hands BBox + SAM Passes (FaceDetailer)
+    # Hands get dedicated hand-anatomy conditioning, NO noise injection hook, wider crop context (3.2x for wrist/forearm),
+    # higher guide_size (640), 24 steps, and denoise=0.48 so extra fingers are actually removed instead of sharpened.
     passes = []
     if m in ("face", "face+hands", "person+face", "both", "all", "person+face+hands", "auto") and face_det:
-        passes.append(("face", face_det, float(denoise) if denoise else 0.40, 2.8, 0.45))
+        passes.append(("face", face_det, float(denoise) if denoise else 0.40, 2.8, 0.45, 512.0, 18, 10, 0, 8))
     if m in ("hands", "hand", "face+hands", "both", "all", "person+face+hands") and hand_det:
-        passes.append(("hands", hand_det, float(denoise) if denoise else 0.38, 2.5, 0.42))
+        passes.append(("hands", hand_det, float(denoise) if denoise else 0.48, 3.2, 0.40, 640.0, 24, 16, 6, 12))
     if not passes:
         return cur_img, applied
 
@@ -1263,27 +1267,35 @@ def _attach_facedetailer(
         wf["ad_sam"] = {"class_type": "SAMLoader", "inputs": {"model_name": sam_file, "device_mode": "AUTO"}}
         sam_ref = ["ad_sam", 0]
 
-    for idx, (tag, det_name, dn, crop_fac, thr) in enumerate(passes):
+    hand_pos_ref, hand_neg_ref = pos_ref, neg_ref
+    if any(p[0] == "hands" for p in passes):
+        wf["ad_hand_pos"] = {"class_type": "CLIPTextEncode", "inputs": {"text": SDXL_HAND_POSITIVE, "clip": clip_ref}}
+        wf["ad_hand_neg"] = {"class_type": "CLIPTextEncode", "inputs": {"text": SDXL_HAND_NEGATIVE, "clip": clip_ref}}
+        hand_pos_ref, hand_neg_ref = ["ad_hand_pos", 0], ["ad_hand_neg", 0]
+
+    for idx, (tag, det_name, dn, crop_fac, thr, gsize, nsteps, bdil, sdil, fth) in enumerate(passes):
+        is_hand = (tag == "hands")
         dnode = f"ad_det_{idx}"
         fnode = f"ad_fd_{idx}"
         wf[dnode] = {"class_type": "UltralyticsDetectorProvider", "inputs": {"model_name": det_name}}
         fd_inp = {
             "image": cur_img, "model": model_ref, "clip": clip_ref, "vae": vae_ref,
-            "guide_size": 512.0, "guide_size_for": True, "max_size": 1024.0,
-            "seed": int(seed) + 10 + idx, "steps": 18, "cfg": eff_cfg,
+            "guide_size": gsize, "guide_size_for": True, "max_size": 1024.0,
+            "seed": int(seed) + 10 + idx, "steps": nsteps, "cfg": eff_cfg,
             "sampler_name": sampler_name, "scheduler": scheduler_name,
-            "positive": pos_ref, "negative": neg_ref,
-            "denoise": dn, "feather": 8, "noise_mask": True, "force_inpaint": True,
-            "bbox_threshold": thr, "bbox_dilation": 10, "bbox_crop_factor": crop_fac,
+            "positive": (hand_pos_ref if is_hand else pos_ref),
+            "negative": (hand_neg_ref if is_hand else neg_ref),
+            "denoise": dn, "feather": fth, "noise_mask": True, "force_inpaint": True,
+            "bbox_threshold": thr, "bbox_dilation": bdil, "bbox_crop_factor": crop_fac,
             "sam_detection_hint": "center-1" if sam_ref else "none",
-            "sam_dilation": 0, "sam_threshold": 0.93, "sam_bbox_expansion": 0,
+            "sam_dilation": sdil, "sam_threshold": 0.93, "sam_bbox_expansion": (6 if is_hand else 0),
             "sam_mask_hint_threshold": 0.7, "sam_mask_hint_use_negative": "False",
-            "drop_size": 10, "bbox_detector": [dnode, 0], "wildcard": wc, "cycle": 1,
+            "drop_size": 10, "bbox_detector": [dnode, 0], "wildcard": ("" if is_hand else wc), "cycle": 1,
             "noise_mask_feather": 20,
         }
         if sam_ref:
             fd_inp["sam_model_opt"] = sam_ref
-        if hook_ref:
+        if hook_ref and (not is_hand):
             fd_inp["detailer_hook"] = hook_ref
         wf[fnode] = {"class_type": "FaceDetailer", "inputs": fd_inp}
         cur_img = [fnode, 0]
@@ -1415,9 +1427,9 @@ def direct_remote_sdxl_prompt(
         "You are the Full-Toolset ComfyUI Creative Director for an RTX 5070 Ti running Illustrious / NoobAI / SDXL.\n"
         "Translate the user's request (and any relevant prior chat context) into an optimal ComfyUI pipeline plan:\n"
         "1) `caption`: crisp Illustrious/SDXL positive prompt combining quality tags + concrete visual descriptors.\n"
-        "2) `negative`: tailored negative prompt.\n"
+        "2) `negative`: tailored negative prompt (always include hand anatomy guards like 'extra fingers, too many fingers, six fingers, fused fingers, mutated hands' whenever people/hands appear).\n"
         "3) `checkpoint`: exact filename from AVAILABLE CHECKPOINTS (Anime\\ for anime, 2.5D\\ for painterly/2.5D/3DCG, Realism\\ for photographic, Toon\\ for cartoon).\n"
-        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (0.45..0.95) ONLY when clearly helpful.\n"
+        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (0.45..0.95) ONLY when clearly helpful (for complex character poses/hands on Illustrious, `Lora\\Quality Modifiers\\illustriousXLv01_stabilizer_v1.198.safetensors:0.55` helps keep 5-finger anatomy clean!).\n"
         "5) Full ComfyUI node controls:\n"
         "   - `sampler`: one of euler_ancestral (anime/expressive), dpmpp_2m_sde (detailed/realistic), dpmpp_2m (clean/fast), dpmpp_sde, euler, heun, uni_pc\n"
         "   - `scheduler`: one of normal, karras (best with dpmpp), sgm_uniform, simple, beta, exponential\n"

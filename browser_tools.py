@@ -382,11 +382,30 @@ _EXTRACT_JS = r"""
     links.push({ text: label, url: href });
   }
 
+  // Collect up to 10 visible informative http(s) images (for visual reference inspection)
+  const images = [];
+  const seenImg = new Set();
+  for (const im of (root || document).querySelectorAll('img[src], img[data-src]')) {
+    if (images.length >= 10) break;
+    if (isHidden(im)) continue;
+    let src = im.currentSrc || im.src || im.getAttribute('data-src') || '';
+    try { src = new URL(src, location.href).href; } catch (e) {}
+    if (!/^https?:\/\//i.test(src) || /\.(?:svg|ico)(?:$|\?)/i.test(src)) continue;
+    if (seenImg.has(src)) continue;
+    const nw = im.naturalWidth || im.width || 0;
+    const nh = im.naturalHeight || im.height || 0;
+    if ((nw && nw < 160) || (nh && nh < 120)) continue;
+    seenImg.add(src);
+    const alt = (im.alt || im.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    images.push({ alt, url: src, w: nw, h: nh });
+  }
+
   return {
     title: document.title || '',
     url: location.href || '',
     text,
     links,
+    images,
     hasCaptchaDom,
   };
 })
@@ -620,8 +639,22 @@ async def browse_page(
         if link_lines:
             link_block = "\n\n--- Links on page ---\n" + "\n".join(link_lines)
 
-    shot_note = f"\n\n[Saved screenshot: {res['screenshot']} (use view_image to inspect)]" if res.get("screenshot") else ""
-    return _untrusted(final_url + " (headless browser)", warn + head + text[:max_chars] + more + link_block + shot_note)
+    images = val.get("images") or []
+    img_block = ""
+    if images:
+        img_lines = []
+        for im in images[:8]:
+            iu = _clean(str(im.get("url") or ""))[:340]
+            ia = _clean(str(im.get("alt") or "image"))[:90]
+            iw, ih = int(im.get("w") or 0), int(im.get("h") or 0)
+            dim = f" ({iw}x{ih})" if (iw and ih) else ""
+            if iu:
+                img_lines.append(f"- {ia}{dim}: {iu}")
+        if img_lines:
+            img_block = "\n\n--- Images on page (use inspect_web_image on a URL to view it) ---\n" + "\n".join(img_lines)
+
+    shot_note = f"\n\n[WEB_IMAGE:{res['screenshot']}]" if res.get("screenshot") else ""
+    return _untrusted(final_url + " (headless browser)", warn + head + text[:max_chars] + more + link_block + img_block) + shot_note
 
 
 # --- Public Tool 2: browser_search ----------------------------------------------------------------
@@ -851,11 +884,225 @@ async def browser_search(query: str, count: int = 8, engine: str = "auto") -> st
     return f"Search failed: browser search found no results ({'; '.join(errors[:4])})."
 
 
+_BING_IMAGES_JS = r"""
+((limit) => {
+  const out = [];
+  const seen = new Set();
+  for (const a of document.querySelectorAll('a.iusc')) {
+    if (out.length >= limit) break;
+    let m = null;
+    try { m = JSON.parse(a.getAttribute('m') || '{}'); } catch (e) {}
+    const imgUrl = (m && (m.murl || m.turl)) || '';
+    if (!/^https?:\/\//i.test(imgUrl) || seen.has(imgUrl)) continue;
+    seen.add(imgUrl);
+    const title = (m && (m.t || m.desc)) || a.getAttribute('aria-label') || '';
+    const pageUrl = (m && m.purl) || '';
+    const imgEl = a.querySelector('img');
+    const w = (imgEl && imgEl.naturalWidth) || 0;
+    const h = (imgEl && imgEl.naturalHeight) || 0;
+    out.push({
+      title: String(title).replace(/\s+/g, ' ').trim(),
+      image_url: imgUrl,
+      source_url: pageUrl,
+      w, h,
+    });
+  }
+  if (!out.length) {
+    for (const im of document.querySelectorAll('img.mimg, .img_cont img')) {
+      if (out.length >= limit) break;
+      const src = im.currentSrc || im.src || '';
+      if (!/^https?:\/\//i.test(src) || seen.has(src)) continue;
+      seen.add(src);
+      out.push({
+        title: (im.alt || '').replace(/\s+/g, ' ').trim(),
+        image_url: src,
+        source_url: '',
+        w: im.naturalWidth || 0,
+        h: im.naturalHeight || 0,
+      });
+    }
+  }
+  return {
+    title: document.title || '',
+    url: location.href || '',
+    text: (document.body ? document.body.innerText : '').slice(0, 1200),
+    hasCaptchaDom: Boolean(document.querySelector('#b_captcha, iframe[src*="captcha"], .cf-turnstile')),
+    results: out,
+  };
+})
+"""
+
+
+async def _wikimedia_image_search(query: str, count: int) -> list[dict]:
+    """Public Wikimedia Commons image search fallback (no API key, reliable high-res photos)."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=12,
+            headers={"User-Agent": "LMRunner/2.0 (https://github.com/JaspyLee/LM-Runner) httpx/0.28"},
+        ) as client:
+            r = await client.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrnamespace": 6,
+                    "gsrsearch": query,
+                    "gsrlimit": min(count * 2, 14),
+                    "prop": "imageinfo",
+                    "iiprop": "url|size|mime",
+                    "iiurlwidth": 1024,
+                    "format": "json",
+                },
+            )
+            if r.status_code != 200:
+                return []
+            pages = ((r.json().get("query") or {}).get("pages") or {}).values()
+            out = []
+            for pg in pages:
+                ii = (pg.get("imageinfo") or [{}])[0]
+                mime = str(ii.get("mime") or "").lower()
+                if not mime.startswith("image/") or "svg" in mime or "tiff" in mime:
+                    continue
+                img_u = ii.get("thumburl") or ii.get("url") or ""
+                if not img_u:
+                    continue
+                out.append({
+                    "title": str(pg.get("title") or "").replace("File:", "").strip(),
+                    "image_url": img_u,
+                    "source_url": ii.get("descriptionurl") or "",
+                    "w": int(ii.get("thumbwidth") or ii.get("width") or 0),
+                    "h": int(ii.get("thumbheight") or ii.get("height") or 0),
+                })
+                if len(out) >= count:
+                    break
+            return out
+    except Exception:
+        return []
+
+
+async def search_web_images(query: str, count: int = 6) -> str:
+    """Search for online reference images via headless Chromium (Bing Images + Wikimedia Commons fallback).
+    Returns numbered image URLs you can visually inspect with inspect_web_image(url)."""
+    q = str(query or "").strip()
+    if not q:
+        return "Image search failed: provide a non-empty query."
+    count = max(1, min(int(count or 6), 12))
+    encoded = urllib.parse.quote_plus(q)
+    url = f"https://www.bing.com/images/search?q={encoded}&form=HDRSC3&first=1&setlang=en-US&cc=US"
+
+    items = []
+    source_lbl = "Bing Images"
+    res = await _cdp_open_and_eval(url, wait_ms=1600, eval_js=f"({_BING_IMAGES_JS})({count})", timeout_s=20.0, screenshot=False)
+    if res.get("ok"):
+        val = res.get("value") or {}
+        items = val.get("results") or []
+
+    if not items:
+        items = await _wikimedia_image_search(q, count)
+        source_lbl = "Wikimedia Commons"
+
+    if not items:
+        return f"Image search found no results for: {q}"
+
+    lines = []
+    for i, it in enumerate(items[:count], 1):
+        t = _clean(str(it.get("title") or "Untitled"))[:140]
+        iu = _clean(str(it.get("image_url") or ""))[:380]
+        su = _clean(str(it.get("source_url") or ""))[:260]
+        dim = f" ({it.get('w')}x{it.get('h')})" if (it.get("w") and it.get("h")) else ""
+        lines.append(f"{i}. {t}{dim}\n   image_url: {iu}" + (f"\n   source: {su}" if su else ""))
+    lines.append("\nTip: call inspect_web_image(url) on 1-3 image_url links above to actually view them.")
+    return _untrusted(f"web image search ({source_lbl})", "\n".join(lines))
+
+
+async def inspect_web_image(url: str) -> str:
+    """Download a public http(s) image safely (SSRF-checked on every redirect, max 12 MB), normalize to <=1024px JPEG,
+    save inside workspace/browser/, and return IMAGE_ATTACHMENT:<rel> so the vision model can visually inspect it."""
+    import io
+    import httpx
+    from PIL import Image
+
+    cur_url = str(url or "").strip()
+    ok, err = await asyncio.to_thread(_validate_url, cur_url)
+    if not ok:
+        return f"Image inspect refused: {err}"
+
+    MAX_BYTES = 12 * 1024 * 1024
+    raw = bytearray()
+    try:
+        async with httpx.AsyncClient(
+            timeout=18.0,
+            follow_redirects=False,
+            headers={
+                "User-Agent": DESKTOP_UA,
+                "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            },
+        ) as client:
+            for _ in range(6):
+                async with client.stream("GET", cur_url) as r:
+                    if r.status_code in (301, 302, 303, 307, 308):
+                        loc = r.headers.get("location") or ""
+                        if not loc:
+                            return "Image inspect failed: empty redirect."
+                        cur_url = urllib.parse.urljoin(cur_url, loc)
+                        ok2, err2 = await asyncio.to_thread(_validate_url, cur_url)
+                        if not ok2:
+                            return f"Image inspect refused on redirect: {err2}"
+                        continue
+                    if r.status_code >= 400:
+                        return f"Image inspect failed: HTTP {r.status_code} for {cur_url}"
+                    ctype = (r.headers.get("content-type") or "").lower()
+                    if "text/html" in ctype or "application/xhtml" in ctype:
+                        return f"Image inspect failed: URL returned HTML instead of an image ({cur_url}). Pass a direct image_url."
+                    async for chunk in r.aiter_bytes(65536):
+                        raw.extend(chunk)
+                        if len(raw) > MAX_BYTES:
+                            return "Image inspect failed: image exceeds 12 MB limit."
+                    break
+            else:
+                return "Image inspect failed: too many redirects."
+    except Exception as e:
+        return f"Image inspect failed: {type(e).__name__}: {str(e)[:180]}"
+
+    if not raw:
+        return "Image inspect failed: empty response."
+    try:
+        im = Image.open(io.BytesIO(bytes(raw)))
+        im.load()
+        w0, h0 = im.size
+        if im.mode not in ("RGB", "L"):
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            if im.mode in ("RGBA", "LA") or ("transparency" in im.info):
+                im_rgba = im.convert("RGBA")
+                bg.paste(im_rgba, mask=im_rgba.split()[-1])
+                im = bg
+            else:
+                im = im.convert("RGB")
+        elif im.mode == "L":
+            im = im.convert("RGB")
+        im.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        out_dir = WORKSPACE / "browser"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"webimg_{int(time.time() * 1000)}_{os.getpid() & 0xffff}.jpg"
+        out_p = out_dir / fname
+        im.save(out_p, format="JPEG", quality=86)
+        rel = f"browser/{fname}"
+        return f"IMAGE_ATTACHMENT:{rel}"
+    except Exception as e:
+        return f"Image inspect failed: could not decode image ({type(e).__name__}: {str(e)[:140]})."
+
+
 TOOLS = {
     "browser_search": browser_search,
     "browse_page": browse_page,
+    "search_web_images": search_web_images,
+    "inspect_web_image": inspect_web_image,
 }
 ALLOWED = {
     "browser_search": {"query", "count", "engine"},
     "browse_page": {"url", "max_chars", "wait_ms", "selector", "screenshot"},
+    "search_web_images": {"query", "count"},
+    "inspect_web_image": {"url"},
 }

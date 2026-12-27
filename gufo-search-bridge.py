@@ -1532,6 +1532,7 @@ class Handler(BaseHTTPRequestHandler):
                 chat_id = str(req.get("chat_id") or "").strip()
                 chat_title = str(req.get("chat_title") or "").strip()[:80]
                 chat_context = req.get("chat_context") if isinstance(req.get("chat_context"), list) else None
+                research_brief = str(req.get("research_brief") or "").strip()[:5000]
                 ref_rels = [str(x).strip() for x in (req.get("ref_rels") or []) if str(x).strip()]
                 for raw_ref in (req.get("images") or [])[:10]:
                     s = str(raw_ref or "").strip()
@@ -1562,7 +1563,7 @@ class Handler(BaseHTTPRequestHandler):
                     model_family=model_family, upsample=upsample, job_id=job_id,
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
-                    checkpoint=checkpoint, adetailer=adetailer, vae=vae,
+                    checkpoint=checkpoint, adetailer=adetailer, vae=vae, research_brief=research_brief,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None

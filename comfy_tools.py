@@ -926,6 +926,7 @@ def upsample_flux3_prompt(
     chat_context=None,
     ref_rels=None,
     use_cross_chat=False,
+    research_brief="",
     llm_base="http://127.0.0.1:8080/v1",
 ):
     """Single-pass Context-Aware LLM Director + Prompt Upsampler for FLUX 3 Image Klein using the already-loaded local LLM
@@ -971,6 +972,13 @@ def upsample_flux3_prompt(
 
     hist_block = flux_history_context_block(ref_rels=ref_rels, limit=5) if use_cross_chat else ""
     context_preamble = ""
+    rb = str(research_brief or "").strip()
+    if rb:
+        context_preamble += (
+            "CREATIVE & WEB RESEARCH BRIEF (generated right before this render via Thinking / Looped Thought / Web Search / Online Image Inspection — "
+            "treat these concrete visual details, colors, proportions, architecture, costumes, materials, lighting, and references as authoritative ground truth for your caption):\n"
+            + rb[:4500] + "\n\n"
+        )
     if ctx_lines:
         context_preamble += (
             "PRIOR CONVERSATION CONTEXT (consult this to resolve vague requests, pronouns like 'her/him/it/that', "
@@ -1108,7 +1116,7 @@ _FLUX_SAMPLERS = {"euler", "heun", "dpmpp_2m", "uni_pc"}
 _FLUX_SCHEDULERS = {"simple", "sgm_uniform", "beta", "normal"}
 
 
-def route_engine_director(prompt, refs=None, chat_context=None, llm_base="http://127.0.0.1:8080/v1"):
+def route_engine_director(prompt, refs=None, chat_context=None, research_brief="", llm_base="http://127.0.0.1:8080/v1"):
     """Auto-Router: picks the optimal image engine (remote_sdxl on 5070 Ti vs krea2 vs flux3)
     based on what hardware/models are live right now, reference count, quoted text, and style."""
     raw = str(prompt or "").strip()
@@ -1143,10 +1151,13 @@ def route_engine_director(prompt, refs=None, chat_context=None, llm_base="http:/
         + "\n".join(opts)
     )
     ctx_snip = ""
+    rb_snip = str(research_brief or "").strip()[:800]
+    if rb_snip:
+        ctx_snip += "Visual research brief: " + rb_snip + "\n"
     if isinstance(chat_context, list) and chat_context:
         last_u = [str(t.get("content") or "")[:200] for t in chat_context[-3:] if isinstance(t, dict)]
         if last_u:
-            ctx_snip = "Recent context: " + " | ".join(last_u) + "\n"
+            ctx_snip += "Recent context: " + " | ".join(last_u) + "\n"
     user_msg = f"{ctx_snip}Reference images attached: {n_refs}\nRequest: {raw}"
     for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
         try:
@@ -1387,6 +1398,7 @@ def direct_remote_sdxl_prompt(
     chat_context=None,
     ref_rels=None,
     use_cross_chat=False,
+    research_brief="",
     llm_base="http://127.0.0.1:8080/v1",
 ):
     """Full-Toolset LLM Director for the remote RTX 5070 Ti ComfyUI peer.
@@ -1457,6 +1469,13 @@ def direct_remote_sdxl_prompt(
     )
 
     parts = []
+    rb = str(research_brief or "").strip()
+    if rb:
+        parts.append(
+            "CREATIVE & WEB RESEARCH BRIEF (generated just now via Thinking / Looped Thought / Web Search / Online Image Inspection — "
+            "faithfully incorporate these verified visual details, proportions, outfits, architecture, materials, colors, lighting, and mood into `caption`, `checkpoint`, and `loras`):\n"
+            + rb[:4500]
+        )
     if ctx_lines:
         parts.append("PRIOR CONVERSATION CONTEXT:\n" + "\n".join(ctx_lines))
     if hist_block:
@@ -1690,6 +1709,7 @@ def flux_generate(
     checkpoint="",
     adetailer="",
     vae="",
+    research_brief="",
 ):
     """Run FLUX 3 Image Klein (default), Krea 2 Turbo (12B), FLUX.2 Klein, or Remote RTX 5070 Ti Illustrious/SDXL
     (with its 300+ LoRA catalog & 32 checkpoints, auto-falling back to local FLUX 3 if offline) via ComfyUI API.
@@ -1703,7 +1723,7 @@ def flux_generate(
         all_refs_preview = ([image] if image else []) + [im for im in (images or []) if im]
         if job_id:
             flux_job_update(job_id, stage="upsampling", label="LLM Director choosing best GPU & engine…", pct=2)
-        picked_fam, route_reason = route_engine_director(prompt, refs=all_refs_preview, chat_context=chat_context)
+        picked_fam, route_reason = route_engine_director(prompt, refs=all_refs_preview, chat_context=chat_context, research_brief=research_brief)
         req_fam = picked_fam
         model_family = picked_fam
         route_note = f"Auto → {picked_fam} ({route_reason})"
@@ -1778,6 +1798,7 @@ def flux_generate(
                     user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(), user_vae=locked_vae,
                     user_upscaler=str(upscaler or "").strip(), user_post_pass=user_post_pass,
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
+                    research_brief=research_brief,
                 )
                 director_tweaks = tw or {}
                 if (not user_locked_ckpt) and director_tweaks.get("checkpoint"):
@@ -2163,6 +2184,7 @@ def flux_generate(
             prompt, width=w, height=h, refs=refs or None,
             user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None or is_krea2),
             fast=(fast_mode if is_flux3 else None), chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
+            research_brief=research_brief,
         )
         director_tweaks = tw or {}
         if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):

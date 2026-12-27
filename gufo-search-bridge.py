@@ -1517,6 +1517,7 @@ class Handler(BaseHTTPRequestHandler):
                 upscaler = str(req.get("upscaler") or "").strip()
                 model_family = str(req.get("model_family") or "").strip().lower() or None
                 checkpoint = str(req.get("checkpoint") or "").strip()
+                adetailer = str(req.get("adetailer") or "").strip().lower()
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
@@ -1560,7 +1561,7 @@ class Handler(BaseHTTPRequestHandler):
                     model_family=model_family, upsample=upsample, job_id=job_id,
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
-                    checkpoint=checkpoint,
+                    checkpoint=checkpoint, adetailer=adetailer,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None
@@ -1635,6 +1636,89 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "dedicated_gb": gpu_dedicated_gb()})
             except Exception as e:
                 return self._send(500, {"ok": False, "error": str(e)})
+        if self.path == "/flux/impact-upscale":
+            try:
+                import time, urllib.parse, comfy_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 200000 else b"{}")
+                rel_in = str(req.get("path") or req.get("rel") or "").strip()
+                if not rel_in:
+                    return self._send(400, {"ok": False, "error": "Provide workspace image path"})
+                src = _ws_path(rel_in)
+                if not src.is_file():
+                    return self._send(404, {"ok": False, "error": f"Image not found: {rel_in}"})
+                scale = float(req.get("scale") or 2.0)
+                iterations = int(req.get("iterations") or 2)
+                prompt = str(req.get("prompt") or "")
+                checkpoint = str(req.get("checkpoint") or "").strip()
+                upscaler = str(req.get("upscaler") or "").strip()
+                denoise = float(req.get("denoise") or 0.34)
+                chat_id = str(req.get("chat_id") or "").strip()
+                job_id = str(req.get("job_id") or "").strip() or f"iu_{int(time.time()*1000)}"
+                comfy_tools.flux_job_init(job_id, variant=f"5070 Ti · Impact {scale:g}×", prompt=prompt, chat_id=chat_id)
+                stamp = int(time.time() * 1000)
+                out = _ws_path(f"flux/{src.stem}_imp{int(scale)}x_{stamp % 10000}.png")
+                saved, secs, meta = comfy_tools.remote_impact_upscale(
+                    src, out, scale=scale, iterations=iterations, prompt=prompt,
+                    checkpoint=checkpoint, upscaler=upscaler, denoise=denoise, job_id=job_id,
+                )
+                rel = saved.relative_to(_ws_path(".")).as_posix()
+                res_payload = {
+                    "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel,
+                    "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                    "prompt": prompt, **meta,
+                }
+                comfy_tools.flux_job_finish(job_id, res_payload)
+                return self._send(200, res_payload)
+            except Exception as e:
+                try:
+                    if "job_id" in locals() and job_id:
+                        comfy_tools.flux_job_update(job_id, stage="error", done=True, error=f"{type(e).__name__}: {e}")
+                except Exception:
+                    pass
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/detail":
+            try:
+                import time, urllib.parse, comfy_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 200000 else b"{}")
+                rel_in = str(req.get("path") or req.get("rel") or "").strip()
+                if not rel_in:
+                    return self._send(400, {"ok": False, "error": "Provide workspace image path"})
+                src = _ws_path(rel_in)
+                if not src.is_file():
+                    return self._send(404, {"ok": False, "error": f"Image not found: {rel_in}"})
+                mode = str(req.get("mode") or "face+hands").strip().lower()
+                prompt = str(req.get("prompt") or "")
+                negative = str(req.get("negative") or "")
+                checkpoint = str(req.get("checkpoint") or "").strip()
+                lora = str(req.get("lora") or "").strip()
+                denoise = req.get("denoise")
+                denoise = float(denoise) if denoise not in (None, "", 0) else None
+                chat_id = str(req.get("chat_id") or "").strip()
+                job_id = str(req.get("job_id") or "").strip() or f"ad_{int(time.time()*1000)}"
+                comfy_tools.flux_job_init(job_id, variant=f"5070 Ti · ADetailer ({mode})", prompt=prompt, chat_id=chat_id)
+                stamp = int(time.time() * 1000)
+                out = _ws_path(f"flux/{src.stem}_ad_{stamp % 10000}.png")
+                saved, secs, meta = comfy_tools.remote_adetailer(
+                    src, out, mode=mode, prompt=prompt, negative=negative,
+                    checkpoint=checkpoint, lora=lora, denoise=denoise, job_id=job_id,
+                )
+                rel = saved.relative_to(_ws_path(".")).as_posix()
+                res_payload = {
+                    "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel,
+                    "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                    "prompt": prompt, **meta,
+                }
+                comfy_tools.flux_job_finish(job_id, res_payload)
+                return self._send(200, res_payload)
+            except Exception as e:
+                try:
+                    if "job_id" in locals() and job_id:
+                        comfy_tools.flux_job_update(job_id, stage="error", done=True, error=f"{type(e).__name__}: {e}")
+                except Exception:
+                    pass
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/flux/upscale":
             try:
                 import time, urllib.parse, comfy_tools, creative_tools

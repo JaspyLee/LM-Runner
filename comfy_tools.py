@@ -117,6 +117,9 @@ def remote_comfy_status(force=False, timeout=2.5):
         "lora_categories": {},
         "controlnets": [],
         "upscalers": [],
+        "detectors": [],
+        "sam_models": [],
+        "has_facedetailer": False,
         "checked_at": int(now),
     }
     if not cfg["enabled"] or not url:
@@ -152,12 +155,21 @@ def remote_comfy_status(force=False, timeout=2.5):
             ("LoraLoader", "lora_name", "loras"),
             ("ControlNetLoader", "control_net_name", "controlnets"),
             ("UpscaleModelLoader", "model_name", "upscalers"),
+            ("UltralyticsDetectorProvider", "model_name", "detectors"),
+            ("SAMLoader", "model_name", "sam_models"),
         ):
             try:
                 oi = json.load(urllib.request.urlopen(f"{url}/object_info/{node_cls}", timeout=max(timeout, 4.0)))
                 res[key] = _extract_combo_options(oi.get(node_cls) or {}, field)
             except Exception:
                 pass
+        res["has_facedetailer"] = bool(res["detectors"])
+        if res["has_facedetailer"]:
+            try:
+                fd_oi = json.load(urllib.request.urlopen(f"{url}/object_info/FaceDetailer", timeout=max(timeout, 4.0)))
+                res["has_facedetailer"] = "FaceDetailer" in fd_oi
+            except Exception:
+                res["has_facedetailer"] = False
         cats = {}
         for l in res["loras"]:
             parts = l.replace("/", "\\").split("\\")
@@ -309,6 +321,14 @@ _NODE_STAGE_LABELS = {
     "ControlNetLoader": ("loading", "Loading ControlNet / T2I-Adapter…"),
     "Canny": ("encoding", "Extracting Canny edges…"),
     "ControlNetApplyAdvanced": ("encoding", "Applying ControlNet guidance…"),
+    "UltralyticsDetectorProvider": ("loading", "Loading ADetailer YOLO detector…"),
+    "SAMLoader": ("loading", "Loading SAM mask model…"),
+    "FaceDetailer": ("sampling", "Running ADetailer (Face/Hands)…"),
+    "SegmDetectorSEGS": ("encoding", "Segmenting subject (YOLO-Seg)…"),
+    "DetailerForEach": ("sampling", "Running Impact DetailerForEach…"),
+    "ImpactMakeTileSEGS": ("encoding", "Building Impact tile grid…"),
+    "RegionalSampler": ("sampling", "Running Impact Regional Sampler…"),
+    "IterativeImageUpscale": ("upscaling", "Running Impact Iterative Upscale…"),
     "LoadImage": ("encoding", "Loading reference image…"),
     "ImageScaleToTotalPixels": ("encoding", "Scaling reference image…"),
     "VAEEncode": ("encoding", "Encoding reference latent…"),
@@ -1151,6 +1171,188 @@ def route_engine_director(prompt, refs=None, chat_context=None, llm_base="http:/
     return ("remote_sdxl" if rem_ok else "flux3"), "default route"
 
 
+def _attach_facedetailer(
+    wf, img_ref, model_ref, clip_ref, vae_ref, pos_ref, neg_ref,
+    mode, detectors, sam_models, seed, cfg=5.5, sampler_name="euler_ancestral", scheduler_name="normal",
+    denoise=None, noise_hook=False, detail_prompt="",
+):
+    """Attach ComfyUI-Impact-Pack detailer pipeline onto `img_ref`:
+      - 'person' / 'all': SegmDetectorSEGS (person_yolov8m-seg.pt) -> DetailerForEach
+      - 'face' / 'face+hands' / 'all': FaceDetailer (face_yolov8m.pt + SAM)
+      - 'hands' / 'face+hands' / 'all': FaceDetailer (hand_yolov8s.pt + SAM)
+      - 'tile': ImpactMakeTileSEGS -> DetailerForEach (micro-detail tile pass)
+    Optionally attaches NoiseInjectionDetailerHookProvider. Returns (new_img_ref, list_of_applied_tags)."""
+    m = str(mode or "").strip().lower()
+    if not m or m in ("none", "off", "false", "0"):
+        return img_ref, []
+    dets = list(detectors or [])
+    sams = list(sam_models or [])
+    face_det = next((d for d in dets if "face" in d.lower() and d.lower().startswith("bbox/")), None) or next((d for d in dets if "face" in d.lower()), None)
+    hand_det = next((d for d in dets if "hand" in d.lower() and d.lower().startswith("bbox/")), None) or next((d for d in dets if "hand" in d.lower()), None)
+    person_det = next((d for d in dets if "person" in d.lower() and "seg" in d.lower()), None)
+    sam_file = sams[0] if sams else None
+
+    hook_ref = None
+    if noise_hook:
+        wf["ad_nhook"] = {"class_type": "NoiseInjectionDetailerHookProvider", "inputs": {
+            "schedule_for_cycle": "from_start", "source": "CPU", "seed": int(seed) + 77,
+            "start_strength": 1.4, "end_strength": 0.6,
+        }}
+        hook_ref = ["ad_nhook", 0]
+
+    cur_img = img_ref
+    applied = []
+    eff_cfg = round(max(4.0, min(6.5, float(cfg or 5.5))), 2)
+    wc = str(detail_prompt or "").strip()
+
+    # 1. Tile Detailer (ImpactMakeTileSEGS -> DetailerForEach)
+    if m == "tile":
+        wf["ad_tiles"] = {"class_type": "ImpactMakeTileSEGS", "inputs": {
+            "images": cur_img, "bbox_size": 512, "crop_factor": 1.6, "min_overlap": 48,
+            "filter_segs_dilation": 16, "mask_irregularity": 0.0, "irregular_mask_mode": "Reuse fast",
+        }}
+        dfe_inp = {
+            "image": cur_img, "segs": ["ad_tiles", 0], "model": model_ref, "clip": clip_ref, "vae": vae_ref,
+            "guide_size": 640.0, "guide_size_for": True, "max_size": 1024.0,
+            "seed": int(seed) + 5, "steps": 14, "cfg": eff_cfg,
+            "sampler_name": sampler_name, "scheduler": scheduler_name,
+            "positive": pos_ref, "negative": neg_ref,
+            "denoise": float(denoise) if denoise else 0.28, "feather": 24,
+            "noise_mask": True, "force_inpaint": True, "wildcard": wc, "cycle": 1,
+            "noise_mask_feather": 24,
+        }
+        if hook_ref:
+            dfe_inp["detailer_hook"] = hook_ref
+        wf["ad_tile_dfe"] = {"class_type": "DetailerForEach", "inputs": dfe_inp}
+        return ["ad_tile_dfe", 0], ["tile"]
+
+    # 2. Person Segmentation Pass (SegmDetectorSEGS -> DetailerForEach)
+    if m in ("person", "person+face", "all", "person+face+hands") and person_det:
+        wf["ad_pdet"] = {"class_type": "UltralyticsDetectorProvider", "inputs": {"model_name": person_det}}
+        wf["ad_psegs"] = {"class_type": "SegmDetectorSEGS", "inputs": {
+            "segm_detector": ["ad_pdet", 1], "image": cur_img,
+            "threshold": 0.45, "dilation": 10, "crop_factor": 1.8, "drop_size": 24, "labels": "all",
+        }}
+        pdfe_inp = {
+            "image": cur_img, "segs": ["ad_psegs", 0], "model": model_ref, "clip": clip_ref, "vae": vae_ref,
+            "guide_size": 640.0, "guide_size_for": True, "max_size": 1024.0,
+            "seed": int(seed) + 7, "steps": 16, "cfg": eff_cfg,
+            "sampler_name": sampler_name, "scheduler": scheduler_name,
+            "positive": pos_ref, "negative": neg_ref,
+            "denoise": float(denoise) if denoise else 0.34, "feather": 12,
+            "noise_mask": True, "force_inpaint": True, "wildcard": wc, "cycle": 1,
+            "noise_mask_feather": 20,
+        }
+        if hook_ref:
+            pdfe_inp["detailer_hook"] = hook_ref
+        wf["ad_pdfe"] = {"class_type": "DetailerForEach", "inputs": pdfe_inp}
+        cur_img = ["ad_pdfe", 0]
+        applied.append("person")
+
+    # 3. Face & Hands BBox + SAM Passes (FaceDetailer)
+    passes = []
+    if m in ("face", "face+hands", "person+face", "both", "all", "person+face+hands", "auto") and face_det:
+        passes.append(("face", face_det, float(denoise) if denoise else 0.40, 2.8, 0.45))
+    if m in ("hands", "hand", "face+hands", "both", "all", "person+face+hands") and hand_det:
+        passes.append(("hands", hand_det, float(denoise) if denoise else 0.38, 2.5, 0.42))
+    if not passes:
+        return cur_img, applied
+
+    sam_ref = None
+    if sam_file:
+        wf["ad_sam"] = {"class_type": "SAMLoader", "inputs": {"model_name": sam_file, "device_mode": "AUTO"}}
+        sam_ref = ["ad_sam", 0]
+
+    for idx, (tag, det_name, dn, crop_fac, thr) in enumerate(passes):
+        dnode = f"ad_det_{idx}"
+        fnode = f"ad_fd_{idx}"
+        wf[dnode] = {"class_type": "UltralyticsDetectorProvider", "inputs": {"model_name": det_name}}
+        fd_inp = {
+            "image": cur_img, "model": model_ref, "clip": clip_ref, "vae": vae_ref,
+            "guide_size": 512.0, "guide_size_for": True, "max_size": 1024.0,
+            "seed": int(seed) + 10 + idx, "steps": 18, "cfg": eff_cfg,
+            "sampler_name": sampler_name, "scheduler": scheduler_name,
+            "positive": pos_ref, "negative": neg_ref,
+            "denoise": dn, "feather": 8, "noise_mask": True, "force_inpaint": True,
+            "bbox_threshold": thr, "bbox_dilation": 10, "bbox_crop_factor": crop_fac,
+            "sam_detection_hint": "center-1" if sam_ref else "none",
+            "sam_dilation": 0, "sam_threshold": 0.93, "sam_bbox_expansion": 0,
+            "sam_mask_hint_threshold": 0.7, "sam_mask_hint_use_negative": "False",
+            "drop_size": 10, "bbox_detector": [dnode, 0], "wildcard": wc, "cycle": 1,
+            "noise_mask_feather": 20,
+        }
+        if sam_ref:
+            fd_inp["sam_model_opt"] = sam_ref
+        if hook_ref:
+            fd_inp["detailer_hook"] = hook_ref
+        wf[fnode] = {"class_type": "FaceDetailer", "inputs": fd_inp}
+        cur_img = [fnode, 0]
+        applied.append(tag)
+    return cur_img, applied
+
+
+def _build_impact_regional_sampler(
+    wf, lat_ref, model_ref, clip_ref, vae_ref, pos_ref, neg_ref,
+    regions, w, h, seed, steps, cfg, sampler_name, scheduler_name, denoise=1.0,
+):
+    """Build Impact Pack RegionalSampler graph for multi-subject spatial separation (left/right/top/bottom/center).
+    Returns the output LATENT reference."""
+    region_boxes = {
+        "left": (0, 0, int(w * 0.54), h),
+        "right": (int(w * 0.46), 0, w - int(w * 0.46), h),
+        "top": (0, 0, w, int(h * 0.54)),
+        "bottom": (0, int(h * 0.46), w, h - int(h * 0.46)),
+        "center": (int(w * 0.2), int(h * 0.1), int(w * 0.6), int(h * 0.8)),
+        "left_third": (0, 0, int(w * 0.38), h),
+        "mid_third": (int(w * 0.31), 0, int(w * 0.38), h),
+        "right_third": (int(w * 0.62), 0, w - int(w * 0.62), h),
+    }
+    wf["reg_base_pipe"] = {"class_type": "ToBasicPipe", "inputs": {
+        "model": model_ref, "clip": clip_ref, "vae": vae_ref, "positive": pos_ref, "negative": neg_ref,
+    }}
+    wf["reg_base_samp"] = {"class_type": "KSamplerAdvancedProvider", "inputs": {
+        "cfg": cfg, "sampler_name": sampler_name, "scheduler": scheduler_name,
+        "sigma_factor": 1.0, "basic_pipe": ["reg_base_pipe", 0],
+    }}
+    rp_nodes = []
+    for idx, reg in enumerate(regions[:3]):
+        side = str(reg.get("side") or "").strip().lower()
+        r_prompt = str(reg.get("prompt") or "").strip()
+        if side not in region_boxes or len(r_prompt) < 6:
+            continue
+        rx, ry, rw, rh = region_boxes[side]
+        mnode, cnode, pnode, snode, rpnode = f"reg_m_{idx}", f"reg_c_{idx}", f"reg_p_{idx}", f"reg_s_{idx}", f"reg_rp_{idx}"
+        wf[mnode] = {"class_type": "MaskRectAreaAdvanced", "inputs": {
+            "x": rx, "y": ry, "width": rw, "height": rh,
+            "image_width": w, "image_height": h, "blur_radius": 16,
+        }}
+        wf[cnode] = {"class_type": "CLIPTextEncode", "inputs": {"text": r_prompt, "clip": clip_ref}}
+        wf[pnode] = {"class_type": "ToBasicPipe", "inputs": {
+            "model": model_ref, "clip": clip_ref, "vae": vae_ref, "positive": [cnode, 0], "negative": neg_ref,
+        }}
+        wf[snode] = {"class_type": "KSamplerAdvancedProvider", "inputs": {
+            "cfg": cfg, "sampler_name": sampler_name, "scheduler": scheduler_name,
+            "sigma_factor": 1.0, "basic_pipe": [pnode, 0],
+        }}
+        wf[rpnode] = {"class_type": "RegionalPrompt", "inputs": {
+            "mask": [mnode, 0], "advanced_sampler": [snode, 0],
+        }}
+        rp_nodes.append([rpnode, 0])
+    if len(rp_nodes) < 2:
+        return None
+    comb_in = {f"regional_prompts{i + 1}": rp_nodes[i] for i in range(len(rp_nodes))}
+    wf["reg_comb"] = {"class_type": "CombineRegionalPrompts", "inputs": comb_in}
+    wf["reg_sampler"] = {"class_type": "RegionalSampler", "inputs": {
+        "seed": seed, "seed_2nd": seed + 333, "seed_2nd_mode": "ignore",
+        "steps": steps, "base_only_steps": 3, "denoise": denoise,
+        "samples": lat_ref, "base_sampler": ["reg_base_samp", 0],
+        "regional_prompts": ["reg_comb", 0],
+        "overlap_factor": 16, "restore_latent": True,
+        "additional_mode": "ratio between", "additional_sampler": "AUTO", "additional_sigma_ratio": 0.3,
+    }}
+    return ["reg_sampler", 0]
+
+
 def direct_remote_sdxl_prompt(
     prompt,
     checkpoints,
@@ -1159,6 +1361,8 @@ def direct_remote_sdxl_prompt(
     upscalers=None,
     controlnets=None,
     has_ref=False,
+    has_facedetailer=False,
+    user_adetailer="",
     width=1024,
     height=1024,
     user_set_size=False,
@@ -1226,12 +1430,16 @@ def direct_remote_sdxl_prompt(
            + ("   - `controlnet`: \"none\" or \"canny\" (use \"canny\" to lock the reference image's exact outline/pose/architecture)\n"
               "   - `cn_strength`: float 0.45..0.85\n" if has_sdxl_canny else "")
            if has_ref else "")
+        + ("   - `adetailer`: one of \"none\", \"face\", \"face+hands\", \"person+face\", \"all\" (Impact Pack YOLO+SAM detailer on 5070 Ti: use \"face\" on portraits/characters, \"face+hands\" when gestures matter, \"person+face\" or \"all\" for full-body characters, \"none\" for landscapes/objects)\n"
+           "   - `noise_hook`: boolean (true adds Impact NoiseInjectionDetailerHook for natural micro-texture during ADetailer)\n"
+           "   - `regions`: OPTIONAL array of 2 objects `[{\"side\":\"left\",\"prompt\":\"...\"},{\"side\":\"right\",\"prompt\":\"...\"}]` (or top/bottom) ONLY when the user explicitly wants 2 distinct characters/subjects side-by-side so Impact RegionalSampler prevents color/outfit bleed; omit or empty array for single-subject scenes!\n" if (has_facedetailer and not user_adetailer) else "")
         + "   - `upscaler`: leave empty unless user requested upscale\n\n"
         "Return ONLY one compact JSON object (no markdown fences, no commentary) with keys:\n"
         "caption, negative, checkpoint, loras, aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
         + (" - MUST be \"keep\"" if user_set_size else "")
         + "), steps (24..36), cfg (4.5..7.5), sampler, scheduler, clip_skip, vae, pag_scale, rescale_cfg, freeu"
         + (", denoise, controlnet, cn_strength" if has_ref else "")
+        + (", adetailer, noise_hook, regions" if (has_facedetailer and not user_adetailer) else "")
         + ", note (very short 4-9 word rationale)."
     )
 
@@ -1360,6 +1568,19 @@ def direct_remote_sdxl_prompt(
                 uhit = up_lookup.get(uraw.lower()) or up_stem_lookup.get(Path(uraw).stem.lower())
                 if uhit:
                     tw["upscaler"] = uhit
+            if has_facedetailer and (not user_adetailer):
+                ad_v = str(obj.get("adetailer") or "").strip().lower()
+                if ad_v in ("none", "face", "hands", "face+hands", "person", "person+face", "all"):
+                    tw["adetailer"] = ad_v
+                if isinstance(obj.get("noise_hook"), bool) and obj["noise_hook"]:
+                    tw["noise_hook"] = True
+                if isinstance(obj.get("regions"), list) and len(obj["regions"]) >= 2:
+                    clean_regs = [
+                        {"side": str(r.get("side") or "").strip().lower(), "prompt": str(r.get("prompt") or "").strip()}
+                        for r in obj["regions"][:3] if isinstance(r, dict) and r.get("side") and r.get("prompt")
+                    ]
+                    if len(clean_regs) >= 2:
+                        tw["regions"] = clean_regs
             if obj.get("note"):
                 tw["note"] = str(obj["note"]).strip()[:90]
             return cap, neg, round(time.time() - t0, 2), mid, tw
@@ -1448,6 +1669,7 @@ def flux_generate(
     ref_rels=None,
     use_cross_chat=False,
     checkpoint="",
+    adetailer="",
 ):
     """Run FLUX 3 Image Klein (default), Krea 2 Turbo (12B), FLUX.2 Klein, or Remote RTX 5070 Ti Illustrious/SDXL
     (with its 300+ LoRA catalog & 32 checkpoints, auto-falling back to local FLUX 3 if offline) via ComfyUI API.
@@ -1494,12 +1716,18 @@ def flux_generate(
             rem_vaes = rem.get("vaes") or []
             rem_upscalers = rem.get("upscalers") or []
             rem_cns = rem.get("controlnets") or []
+            rem_dets = rem.get("detectors") or []
+            rem_sams = rem.get("sam_models") or []
+            rem_has_ad = bool(rem.get("has_facedetailer"))
             chosen_ckpt = ""
             if str(checkpoint or "").strip():
                 cq = str(checkpoint).strip().replace("/", "\\").lower()
                 chosen_ckpt = next((x for x in ckpts if x.replace("/", "\\").lower() == cq or Path(x).stem.lower() == Path(cq).stem.lower()), "")
             user_locked_ckpt = bool(chosen_ckpt)
             user_post_pass = bool(hires or int(upscale or 0) in (2, 4))
+            user_ad = str(adetailer or "").strip().lower()
+            if user_ad == "auto":
+                user_ad = ""
 
             do_dir = (True if upsample is None else bool(upsample))
             effective_prompt = str(prompt)
@@ -1512,10 +1740,10 @@ def flux_generate(
             if do_dir:
                 if job_id:
                     flux_job_update(job_id, variant=f"{gpu_lbl} · Illustrious", width=w, height=h, max_steps=st,
-                                    stage="upsampling", label=f"LLM Director planning full 5070 Ti pipeline ({len(rem_loras)} LoRAs, {len(rem_upscalers)} upscalers)…", pct=4)
+                                    stage="upsampling", label=f"LLM Director planning full 5070 Ti pipeline ({len(rem_loras)} LoRAs" + (", ADetailer" if rem_has_ad else "") + ")…", pct=4)
                 cap, neg, up_s, up_mid, tw = direct_remote_sdxl_prompt(
                     prompt, ckpts, rem_loras, vaes=rem_vaes, upscalers=rem_upscalers, controlnets=rem_cns,
-                    has_ref=bool(refs), width=w, height=h,
+                    has_ref=bool(refs), has_facedetailer=rem_has_ad, user_adetailer=user_ad, width=w, height=h,
                     user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
                     user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(),
                     user_upscaler=str(upscaler or "").strip(), user_post_pass=user_post_pass,
@@ -1570,6 +1798,9 @@ def flux_generate(
             cn_strength = float(director_tweaks.get("cn_strength") or 0.65)
             do_hires = bool(hires)
             do_upscale_only = (not do_hires) and int(upscale or 0) in (2, 4)
+            eff_adetailer = user_ad if user_ad else (director_tweaks.get("adetailer") or "none")
+            if not rem_has_ad:
+                eff_adetailer = "none"
             chosen_up = ""
             if do_hires or do_upscale_only:
                 if str(upscaler or "").strip() and str(upscaler).strip() in rem_upscalers:
@@ -1596,6 +1827,12 @@ def flux_generate(
                 tools_used.append(f"HiresFix({Path(chosen_up).stem[:18]})")
             elif do_upscale_only and chosen_up:
                 tools_used.append(f"Upscale {int(upscale)}×")
+            use_noise_hook = bool(director_tweaks.get("noise_hook"))
+            reg_list = list(director_tweaks.get("regions") or []) if (rem_has_ad and not refs) else []
+            if reg_list:
+                tools_used.append(f"Regional({len(reg_list)})")
+            if eff_adetailer not in ("", "none", "off"):
+                tools_used.append(f"ADetailer({eff_adetailer}{'+Noise' if use_noise_hook else ''})")
 
             dn_parts = []
             if route_note:
@@ -1668,14 +1905,32 @@ def flux_generate(
             else:
                 wf["6"] = {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}}
 
-            wf["11"] = {"class_type": "KSampler", "inputs": {
-                "model": model_ref, "positive": pos_ref, "negative": neg_ref, "latent_image": ["6", 0],
-                "seed": sd, "steps": st, "cfg": c, "sampler_name": sampler_name, "scheduler": scheduler_name, "denoise": denoise_v,
-            }}
-            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": vae_ref}}
+            reg_lat = None
+            if reg_list and len(reg_list) >= 2:
+                reg_lat = _build_impact_regional_sampler(
+                    wf, ["6", 0], model_ref, clip_ref, vae_ref, pos_ref, neg_ref,
+                    regions=reg_list, w=w, h=h, seed=sd, steps=st, cfg=c,
+                    sampler_name=sampler_name, scheduler_name=scheduler_name, denoise=denoise_v,
+                )
+            if reg_lat is not None:
+                wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": reg_lat, "vae": vae_ref}}
+            else:
+                wf["11"] = {"class_type": "KSampler", "inputs": {
+                    "model": model_ref, "positive": pos_ref, "negative": neg_ref, "latent_image": ["6", 0],
+                    "seed": sd, "steps": st, "cfg": c, "sampler_name": sampler_name, "scheduler": scheduler_name, "denoise": denoise_v,
+                }}
+                wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": vae_ref}}
             final_img_ref = ["12", 0]
             out_w, out_h = w, h
             upscaled_meta = None
+            ad_applied = []
+            if eff_adetailer not in ("", "none", "off"):
+                final_img_ref, ad_applied = _attach_facedetailer(
+                    wf, final_img_ref, model_base_ref, clip_ref, vae_ref, ["4", 0], ["5", 0],
+                    mode=eff_adetailer, detectors=rem_dets, sam_models=rem_sams,
+                    seed=sd, cfg=c, sampler_name=sampler_name, scheduler_name=scheduler_name,
+                    noise_hook=use_noise_hook,
+                )
 
             if (do_hires or do_upscale_only) and chosen_up:
                 sc_fac = 1.5 if do_hires else (4.0 if int(upscale or 2) >= 4 else 2.0)
@@ -1715,6 +1970,7 @@ def flux_generate(
                 "sampler": sampler_name, "scheduler": scheduler_name,
                 "pag_scale": pag_scale or None, "rescale_cfg": rescale_cfg or None, "freeu": use_freeu,
                 "controlnet": canny_cn or None, "upscaled": upscaled_meta,
+                "adetailer": ("+".join(ad_applied) if ad_applied else None),
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
                 "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
@@ -2226,6 +2482,220 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     if job_id:
         flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
     return out, secs, {"scale": sc, "model": up_model, "hires": bool(hires), "width": tw, "height": th, "secs": round(secs, 2)}
+
+
+def remote_adetailer(
+    image_path,
+    out_path,
+    mode="face+hands",
+    prompt="",
+    negative="",
+    checkpoint="",
+    lora="",
+    denoise=None,
+    seed=None,
+    job_id=None,
+):
+    """Run on-demand ADetailer (ComfyUI-Impact-Pack FaceDetailer + YOLO + SAM) on the remote RTX 5070 Ti peer
+    for ANY existing workspace image (works on FLUX 3, Krea 2, or Illustrious renders!). Returns (Path, secs, meta)."""
+    import random
+    from PIL import Image
+    src = Path(image_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Source image not found: {image_path}")
+    rem = remote_comfy_status(force=True, timeout=3.0)
+    if not rem.get("online"):
+        raise RuntimeError("Remote 5070 Ti ComfyUI is offline; ADetailer requires the 5070 Ti peer.")
+    if not rem.get("has_facedetailer"):
+        raise RuntimeError("FaceDetailer / Impact Pack is not available on the remote ComfyUI peer.")
+    ckpts = rem.get("checkpoints") or []
+    if not ckpts:
+        raise RuntimeError("No SDXL/Illustrious checkpoints found on the remote 5070 Ti peer.")
+
+    base_url = rem["url"]
+    im0 = Image.open(src)
+    w0, h0 = im0.size
+    chosen_ckpt = ""
+    if str(checkpoint or "").strip():
+        cq = str(checkpoint).strip().replace("/", "\\").lower()
+        chosen_ckpt = next((x for x in ckpts if x.replace("/", "\\").lower() == cq or Path(x).stem.lower() == Path(cq).stem.lower()), "")
+    if not chosen_ckpt:
+        low_p = str(prompt or "").lower()
+        if any(k in low_p for k in ("photo", "photograph", "realistic", "35mm", "editorial", "film")):
+            chosen_ckpt = next((x for x in ckpts if "realism" in x.lower() or "jibmix" in x.lower()), ckpts[0])
+        elif any(k in low_p for k in ("anime", "manga", "cel", "illustration")):
+            chosen_ckpt = next((x for x in ckpts if "hassaku" in x.lower() or "waiillustrious" in x.lower()), ckpts[0])
+        else:
+            chosen_ckpt = next((x for x in ckpts if "illustrij" in x.lower() or "hassaku" in x.lower() or "jibmix" in x.lower()), ckpts[0])
+
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    stamp = int(time.time() * 1000)
+    in_name = _upload(src, f"lmr_ad_in_{stamp}{src.suffix or '.png'}", base_url=base_url)
+
+    p_txt = str(prompt or "").strip() or "masterpiece, best quality, detailed face, clear eyes, natural hands, sharp focus"
+    neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    wf = {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
+        "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}},
+        "3": {"class_type": "LoadImage", "inputs": {"image": in_name}},
+    }
+    model_ref, clip_ref, vae_ref = ["1", 0], ["2", 0], ["1", 2]
+    rem_loras = rem.get("loras") or []
+    lora_lookup = {x.replace("/", "\\").lower(): x for x in rem_loras}
+    lora_stem_lookup = {Path(x).stem.lower(): x for x in rem_loras}
+    for lidx, raw_l in enumerate([x.strip() for x in str(lora or "").split(",") if x.strip()][:3]):
+        lp, _, ls = raw_l.rpartition(":")
+        if lp and ls.replace(".", "", 1).replace("-", "", 1).isdigit():
+            lname, lstr = lp.strip().replace("/", "\\"), max(-2.0, min(2.0, float(ls)))
+        else:
+            lname, lstr = raw_l.replace("/", "\\"), 0.75
+        hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
+        if hit:
+            ln = f"ad_lora_{lidx}"
+            wf[ln] = {"class_type": "LoraLoader", "inputs": {"model": model_ref, "clip": clip_ref, "lora_name": hit, "strength_model": lstr, "strength_clip": lstr}}
+            model_ref, clip_ref = [ln, 0], [ln, 1]
+
+    wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": p_txt, "clip": clip_ref}}
+    wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": neg_txt, "clip": clip_ref}}
+    final_ref, applied = _attach_facedetailer(
+        wf, ["3", 0], model_ref, clip_ref, vae_ref, ["4", 0], ["5", 0],
+        mode=mode, detectors=rem.get("detectors") or [], sam_models=rem.get("sam_models") or [],
+        seed=sd, cfg=5.5, sampler_name="euler_ancestral", scheduler_name="normal", denoise=denoise,
+    )
+    if not applied:
+        raise RuntimeError(f"No matching ADetailer YOLO detectors found for mode '{mode}'.")
+    wf["13"] = {"class_type": "SaveImage", "inputs": {"images": final_ref, "filename_prefix": f"lmrunner/ad_{stamp}"}}
+
+    if job_id:
+        flux_job_update(job_id, variant=f"5070 Ti · ADetailer ({'+'.join(applied)})", width=w0, height=h0, max_steps=18 * len(applied),
+                        stage="loading", pct=8, label=f"Running ADetailer ({'+'.join(applied)}) on 5070 Ti…")
+    imgs, secs = _run(wf, timeout=240, job_id=job_id, stage_prefix=f"ADetailer ({'+'.join(applied)})", base_url=base_url)
+    if not imgs:
+        raise RuntimeError("ADetailer workflow produced no output")
+    out = Path(out_path)
+    _fetch_output_image(imgs[0], out, base_url=base_url)
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, {
+        "mode": "+".join(applied),
+        "checkpoint": chosen_ckpt,
+        "width": w0,
+        "height": h0,
+        "seed": sd,
+        "secs": round(secs, 2),
+        "variant": f"5070 Ti · ADetailer ({'+'.join(applied)})",
+    }
+
+
+def remote_impact_upscale(
+    image_path,
+    out_path,
+    scale=2.0,
+    iterations=2,
+    prompt="",
+    negative="",
+    checkpoint="",
+    lora="",
+    upscaler="",
+    denoise=0.34,
+    seed=None,
+    job_id=None,
+):
+    """Progressive multi-step Impact Pack IterativeImageUpscale on the remote RTX 5070 Ti
+    (PixelKSampleUpscalerProvider + DenoiseScheduleHookProvider + fast RealESRGAN + tiled VAE).
+    Returns (Path, secs, meta)."""
+    import random
+    from PIL import Image
+    src = Path(image_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Source image not found: {image_path}")
+    rem = remote_comfy_status(force=True, timeout=3.0)
+    if not rem.get("online"):
+        raise RuntimeError("Remote 5070 Ti ComfyUI is offline; Impact Iterative Upscale requires the 5070 Ti peer.")
+    ckpts = rem.get("checkpoints") or []
+    if not ckpts:
+        raise RuntimeError("No checkpoints available on remote 5070 Ti peer.")
+
+    base_url = rem["url"]
+    im0 = Image.open(src)
+    w0, h0 = im0.size
+    fac = max(1.2, min(2.5, float(scale or 2.0)))
+    iters = max(2, min(4, int(iterations or 2)))
+    chosen_ckpt = ""
+    if str(checkpoint or "").strip():
+        cq = str(checkpoint).strip().replace("/", "\\").lower()
+        chosen_ckpt = next((x for x in ckpts if x.replace("/", "\\").lower() == cq or Path(x).stem.lower() == Path(cq).stem.lower()), "")
+    if not chosen_ckpt:
+        low_p = str(prompt or "").lower()
+        if any(k in low_p for k in ("photo", "photograph", "realistic", "35mm", "editorial", "film")):
+            chosen_ckpt = next((x for x in ckpts if "realism" in x.lower() or "jibmix" in x.lower()), ckpts[0])
+        else:
+            chosen_ckpt = next((x for x in ckpts if "hassaku" in x.lower() or "illustrij" in x.lower()), ckpts[0])
+
+    rem_ups = rem.get("upscalers") or []
+    chosen_up = ""
+    if str(upscaler or "").strip() and str(upscaler).strip() in rem_ups:
+        chosen_up = str(upscaler).strip()
+    else:
+        fast_ups = [u for u in rem_ups if not any(s in u.lower() for s in ("dat", "swinir", "yandereneoxl", "8x"))]
+        low_p = str(prompt or "").lower()
+        want_anime = any(k in low_p for k in ("anime", "manga", "cel", "toon"))
+        if want_anime:
+            chosen_up = next((u for u in fast_ups if "anime_6b" in u.lower()), "")
+        if not chosen_up:
+            chosen_up = next((u for u in fast_ups if "ultrasharp" in u.lower() or "realesrgan_x4plus.pth" in u.lower() or "realesrgan_x2plus" in u.lower()), (fast_ups[0] if fast_ups else ""))
+
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    stamp = int(time.time() * 1000)
+    in_name = _upload(src, f"lmr_impup_{stamp}{src.suffix or '.png'}", base_url=base_url)
+
+    p_txt = str(prompt or "").strip() or "masterpiece, best quality, ultra detailed, crisp sharp textures"
+    neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    wf = {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
+        "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}},
+        "3": {"class_type": "LoadImage", "inputs": {"image": in_name}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": p_txt, "clip": ["2", 0]}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": neg_txt, "clip": ["2", 0]}},
+        "6": {"class_type": "DenoiseScheduleHookProvider", "inputs": {
+            "schedule_for_iteration": "simple", "target_denoise": max(0.18, float(denoise) - 0.12),
+        }},
+    }
+    pks_inp = {
+        "scale_method": "lanczos", "model": ["1", 0], "vae": ["1", 2],
+        "seed": sd, "steps": 12, "cfg": 5.5,
+        "sampler_name": "euler_ancestral", "scheduler": "normal",
+        "positive": ["4", 0], "negative": ["5", 0],
+        "denoise": float(denoise), "use_tiled_vae": True, "tile_size": 512,
+        "pk_hook_opt": ["6", 0],
+    }
+    if chosen_up:
+        wf["7"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": chosen_up}}
+        pks_inp["upscale_model_opt"] = ["7", 0]
+    wf["8"] = {"class_type": "PixelKSampleUpscalerProvider", "inputs": pks_inp}
+    wf["9"] = {"class_type": "IterativeImageUpscale", "inputs": {
+        "pixels": ["3", 0], "upscale_factor": fac, "steps": iters, "temp_prefix": "",
+        "upscaler": ["8", 0], "vae": ["1", 2], "step_mode": "geometric", "vae_compression": 8,
+    }}
+    wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": f"lmrunner/impup_{stamp}"}}
+
+    if job_id:
+        flux_job_update(job_id, variant=f"5070 Ti · Impact {fac:g}× ({iters}-step)", width=int(w0 * fac), height=int(h0 * fac),
+                        max_steps=12 * iters, stage="upscaling", pct=6, label=f"Running Impact Iterative {fac:g}× on 5070 Ti…")
+    imgs, secs = _run(wf, timeout=300, job_id=job_id, stage_prefix=f"Impact {fac:g}×", base_url=base_url)
+    if not imgs:
+        raise RuntimeError("Impact Iterative Upscale produced no output")
+    out = Path(out_path)
+    _fetch_output_image(imgs[0], out, base_url=base_url)
+    with Image.open(out) as im_out:
+        ow, oh = im_out.size
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, {
+        "scale": fac, "iterations": iters, "model": chosen_up or "latent",
+        "checkpoint": chosen_ckpt, "width": ow, "height": oh, "secs": round(secs, 2),
+        "variant": f"5070 Ti · Impact {fac:g}×",
+    }
 
 
 MASCOT_DIR = Path(r"D:\LocalAI\mascot")

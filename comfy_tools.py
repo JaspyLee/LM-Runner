@@ -1436,9 +1436,9 @@ def direct_remote_sdxl_prompt(
         "   - `scheduler`: one of normal, karras (best with dpmpp), sgm_uniform, simple, beta, exponential\n"
         "   - `clip_skip`: -2 (Illustrious/Anime/2.5D) or -1 (pure Realism)\n"
         "   - `vae`: strongly prefer `sharpspectrumvaexl_v1.safetensors` (user's favorite SDXL VAE — use it on most renders for crisp contrast & vivid color), or choose `baked` / another SDXL VAE from AVAILABLE VAES only when a soft/vintage/specific look benefits\n"
-        "   - `pag_scale`: float 0.0 (off) or 1.5..3.5 to engage PerturbedAttentionGuidance (sharper anatomy/composition on complex scenes)\n"
-        "   - `rescale_cfg`: float 0.0 (off) or 0.55..0.75 to engage RescaleCFG (prevents color burn when cfg >= 6)\n"
-        "   - `freeu`: boolean (true engages FreeU_V2 for extra micro-contrast/detail on crisp scenes; false for soft watercolor/pastel)\n"
+        "   - `pag_scale`: float 0.0 (recommended default — keep 0.0 on Realism checkpoints!) or 1.5..2.5 ONLY on complex Anime/2.5D scenes\n"
+        "   - `rescale_cfg`: float 0.0 (recommended default; only use 0.65 if cfg >= 7.0 on Anime/2.5D — NEVER combine with FreeU or PAG on Realism)\n"
+        "   - `freeu`: boolean (default FALSE — NEVER enable on Realism checkpoints; only true occasionally on crisp Anime/2.5D when pag_scale is 0)\n"
         + ("   - `denoise`: float 0.30..0.85 (reference image attached: lower preserves more, higher reimagines)\n"
            + ("   - `controlnet`: \"none\" or \"canny\" (use \"canny\" to lock the reference image's exact outline/pose/architecture)\n"
               "   - `cn_strength`: float 0.45..0.85\n" if has_sdxl_canny else "")
@@ -1464,7 +1464,7 @@ def direct_remote_sdxl_prompt(
     if user_ckpt:
         parts.append(f"LOCKED CHECKPOINT (keep exact): {user_ckpt}")
     else:
-        parts.append("AVAILABLE CHECKPOINTS:\n" + "\n".join(checkpoints[:40]))
+        parts.append("AVAILABLE CHECKPOINTS (for photorealistic scenes Realism\\cyberrealistic_v120.safetensors, Realism\\realismIllustriousBy_v55BF16.safetensors, Realism\\jibMixIllustrious_v40Ascension.safetensors, and Realism\\vividlense_v10_1880336.safetensors all work well; only pair Illustrious LoRAs with Illustrious checkpoints):\n" + "\n".join(checkpoints[:40]))
     if user_lora:
         parts.append(f"LOCKED LORA (keep user's; return empty loras array): {user_lora}")
     elif short_loras:
@@ -1820,6 +1820,7 @@ def flux_generate(
             scheduler_name = director_tweaks.get("scheduler") or "normal"
             clip_skip = int(director_tweaks.get("clip_skip") or -2)
             pref_sharp = next((v for v in rem_vaes if "sharpspectrum" in v.lower()), "")
+            fp16_fix_vae = next((v for v in rem_vaes if "fixfp16" in v.lower() or "fp16_fix" in v.lower()), "")
             if locked_vae == "baked":
                 ext_vae = ""
             elif locked_vae:
@@ -1833,6 +1834,31 @@ def flux_generate(
             pag_scale = float(director_tweaks.get("pag_scale") or 0.0)
             rescale_cfg = float(director_tweaks.get("rescale_cfg") or 0.0)
             use_freeu = bool(director_tweaks.get("freeu"))
+
+            # Safety guards:
+            # 1) Realism checkpoints (vividlense / cyberrealistic / etc.) produce grey static noise if FreeU_V2 + PAG + RescaleCFG are stacked.
+            # 2) Non-Illustrious Realism SDXL checkpoints (like cyberrealistic_v120) produce pure black NaN if passed through ComfyUI's
+            #    CLIPSetLastLayer node (even at -1!); wire raw ["1", 1] CLIP directly whenever clip_skip == -1 or on non-Illustrious Realism.
+            ckpt_low = chosen_ckpt.replace("/", "\\").lower()
+            is_realism_ckpt = ckpt_low.startswith("realism\\")
+            is_illustrious_ckpt = ("illustrious" in ckpt_low) or ("noob" in ckpt_low) or ("hassaku" in ckpt_low) or ("wai" in ckpt_low)
+            is_cyberrealistic = "cyberrealistic" in ckpt_low
+            if is_realism_ckpt:
+                use_freeu = False
+                rescale_cfg = 0.0
+                pag_scale = 0.0
+                if not is_illustrious_ckpt:
+                    clip_skip = -1
+                    if not str(lora or "").strip():
+                        # Don't apply Illustrious-only LoRAs onto base SDXL Realism checkpoints like CyberRealistic / VividLense
+                        resolved_loras = [(ln, ls) for ln, ls in resolved_loras if "illustrious" not in ln.lower() and "noob" not in ln.lower()]
+            else:
+                # Never stack PAG + RescaleCFG + FreeU simultaneously; keep at most PAG or FreeU
+                if pag_scale >= 1.0 and use_freeu:
+                    use_freeu = False
+                if pag_scale >= 1.0 and rescale_cfg > 0 and c < 7.0:
+                    rescale_cfg = 0.0
+
             use_canny = bool(refs and director_tweaks.get("controlnet") == "canny")
             canny_cn = next((x for x in rem_cns if "canny" in x.lower() and "sdxl" in x.lower()), "") if use_canny else ""
             cn_strength = float(director_tweaks.get("cn_strength") or 0.65)
@@ -1897,17 +1923,13 @@ def flux_generate(
             stamp = int(time.time() * 1000)
             wf = {
                 "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
-                "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": clip_skip}},
             }
-            model_ref, clip_ref, vae_ref = ["1", 0], ["2", 0], ["1", 2]
-    rem_vaes = rem.get("vaes") or []
-    pref_ad_vae = str(vae or "").strip()
-    if pref_ad_vae.lower() != "baked":
-        ad_vae_hit = (next((v for v in rem_vaes if v.lower() == pref_ad_vae.lower()), "") if pref_ad_vae and pref_ad_vae.lower() != "auto"
-                      else next((v for v in rem_vaes if "sharpspectrum" in v.lower()), ""))
-        if ad_vae_hit:
-            wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": ad_vae_hit}}
-            vae_ref = ["1v", 0]
+            if clip_skip <= -2:
+                wf["2"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": clip_skip}}
+                clip_ref = ["2", 0]
+            else:
+                clip_ref = ["1", 1]
+            model_ref, vae_ref = ["1", 0], ["1", 2]
             if ext_vae:
                 wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": ext_vae}}
                 vae_ref = ["1v", 0]
@@ -1923,10 +1945,11 @@ def flux_generate(
 
             model_base_ref = model_ref
             if use_freeu:
-                wf["m_freeu"] = {"class_type": "FreeU_V2", "inputs": {"model": model_ref, "b1": 1.3, "b2": 1.4, "s1": 0.9, "s2": 0.2}}
+                # Safe SDXL FreeU v2 parameters (SD 1.5 defaults 1.3/1.4 blow up SDXL latents!)
+                wf["m_freeu"] = {"class_type": "FreeU_V2", "inputs": {"model": model_ref, "b1": 1.1, "b2": 1.2, "s1": 0.9, "s2": 0.2}}
                 model_ref = ["m_freeu", 0]
             if pag_scale >= 1.0:
-                wf["m_pag"] = {"class_type": "PerturbedAttentionGuidance", "inputs": {"model": model_ref, "scale": pag_scale}}
+                wf["m_pag"] = {"class_type": "PerturbedAttentionGuidance", "inputs": {"model": model_ref, "scale": min(2.5, pag_scale)}}
                 model_ref = ["m_pag", 0]
             if rescale_cfg > 0:
                 wf["m_rcfg"] = {"class_type": "RescaleCFG", "inputs": {"model": model_ref, "multiplier": rescale_cfg}}
@@ -2010,6 +2033,40 @@ def flux_generate(
             if not imgs:
                 raise RuntimeError("Remote 5070 Ti workflow completed without producing an image")
             _fetch_output_image(imgs[0], out, base_url=base_url)
+            # Guard against NaN black frames (CLIPSetLastLayer mismatch, FP16 VAE overflow, or unstable sampler/guidance combos):
+            # retry once cleanly without CLIPSetLastLayer/hooks and with FP16-safe SDXL VAE
+            try:
+                from PIL import Image, ImageStat
+                st_chk = ImageStat.Stat(Image.open(out).convert("RGB"))
+                if max(st_chk.mean) < 3.0 and max(st_chk.stddev) < 2.0:
+                    if job_id:
+                        flux_job_update(job_id, stage="sampling", label="5070 Ti · Detected blank NaN frame, retrying cleanly…", step=0, pct=15)
+                    for k_drop in ("m_freeu", "m_pag", "m_rcfg", "2"):
+                        wf.pop(k_drop, None)
+                    for nobj in wf.values():
+                        inp = nobj.get("inputs") if isinstance(nobj, dict) else None
+                        if isinstance(inp, dict):
+                            for ik, iv in list(inp.items()):
+                                if iv == ["2", 0]:
+                                    inp[ik] = ["1", 1]
+                    if fp16_fix_vae and ext_vae != fp16_fix_vae:
+                        wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": fp16_fix_vae}}
+                        for nobj in wf.values():
+                            inp = nobj.get("inputs") if isinstance(nobj, dict) else None
+                            if isinstance(inp, dict) and "vae" in inp:
+                                inp["vae"] = ["1v", 0]
+                        ext_vae = fp16_fix_vae
+                    if "11" in wf:
+                        wf["11"]["inputs"]["model"] = model_base_ref
+                        wf["11"]["inputs"]["sampler_name"] = "euler_ancestral"
+                        wf["11"]["inputs"]["scheduler"] = "normal"
+                        wf["11"]["inputs"]["seed"] = sd + 777
+                    imgs2, secs2 = _run(wf, timeout=240, job_id=job_id, stage_prefix="5070 Ti (clean retry)", base_url=base_url)
+                    if imgs2:
+                        _fetch_output_image(imgs2[0], out, base_url=base_url)
+                        secs += secs2
+            except Exception:
+                pass
             total_secs = upsample_secs + secs
             meta = {
                 "variant": v_label, "family": "remote_sdxl", "remote": True, "remote_url": base_url,
@@ -2583,12 +2640,17 @@ def remote_adetailer(
 
     p_txt = str(prompt or "").strip() or "masterpiece, best quality, detailed face, clear eyes, natural hands, sharp focus"
     neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    use_clip_skip_ad = not (chosen_ckpt.replace("/", "\\").lower().startswith("realism\\") and "illustrious" not in chosen_ckpt.lower() and "noob" not in chosen_ckpt.lower())
     wf = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
-        "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}},
         "3": {"class_type": "LoadImage", "inputs": {"image": in_name}},
     }
-    model_ref, clip_ref, vae_ref = ["1", 0], ["2", 0], ["1", 2]
+    if use_clip_skip_ad:
+        wf["2"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}}
+        clip_ref = ["2", 0]
+    else:
+        clip_ref = ["1", 1]
+    model_ref, vae_ref = ["1", 0], ["1", 2]
     rem_vaes = rem.get("vaes") or []
     pref_ad_vae = str(vae or "").strip()
     if pref_ad_vae.lower() != "baked":
@@ -2709,16 +2771,19 @@ def remote_impact_upscale(
 
     p_txt = str(prompt or "").strip() or "masterpiece, best quality, ultra detailed, crisp sharp textures"
     neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    use_clip_skip_u = not (chosen_ckpt.replace("/", "\\").lower().startswith("realism\\") and "illustrious" not in chosen_ckpt.lower() and "noob" not in chosen_ckpt.lower())
+    clip_ref_u = ["2", 0] if use_clip_skip_u else ["1", 1]
     wf = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
-        "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}},
         "3": {"class_type": "LoadImage", "inputs": {"image": in_name}},
-        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": p_txt, "clip": ["2", 0]}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": neg_txt, "clip": ["2", 0]}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": p_txt, "clip": clip_ref_u}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": neg_txt, "clip": clip_ref_u}},
         "6": {"class_type": "DenoiseScheduleHookProvider", "inputs": {
             "schedule_for_iteration": "simple", "target_denoise": max(0.18, float(denoise) - 0.12),
         }},
     }
+    if use_clip_skip_u:
+        wf["2"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}}
     vae_ref_u = ["1", 2]
     rem_vaes_u = rem.get("vaes") or []
     pref_u_vae = str(vae or "").strip()

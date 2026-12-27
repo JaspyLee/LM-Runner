@@ -68,24 +68,67 @@ def _api_key() -> str | None:
     return key or None
 
 
+def _browser_tools():
+    """Lazy-load sibling browser_tools.py for automatic headless Chromium fallback."""
+    try:
+        import importlib.util, sys as _sys
+        if "browser_tools" in _sys.modules:
+            return _sys.modules["browser_tools"]
+        bp = Path(__file__).with_name("browser_tools.py")
+        if not bp.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("browser_tools", bp)
+        mod = importlib.util.module_from_spec(spec)
+        _sys.modules["browser_tools"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+async def _fallback_browser_search(query: str, count: int, reason: str) -> str | None:
+    bt = _browser_tools()
+    if not bt:
+        return None
+    try:
+        res = await bt.browser_search(query=query, count=count)
+        if res and not res.startswith("Search failed:"):
+            return f"[Brave Search fallback ({reason}) -> headless browser search]\n{res}"
+    except Exception:
+        pass
+    return None
+
+
 @mcp.tool()
 async def brave_web_search(query: str, count: int = 8) -> str:
-    """Search the web with Brave Search. Returns titles, URLs and short descriptions.
-    Use fetch_page on a result URL to read the full page."""
+    """Search the web with Brave Search (auto-falls back to headless Chromium browser search if Brave is unavailable or rate-limited).
+    Returns titles, URLs and short descriptions. Use fetch_page or browse_page on a result URL to read the full page."""
+    count = max(1, min(int(count), 20))
     key = _api_key()
     if not key:
+        fb = await _fallback_browser_search(query, count, "no Brave API key")
+        if fb:
+            return fb
         return (f"Brave search is not set up yet: no API key found. The user needs to put their Brave "
                 f"Search API key in {KEY_FILE} (one line). Tell the user this; do not retry.")
-    count = max(1, min(int(count), 20))
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(API_URL, params={"q": query, "count": count},
                                  headers={"Accept": "application/json", "X-Subscription-Token": key})
     except httpx.HTTPError as e:
+        fb = await _fallback_browser_search(query, count, type(e).__name__)
+        if fb:
+            return fb
         return f"Search failed: could not reach Brave ({type(e).__name__})."
     if r.status_code in (401, 403):
+        fb = await _fallback_browser_search(query, count, f"HTTP {r.status_code}")
+        if fb:
+            return fb
         return "Search failed: Brave rejected the API key (check brave-api-key.txt)."
     if r.status_code == 429:
+        fb = await _fallback_browser_search(query, count, "Brave rate limit 429")
+        if fb:
+            return fb
         return "Search failed: Brave rate limit or monthly quota reached. Wait a moment and try once more."
     if r.status_code != 200:
         # Brave explains failures in the body, e.g. 422 + SUBSCRIPTION_TOKEN_INVALID for a bad key.
@@ -94,11 +137,17 @@ async def brave_web_search(query: str, count: int = 8) -> str:
             detail = f" ({err.get('code', '')}: {err.get('detail', '')})".replace(key, "<key>")
         except Exception:
             detail = ""
+        fb = await _fallback_browser_search(query, count, f"Brave HTTP {r.status_code}")
+        if fb:
+            return fb
         if "TOKEN_INVALID" in detail:
             return "Search failed: Brave says the API key is invalid (check brave-api-key.txt for typos or extra characters)."
         return f"Search failed: Brave returned HTTP {r.status_code}{detail[:300]}."
     results = (r.json().get("web") or {}).get("results") or []
     if not results:
+        fb = await _fallback_browser_search(query, count, "Brave returned 0 results")
+        if fb:
+            return fb
         return f"No results for: {query}"
     lines = []
     for i, item in enumerate(results[:count], 1):
@@ -313,8 +362,16 @@ async def fetch_page(url: str, max_chars: int = 12000) -> str:
         return f"Fetch failed: {type(e).__name__}."
     if r is None or r.status_code != 200:
         code = r.status_code if r is not None else "error"
-        if code in (401, 403):
-            return f"Fetch failed: HTTP {code} (site blocked automated fetch; use search snippets or try a different source)."
+        if code in (401, 403, 429, 503):
+            bt = _browser_tools()
+            if bt:
+                try:
+                    bres = await bt.browse_page(url=url, max_chars=max_chars)
+                    if bres and not bres.startswith("Browse failed:"):
+                        return f"[fetch_page HTTP {code} -> rendered via headless browser]\n{bres}"
+                except Exception:
+                    pass
+            return f"Fetch failed: HTTP {code} (site blocked automated fetch; try browse_page or use search snippets)."
         return f"Fetch failed: HTTP {code}."
     ctype = r.headers.get("content-type", "")
     if "html" not in ctype and "text" not in ctype and "json" not in ctype:
@@ -331,6 +388,16 @@ async def fetch_page(url: str, max_chars: int = 12000) -> str:
         text = re.sub(r"[ \t\r\f\v]+", " ", "".join(p.parts))
         text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
         title = p.title.strip()
+        # JS-rendered SPA shell? Transparently upgrade to headless browser rendering.
+        if (len(text) < 260 and "<script" in body.lower()) or "enable javascript" in text.lower()[:400]:
+            bt = _browser_tools()
+            if bt:
+                try:
+                    bres = await bt.browse_page(url=url, max_chars=max_chars)
+                    if bres and not bres.startswith("Browse failed:"):
+                        return f"[JS-rendered page -> loaded via headless browser]\n{bres}"
+                except Exception:
+                    pass
     else:
         text, title = body, ""
     text, title = _clean(text), _clean(title)

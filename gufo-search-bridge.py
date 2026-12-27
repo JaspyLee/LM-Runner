@@ -238,6 +238,14 @@ spec.loader.exec_module(brave)
 TOOLS = {"brave_web_search": brave.brave_web_search, "fetch_page": brave.fetch_page}
 ALLOWED_ARGS = {"brave_web_search": {"query", "count"}, "fetch_page": {"url", "max_chars"}}
 
+# Headless Chromium web browser tools (browser_tools.py): real browser search + JS-rendered page browsing
+spec_bt = importlib.util.spec_from_file_location("browser_tools", Path(__file__).with_name("browser_tools.py"))
+browser_tools = importlib.util.module_from_spec(spec_bt)
+sys.modules["browser_tools"] = browser_tools
+spec_bt.loader.exec_module(browser_tools)
+TOOLS.update(browser_tools.TOOLS)
+ALLOWED_ARGS.update(browser_tools.ALLOWED)
+
 # ---- Agent mode: file tools that work only inside one folder ----
 # The model can list, read and write files and download from the web, all inside WORKSPACE (never outside it: paths
 # are resolved and checked). Nothing is ever run or opened. Downloads go to WORKSPACE\downloads, http(s) only, not
@@ -368,6 +376,7 @@ spec2 = importlib.util.spec_from_file_location("agent_code", Path(__file__).with
 agent_code = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(agent_code)
 agent_code.resolve, agent_code.WORKSPACE = _ws_path, WORKSPACE
+browser_tools.WORKSPACE = WORKSPACE
 TOOLS.update(agent_code.TOOLS)
 ALLOWED_ARGS.update(agent_code.ALLOWED)
 
@@ -1164,6 +1173,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "session": flux_orchestrator.load_session(sid)})
             except Exception as e:
                 return self._send(400, {"ok": False, "error": str(e)})
+        if self.path == "/browser/status":
+            try:
+                return self._send(200, browser_tools.browser_status())
+            except Exception as e:
+                return self._send(500, {"available": False, "error": str(e)})
         if self.path == "/gpu":
             # GPU memory in use, so LM Chat can switch engines as soon as the old model has really let go.
             return self._send(200, {"dedicated_gb": gpu_dedicated_gb()})
@@ -2211,6 +2225,11 @@ class Handler(BaseHTTPRequestHandler):
             CONTROL.write_text(f"halobox|{model}|{mode}", encoding="ascii")
             _ensure_tray_running()
             return self._send(200, {"ok": True, "model": model, "mode": mode})
+        if self.path == "/browser/close":
+            try:
+                return self._send(200, browser_tools.close_browser())
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
         if self.path == "/pair-agent":
             return self._pair_agent()
         if self.path != "/tool":

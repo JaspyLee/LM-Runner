@@ -4168,7 +4168,7 @@ $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(
 // ---------- composer, / slash commands & @ mentions ----------
 const SLASH_COMMANDS = [
   { cmd: '/studio', arg: '<request> [--duo|--duo-cover|--layout|--edit|--multiref|--depth|--canny|--nolock|--new|revert N|status]', desc: 'FLUX.2 Visual Orchestrator: Florence-2 + SAM 2 auto-mask, spatial #HEX layout, HARD_LOCK multi-ref & branching history' },
-  { cmd: '/imagine', arg: '<prompt> [--fast|--turbo|--hq|--duo|--16:9|--2x|--hires|--raw|--flux2]', desc: 'FLUX 3 Image Klein (LLM Director + --fast 6-step / --turbo 4-step drafts + ✨ Refine 2× + live preview)' },
+  { cmd: '/imagine', arg: '<prompt> [--krea2|--5070ti|--ckpt=NAME|--fast|--turbo|--hq|--duo|--16:9|--2x|--hires|--raw|--flux2]', desc: 'FLUX 3 Klein, Krea 2 Turbo (12B), or Remote RTX 5070 Ti Illustrious (32 ckpts + 309 LoRAs + LLM Director)' },
   { cmd: '/live2d', arg: '<create [--count=3] | prompt | psd | expr | outfit name : style | review>', desc: 'Live2D Studio: Autonomous Rigged Character Creator, 24-layer Cubism PSD, Expressions, or Haru Outfits' },
   { cmd: '/pose', arg: '<hero_landing | power_up | victory | invent <idea> | list>', desc: 'Perform a dramatic mascot Hero Pose or ask the model to invent a unique animation' },
   { cmd: '/plan', arg: '<task>', desc: 'Read-only Plan Mode: build milestone plan with one-click Approve & Run' },
@@ -4262,7 +4262,7 @@ function comfyUiUrl() {
 function comfyDefaults() {
   return {
     imagineMode: false,
-    family: 'flux3',
+    family: 'flux3',    // 'flux3' | 'krea2' | 'flux2' | 'remote_sdxl'
     speed: 'auto',      // 'turbo' | 'fast' | 'auto' | 'hq'
     aspect: 'auto',     // 'auto' | '1:1' | 'duo' | 'duo-cover' | '16:9' | '9:16' | '3:2' | '2:3' | '4:3' | '3:4' | '21:9'
     steps: 0,           // 0 = auto
@@ -4272,6 +4272,7 @@ function comfyDefaults() {
     bestOf: 1,
     postPass: 'none',   // 'none' | '2x' | 'refine' | '4x'
     director: true,
+    checkpoint: '',     // optional remote 5070 Ti checkpoint override ('' = Director auto-picks)
     lora: '',
     loraStrength: 0.85,
     upscaler: '',
@@ -4289,9 +4290,14 @@ function comfyCfg() {
 function syncComfyBtn() {
   const b = $('comfyBtn'); if (!b) return;
   const c = comfyCfg();
-  const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'flux3' || c.postPass !== 'none' || !!c.lora || !c.director;
+  const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'flux3' || c.postPass !== 'none' || !!c.lora || !!c.checkpoint || !c.director;
   b.classList.toggle('on', !!nonDef);
-  const tag = c.imagineMode ? '🎨 Imagine ON' : (c.speed === 'turbo' ? '🎨 Turbo' : (c.speed === 'fast' ? '🎨 Fast' : (c.family === 'flux2' ? '🎨 FLUX.2' : '🎨 ComfyUI')));
+  const tag = c.imagineMode ? '🎨 Imagine ON'
+    : (c.family === 'remote_sdxl' ? '🚀 5070 Ti'
+    : (c.family === 'krea2' ? '🎨 Krea 2'
+    : (c.speed === 'turbo' ? '🎨 Turbo'
+    : (c.speed === 'fast' ? '🎨 Fast'
+    : (c.family === 'flux2' ? '🎨 FLUX.2' : '🎨 ComfyUI')))));
   b.textContent = tag;
   const inp = $('input');
   if (inp && !ctrl) {
@@ -4300,18 +4306,21 @@ function syncComfyBtn() {
       : 'Message the model…  (/ commands, @ files, Enter to send, Shift+Enter for a new line)';
   }
 }
-let _comfyAssets = { loras: [], upscalers: [], available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0 };
-async function loadComfyStudioInfo() {
+let _comfyAssets = { loras: [], upscalers: [], available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0, remote: null };
+let _cmLoraFilter = '';
+async function loadComfyStudioInfo(forceRemote = false) {
   try {
-    const [st, q] = await Promise.all([
+    const [st, q, rem] = await Promise.all([
       fetch(BRIDGE + '/flux/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
       fetch(BRIDGE + '/flux/queue', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch(BRIDGE + '/flux/remote' + (forceRemote ? '?force=1' : ''), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
     if (st) {
       _comfyAssets.loras = st.loras || [];
       _comfyAssets.upscalers = st.upscalers || [];
       _comfyAssets.available = st.available || [];
       _comfyAssets.comfy_up = !!st.comfy_up;
+      if (st.remote && !rem) _comfyAssets.remote = st.remote;
     }
     if (q) {
       _comfyAssets.comfy_up = !!q.comfy_up;
@@ -4319,34 +4328,69 @@ async function loadComfyStudioInfo() {
       _comfyAssets.dedicated_gb = q.dedicated_gb;
       _comfyAssets.running = q.running || 0;
     }
+    if (rem) _comfyAssets.remote = rem;
   } catch {}
 }
 function renderComfyMenu() {
   const m = $('comfyMenu'); if (!m) return;
   const c = comfyCfg();
+  const rem = _comfyAssets.remote || { online: false, enabled: true, url: 'https://jaspers-pc.tail56c836.ts.net', checkpoints: [], loras: [] };
+  const isRem = c.family === 'remote_sdxl';
+  const kreaReady = (_comfyAssets.available || []).some(a => a.family === 'krea2');
   const statTxt = _comfyAssets.comfy_up
-    ? ('● Online' + (_comfyAssets.dedicated_gb != null ? (' · ' + _comfyAssets.dedicated_gb + ' GB used') : '') + (_comfyAssets.running ? (' · ' + _comfyAssets.running + ' active') : ''))
-    : ('○ Standby' + (_comfyAssets.dedicated_gb != null ? (' · ' + _comfyAssets.dedicated_gb + ' GB VRAM') : ''));
+    ? ('● Local' + (_comfyAssets.dedicated_gb != null ? (' · ' + _comfyAssets.dedicated_gb + ' GB') : '') + (_comfyAssets.running ? (' · ' + _comfyAssets.running + ' active') : ''))
+    : ('○ Local Standby');
+  const remStatTxt = rem.online
+    ? ('● ' + (rem.gpu_name || 'RTX 5070 Ti').replace(/^NVIDIA GeForce\s+/i, '') + (rem.vram_free_gb != null ? (' · ' + rem.vram_free_gb + ' GB free') : '') + ' · ' + (rem.checkpoints || []).length + ' ckpts · ' + (rem.loras || []).length + ' LoRAs')
+    : (rem.enabled === false ? '○ Remote Disabled' : '○ 5070 Ti Offline (auto-fallback to local)');
   const pill = (k, val, lbl) => '<button type="button" class="cm-pill' + (c[k] === val ? ' on' : '') + '" data-ck="' + k + '" data-cv="' + esc(String(val)) + '">' + lbl + '</button>';
-  const loraOpts = '<option value="">None</option>' + (_comfyAssets.loras || []).map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
-  const upOpts = '<option value="">Auto (best installed)</option>' + (_comfyAssets.upscalers || []).map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
+  const activeLoras = isRem ? (rem.loras || []) : (_comfyAssets.loras || []);
+  const flt = (_cmLoraFilter || '').trim().toLowerCase();
+  const shownLoras = flt ? activeLoras.filter(l => l.toLowerCase().includes(flt)).slice(0, 120) : activeLoras.slice(0, 120);
+  if (c.lora && activeLoras.includes(c.lora) && !shownLoras.includes(c.lora)) shownLoras.unshift(c.lora);
+  const loraOpts = '<option value="">' + (isRem ? '🤖 Auto (Director picks from ' + activeLoras.length + ')' : 'None') + '</option>' +
+    shownLoras.map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l.replace(/^Lora\\/i, '')) + '</option>').join('');
+  const ckptOpts = '<option value="">🤖 Auto (Director picks from ' + (rem.checkpoints || []).length + ')</option>' +
+    (rem.checkpoints || []).map(k => '<option value="' + esc(k) + '"' + (c.checkpoint === k ? ' selected' : '') + '>' + esc(k) + '</option>').join('');
+  const upList = isRem && (rem.upscalers || []).length ? rem.upscalers : (_comfyAssets.upscalers || []);
+  const upOpts = '<option value="">Auto (best installed)</option>' + upList.map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
   m.innerHTML =
     '<div class="cm-head">' +
       '<b>🎨 ComfyUI Studio</b>' +
       '<span class="cm-stat' + (_comfyAssets.comfy_up ? ' up' : '') + '">' + esc(statTxt) + '</span>' +
       '<button type="button" class="cm-x" id="cmClose" title="Close">✕</button>' +
     '</div>' +
+    '<div class="cm-mode' + (rem.online ? ' on' : '') + '" style="margin-bottom:8px;padding:7px 10px">' +
+      '<div style="min-width:0;flex:1">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+          '<b style="font-size:12px">🖥️ Remote GPU Connector</b>' +
+          '<span class="cm-stat' + (rem.online ? ' up' : '') + '" style="font-size:11px">' + esc(remStatTxt) + '</span>' +
+        '</div>' +
+        '<div style="display:flex;gap:4px;margin-top:5px;align-items:center">' +
+          '<input type="text" id="cmRemUrl" value="' + esc(rem.url || '') + '" placeholder="https://jaspers-pc.tail56c836.ts.net" style="flex:1;font-size:11px;padding:3px 6px">' +
+          '<button type="button" class="cm-pill" id="cmRemSave" title="Save & probe remote ComfyUI peer" style="padding:3px 8px">↻</button>' +
+          (rem.url ? ('<a href="' + esc(rem.url) + '" target="_blank" rel="noopener" class="cm-pill" style="padding:3px 8px;text-decoration:none" title="Open remote ComfyUI UI">↗</a>') : '') +
+        '</div>' +
+      '</div>' +
+    '</div>' +
     '<div class="cm-mode' + (c.imagineMode ? ' on' : '') + '">' +
-      '<div><b>Direct /imagine Mode</b><div style="font-size:11px;color:var(--muted)">Send plain messages straight to FLUX using the controls below (otherwise applies as /imagine defaults)</div></div>' +
+      '<div><b>Direct /imagine Mode</b><div style="font-size:11px;color:var(--muted)">Send plain messages straight to ComfyUI using the controls below (otherwise applies as /imagine defaults)</div></div>' +
       '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;font-weight:600"><input type="checkbox" id="cmDirect"' + (c.imagineMode ? ' checked' : '') + '> ' + (c.imagineMode ? 'ON' : 'OFF') + '</label>' +
     '</div>' +
     '<div class="cm-row"><div class="cm-lbl"><span>Model Engine</span><span>Active defaults</span></div><div class="cm-pills">' +
-      pill('family', 'flux3', '✨ FLUX 3 Image Klein') +
-      pill('family', 'flux2', '⚡ FLUX.2 Klein 9B') +
+      pill('family', 'flux3', '✨ FLUX 3 Klein') +
+      pill('family', 'krea2', '🎨 Krea 2 Turbo' + (kreaReady ? '' : ' (dl…)')) +
+      pill('family', 'flux2', '⚡ FLUX.2 9B') +
+      pill('family', 'remote_sdxl', (rem.online ? '🟢 ' : '⚪ ') + '5070 Ti · Illustrious') +
     '</div></div>' +
-    '<div class="cm-row"><div class="cm-lbl"><span>Speed / Quality</span><span>Lightning drafts → ✨ Refine 2×</span></div><div class="cm-pills">' +
-      pill('speed', 'turbo', '⚡ Turbo (4st · ~14s)') +
-      pill('speed', 'fast', '🚀 Fast Draft (6st · ~23s)') +
+    (isRem ? (
+      '<div class="cm-row"><div class="cm-lbl"><span>5070 Ti Checkpoint</span><span>' + (rem.checkpoints || []).length + ' installed</span></div>' +
+        '<select id="cmCkpt" style="width:100%">' + ckptOpts + '</select>' +
+      '</div>'
+    ) : '') +
+    '<div class="cm-row"><div class="cm-lbl"><span>Speed / Quality</span><span>' + (isRem ? '5070 Ti SDXL ~3-5s' : (c.family === 'krea2' ? 'Krea 2 Turbo 8 steps' : 'Lightning drafts → ✨ Refine 2×')) + '</span></div><div class="cm-pills">' +
+      pill('speed', 'turbo', '⚡ Turbo (4st)') +
+      pill('speed', 'fast', '🚀 Fast (6st)') +
       pill('speed', 'auto', '🤖 Auto (Director)') +
       pill('speed', 'hq', '💎 HQ (16st)') +
     '</div></div>' +
@@ -4357,7 +4401,7 @@ function renderComfyMenu() {
     '</div></div>' +
     '<div class="cm-grid">' +
       '<div><div class="cm-lbl"><span>Steps</span><span id="cmStepsVal">' + (c.steps > 0 ? c.steps : 'Auto') + '</span></div>' +
-        '<input type="range" id="cmSteps" min="0" max="30" step="1" value="' + (c.steps || 0) + '"></div>' +
+        '<input type="range" id="cmSteps" min="0" max="40" step="1" value="' + (c.steps || 0) + '"></div>' +
       '<div><div class="cm-lbl"><span>Timestep Shift α</span><span id="cmAlphaVal">' + (c.alpha > 0 ? c.alpha : 'Auto') + '</span></div>' +
         '<input type="range" id="cmAlpha" min="0" max="18" step="0.5" value="' + (c.alpha || 0) + '"></div>' +
       '<div><div class="cm-lbl"><span>Seed</span><span>' + (c.lastSeed != null ? ('Last: ' + c.lastSeed) : 'Random') + '</span></div>' +
@@ -4373,24 +4417,50 @@ function renderComfyMenu() {
         '</select><select id="cmBest" style="width:74px" title="Best-of-N Consistency Filter">' +
           [1,2,3,4].map(n => '<option value="' + n + '"' + ((c.bestOf||1)===n?' selected':'') + '>' + n + '×</option>').join('') +
         '</select></div></div>' +
-      '<div><div class="cm-lbl"><span>LoRA</span><span id="cmLoraStrVal">' + (c.lora ? ('str ' + c.loraStrength) : 'None') + '</span></div>' +
+      '<div><div class="cm-lbl"><span>LoRA' + (activeLoras.length > 20 ? (' (' + activeLoras.length + ')') : '') + '</span><span id="cmLoraStrVal">' + (c.lora ? ('str ' + c.loraStrength) : (isRem ? 'Director Auto' : 'None')) + '</span></div>' +
+        (activeLoras.length > 20 ? ('<input type="text" id="cmLoraSearch" placeholder="Filter LoRAs…" value="' + esc(_cmLoraFilter) + '" style="width:100%;margin-bottom:4px;font-size:11px;padding:3px 6px">') : '') +
         '<div style="display:flex;gap:4px"><select id="cmLora">' + loraOpts + '</select>' +
         '<input type="number" id="cmLoraStr" min="0.1" max="1.5" step="0.05" value="' + (c.loraStrength || 0.85) + '" style="width:64px"></div></div>' +
       '<div><div class="cm-lbl"><span>Upscaler Model</span><span>LLM Director</span></div>' +
         '<div style="display:flex;gap:4px"><select id="cmUp">' + upOpts + '</select>' +
-        '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt upsampling" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +
+        '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt/LoRA selection" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +
     '</div>' +
     '<div class="cm-foot">' +
-      '<button type="button" id="cmFreeVram" title="Ask ComfyUI to unload cached models from VRAM">🧹 Free Comfy VRAM</button>' +
+      '<button type="button" id="cmFreeVram" title="Ask ComfyUI (local & remote) to unload cached models from VRAM">🧹 Free Comfy VRAM</button>' +
       '<button type="button" id="cmReset">↺ Reset</button>' +
-      '<a href="' + esc(comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
+      '<a href="' + esc(isRem && rem.url ? rem.url : comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ' + (isRem ? '5070 Ti UI' : 'ComfyUI UI') + '</a>' +
     '</div>';
   m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
   m.querySelector('#cmDirect').onchange = (e) => { c.imagineMode = e.target.checked; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  m.querySelector('#cmRemSave').onclick = async () => {
+    const u = (m.querySelector('#cmRemUrl').value || '').trim();
+    const btn = m.querySelector('#cmRemSave'); btn.textContent = '…';
+    try {
+      const r = await fetch(BRIDGE + '/flux/remote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: u, enabled: !!u }) });
+      if (r.ok) _comfyAssets.remote = await r.json();
+    } catch {}
+    renderComfyMenu();
+  };
+  if (m.querySelector('#cmCkpt')) {
+    m.querySelector('#cmCkpt').onchange = (e) => { c.checkpoint = e.target.value; saveCfg(); syncComfyBtn(); };
+  }
+  if (m.querySelector('#cmLoraSearch')) {
+    m.querySelector('#cmLoraSearch').oninput = (e) => {
+      _cmLoraFilter = e.target.value || '';
+      const sel = m.querySelector('#cmLora');
+      const fl = _cmLoraFilter.trim().toLowerCase();
+      const list = fl ? activeLoras.filter(l => l.toLowerCase().includes(fl)).slice(0, 120) : activeLoras.slice(0, 120);
+      if (c.lora && activeLoras.includes(c.lora) && !list.includes(c.lora)) list.unshift(c.lora);
+      sel.innerHTML = '<option value="">' + (isRem ? '🤖 Auto (Director picks from ' + activeLoras.length + ')' : 'None') + '</option>' +
+        list.map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l.replace(/^Lora\\/i, '')) + '</option>').join('');
+    };
+  }
   m.querySelectorAll('.cm-pill[data-ck]').forEach(btn => {
     btn.onclick = () => {
+      const prevFam = c.family;
       c[btn.dataset.ck] = btn.dataset.cv;
       if (btn.dataset.ck === 'speed') c.steps = 0;
+      if (btn.dataset.ck === 'family' && prevFam !== c.family) { c.lora = ''; _cmLoraFilter = ''; }
       saveCfg(); syncComfyBtn(); renderComfyMenu();
     };
   });
@@ -4494,7 +4564,7 @@ function openImageLightbox(g, m) {
 
 function parseImagineCommand(arg) {
   const cm = comfyCfg();
-  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = (cm.lora ? (cm.lora + ':' + (cm.loraStrength || 0.85)) : ''), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = (cm.lora ? (cm.lora + ':' + (cm.loraStrength || 0.85)) : ''), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
   if (cm.aspect && cm.aspect !== 'auto' && COMFY_ASPECT_DIMS[cm.aspect]) {
     [width, height] = COMFY_ASPECT_DIMS[cm.aspect]; user_set_size = true;
   }
@@ -4529,6 +4599,9 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--hq\b/i.test(prompt)) { fast = null; steps = 16; user_set_steps = true; prompt = prompt.replace(/(?:^|\s)--hq\b/ig, ' '); }
   if (/(?:^|\s)--flux2\b/i.test(prompt)) { model_family = 'flux2'; prompt = prompt.replace(/(?:^|\s)--flux2\b/ig, ' '); }
   else if (/(?:^|\s)--flux3\b/i.test(prompt)) { model_family = 'flux3'; prompt = prompt.replace(/(?:^|\s)--flux3\b/ig, ' '); }
+  else if (/(?:^|\s)--krea2?\b/i.test(prompt)) { model_family = 'krea2'; prompt = prompt.replace(/(?:^|\s)--krea2?\b/ig, ' '); }
+  else if (/(?:^|\s)--(?:5070ti|remote|illustrious|sdxl)\b/i.test(prompt)) { model_family = 'remote_sdxl'; prompt = prompt.replace(/(?:^|\s)--(?:5070ti|remote|illustrious|sdxl)\b/ig, ' '); }
+  const ckM = /(?:^|\s)--(?:ckpt|checkpoint)=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (ckM) { checkpoint = (ckM[1] || ckM[2] || ckM[3] || '').trim(); if (!model_family || model_family === 'flux3') model_family = 'remote_sdxl'; prompt = prompt.replace(ckM[0], ' '); }
   if (/(?:^|\s)--(?:raw|no-upsample)\b/i.test(prompt)) { upsample = false; prompt = prompt.replace(/(?:^|\s)--(?:raw|no-upsample)\b/ig, ' '); }
   else if (/(?:^|\s)--upsample\b/i.test(prompt)) { upsample = true; prompt = prompt.replace(/(?:^|\s)--upsample\b/ig, ' '); }
   const stM = /(?:^|\s)--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; fast = null; user_set_steps = true; prompt = prompt.replace(stM[0], ' '); }
@@ -4539,7 +4612,7 @@ function parseImagineCommand(arg) {
   const lrM = /(?:^|\s)--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ' '); }
   if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
-  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, upsample, fast, alpha, user_set_size, user_set_steps };
+  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, upsample, fast, alpha, user_set_size, user_set_steps };
 }
 const _localFluxJobs = new Set();
 const _insertedRemoteFluxJobs = new Set();
@@ -4847,14 +4920,14 @@ function startGlobalFluxWatcher() {
 }
 
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
-  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false } = opts;
-  const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : 10);
+  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false } = opts;
+  const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'remote_sdxl' ? 1 : 10));
   const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
   const chatContext = buildFluxChatContext();
   for (const u of refs) pendingImgMeta.delete(u);
   const rawText = raw || ('/imagine ' + prompt);
-  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
-  const labelModel = (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein') + (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : ''));
+  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, checkpoint, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
+  const labelModel = (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein'))) + (model_family !== 'krea2' && model_family !== 'remote_sdxl' ? (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : '')) : '');
   const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   _localFluxJobs.add(jobId);
   const targetChat = cur;
@@ -4864,14 +4937,14 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
   const am = {
     role: 'assistant',
     text: '> ' + prompt,
-    modelName: (model_family === 'flux2' ? 'FLUX.2' : 'FLUX 3') + (fast ? (' · ' + (fast === 'turbo' ? 'Turbo' : 'Fast')) : '') + ' · ComfyUI',
+    modelName: (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2' : 'FLUX 3') + (fast ? (' · ' + (fast === 'turbo' ? 'Turbo' : 'Fast')) : ''))) + ' · ComfyUI',
     fluxOpts: savedOpts,
     savedAt: Date.now(),
     _fluxLive: {
       jobId, variant: labelModel, width, height,
       stage: 'starting',
-      label: (model_family !== 'flux2' && upsample !== false) ? 'LLM Director optimizing prompt & settings…' : ('Starting ' + labelModel + '…'),
-      step: 0, max_steps: steps || (fast === 'turbo' ? 4 : (fast === 'fast' ? 6 : (model_family === 'flux2' ? 4 : 16))), pct: 0,
+      label: (model_family === 'remote_sdxl' && upsample !== false) ? 'LLM Director picking 5070 Ti checkpoint & LoRAs…' : ((model_family !== 'flux2' && upsample !== false) ? 'LLM Director optimizing prompt & settings…' : ('Starting ' + labelModel + '…')),
+      step: 0, max_steps: steps || (model_family === 'remote_sdxl' ? 28 : (model_family === 'krea2' ? 8 : (fast === 'turbo' ? 4 : (fast === 'fast' ? 6 : (model_family === 'flux2' ? 4 : 16))))), pct: 0,
       elapsed_s: 0, eta_s: null, has_preview: false, preview_seq: 0, _loadedSeq: 0,
       upsampled_prompt: null, director_note: null,
     },
@@ -4888,7 +4961,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
+      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));

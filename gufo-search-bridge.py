@@ -1100,6 +1100,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, comfy_tools.flux_models())
             except Exception as e:
                 return self._send(500, {"ready": False, "error": str(e)})
+        if parsed_req.path == "/flux/remote":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                force = str((qs.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                return self._send(200, comfy_tools.remote_comfy_status(force=force))
+            except Exception as e:
+                return self._send(500, {"ok": False, "online": False, "error": str(e)})
         if parsed_req.path == "/flux/progress":
             try:
                 import comfy_tools
@@ -1508,6 +1516,7 @@ class Handler(BaseHTTPRequestHandler):
                 hires = bool(req.get("hires"))
                 upscaler = str(req.get("upscaler") or "").strip()
                 model_family = str(req.get("model_family") or "").strip().lower() or None
+                checkpoint = str(req.get("checkpoint") or "").strip()
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
@@ -1529,10 +1538,20 @@ class Handler(BaseHTTPRequestHandler):
                 if req.get("image") and str(req.get("image")).strip() not in ref_rels:
                     ref_rels.append(str(req.get("image")).strip())
                 job_id = str(req.get("job_id") or "").strip() or f"fx_{stamp}"
-                comfy_tools.flux_job_init(job_id, variant=("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"), width=w, height=h, prompt=prompt, chat_id=chat_id)
-                if not comfy_tools.up():
-                    comfy_tools.flux_job_update(job_id, stage="starting", label="Starting ComfyUI backend…", pct=2)
-                creative_tools._ensure_comfy()
+                init_var = (
+                    "5070 Ti · Illustrious" if model_family in ("remote", "remote_sdxl", "illustrious", "5070ti")
+                    else ("Krea 2 Turbo" if model_family == "krea2"
+                          else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"))
+                )
+                comfy_tools.flux_job_init(job_id, variant=init_var, width=w, height=h, prompt=prompt, chat_id=chat_id)
+                use_remote_now = (
+                    model_family in ("remote", "remote_sdxl", "illustrious", "5070ti")
+                    and bool(comfy_tools.remote_comfy_status(force=True, timeout=2.5).get("online"))
+                )
+                if not use_remote_now:
+                    if not comfy_tools.up():
+                        comfy_tools.flux_job_update(job_id, stage="starting", label="Starting local ComfyUI backend…", pct=2)
+                    creative_tools._ensure_comfy()
                 saved, secs, meta = comfy_tools.flux_generate(
                     prompt, out, width=w, height=h, steps=steps, seed=seed,
                     images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
@@ -1540,6 +1559,7 @@ class Handler(BaseHTTPRequestHandler):
                     model_family=model_family, upsample=upsample, job_id=job_id,
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
+                    checkpoint=checkpoint,
                 )
                 rel = saved.relative_to(_ws_path(".")).as_posix()
                 grid_rel = None
@@ -1585,10 +1605,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": comfy_tools.flux_interrupt()})
             except Exception as e:
                 return self._send(500, {"ok": False, "error": str(e)})
+        if self.path == "/flux/remote":
+            try:
+                import comfy_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 16000 else b"{}")
+                comfy_tools.remote_comfy_set_config(
+                    url=req.get("url"),
+                    enabled=req.get("enabled"),
+                    label=req.get("label"),
+                )
+                return self._send(200, comfy_tools.remote_comfy_status(force=True))
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
         if self.path == "/flux/free":
             try:
                 import time, comfy_tools
-                comfy_tools._comfy_free()
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 4000 else b"{}")
+                tgt = str(req.get("target") or "both").lower()
+                if tgt in ("local", "both"):
+                    comfy_tools._comfy_free()
+                if tgt in ("remote", "both"):
+                    rem = comfy_tools.remote_comfy_status(force=False)
+                    if rem.get("online") and rem.get("url"):
+                        comfy_tools._comfy_free(base_url=rem["url"])
                 time.sleep(0.4)
                 return self._send(200, {"ok": True, "dedicated_gb": gpu_dedicated_gb()})
             except Exception as e:

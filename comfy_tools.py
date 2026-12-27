@@ -10,10 +10,204 @@ COMFY = "http://127.0.0.1:8188"
 COMFY_WS = "ws://127.0.0.1:8188/ws"
 COMFY_DIR = Path(r"D:\LocalAI\ComfyUI_windows_portable\ComfyUI")
 FLUX_HISTORY_FILE = Path(r"D:\LocalAI\agent-workspace\flux\director_history.jsonl")
+REMOTE_COMFY_CONFIG = Path(r"D:\LocalAI\agent-workspace\flux\remote_config.json")
+REMOTE_COMFY_DEFAULT_URL = "https://jaspers-pc.tail56c836.ts.net"
 VIEW_NAMES = ["front", "front_right", "right", "back", "left", "front_left"]
 NEGATIVE = "watermark, text, ugly, deformed, noisy, blurry, low contrast, cropped, multiple objects, shadow, background clutter"
+SDXL_DEFAULT_NEGATIVE = "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry"
 
 _FLUX_HIST_LOCK = threading.Lock()
+_REMOTE_LOCK = threading.Lock()
+_REMOTE_CACHE = {"ts": 0.0, "url": "", "data": None}
+_ACTIVE_JOB_BACKEND = {}  # job_id -> base_url for interrupt routing
+
+
+def _norm_comfy_url(url):
+    u = str(url or "").strip().rstrip("/")
+    if u and not u.startswith(("http://", "https://")):
+        u = "https://" + u
+    return u
+
+
+def _ws_url_for(base_url):
+    b = _norm_comfy_url(base_url or COMFY)
+    if b.startswith("https://"):
+        return "wss://" + b[len("https://"):] + "/ws"
+    if b.startswith("http://"):
+        return "ws://" + b[len("http://"):] + "/ws"
+    return COMFY_WS
+
+
+def remote_comfy_get_config():
+    cfg = {"url": REMOTE_COMFY_DEFAULT_URL, "enabled": True, "label": "RTX 5070 Ti (Jasper's PC)"}
+    try:
+        if REMOTE_COMFY_CONFIG.is_file():
+            raw = json.loads(REMOTE_COMFY_CONFIG.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if raw.get("url"):
+                    cfg["url"] = _norm_comfy_url(raw["url"])
+                if "enabled" in raw:
+                    cfg["enabled"] = bool(raw["enabled"])
+                if raw.get("label"):
+                    cfg["label"] = str(raw["label"])[:64]
+    except Exception:
+        pass
+    return cfg
+
+
+def remote_comfy_set_config(url=None, enabled=None, label=None):
+    cfg = remote_comfy_get_config()
+    if url is not None:
+        cfg["url"] = _norm_comfy_url(url) or REMOTE_COMFY_DEFAULT_URL
+    if enabled is not None:
+        cfg["enabled"] = bool(enabled)
+    if label is not None and str(label).strip():
+        cfg["label"] = str(label).strip()[:64]
+    REMOTE_COMFY_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    REMOTE_COMFY_CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    with _REMOTE_LOCK:
+        _REMOTE_CACHE["ts"] = 0.0
+    return cfg
+
+
+def _extract_combo_options(node_info, field):
+    """Extract ComfyUI combo list from both legacy [[opts]] and v0.50+ ['COMBO', {'options': [...]}] formats."""
+    try:
+        spec = (node_info.get("input") or {}).get("required", {}).get(field)
+        if not spec:
+            return []
+        first = spec[0]
+        if isinstance(first, list):
+            return [str(x) for x in first if isinstance(x, str)]
+        if first == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict):
+            opts = spec[1].get("options") or []
+            return [str(x) for x in opts if isinstance(x, str)]
+    except Exception:
+        pass
+    return []
+
+
+def remote_comfy_status(force=False, timeout=2.5):
+    """Fast cached probe of the optional remote ComfyUI peer (e.g. RTX 5070 Ti over Tailscale).
+    Returns online status, GPU stats, checkpoints, UNETs, LoRAs (with category counts), and upscalers."""
+    cfg = remote_comfy_get_config()
+    url = cfg["url"]
+    now = time.time()
+    with _REMOTE_LOCK:
+        if (not force) and _REMOTE_CACHE["data"] is not None and _REMOTE_CACHE["url"] == url and (now - _REMOTE_CACHE["ts"]) < 30.0:
+            return dict(_REMOTE_CACHE["data"])
+
+    res = {
+        "ok": True,
+        "enabled": cfg["enabled"],
+        "url": url,
+        "label": cfg["label"],
+        "online": False,
+        "comfyui_version": "",
+        "gpu_name": "",
+        "vram_total_gb": None,
+        "vram_free_gb": None,
+        "running": 0,
+        "pending": 0,
+        "checkpoints": [],
+        "unets": [],
+        "clips": [],
+        "vaes": [],
+        "loras": [],
+        "lora_categories": {},
+        "upscalers": [],
+        "checked_at": int(now),
+    }
+    if not cfg["enabled"] or not url:
+        with _REMOTE_LOCK:
+            _REMOTE_CACHE.update({"ts": now, "url": url, "data": res})
+        return dict(res)
+
+    try:
+        st = json.load(urllib.request.urlopen(url + "/system_stats", timeout=timeout))
+        res["online"] = True
+        res["comfyui_version"] = str((st.get("system") or {}).get("comfyui_version") or "")
+        devs = st.get("devices") or []
+        if devs:
+            d0 = devs[0]
+            raw_name = str(d0.get("name") or "")
+            g_clean = raw_name.split(":")[1].strip() if ":" in raw_name else raw_name
+            res["gpu_name"] = re.sub(r"^\d+\s+", "", g_clean).strip() if "re" in globals() else g_clean.lstrip("0123456789 ").strip()
+            if d0.get("vram_total") is not None:
+                res["vram_total_gb"] = round(float(d0["vram_total"]) / (1024 ** 3), 1)
+            if d0.get("vram_free") is not None:
+                res["vram_free_gb"] = round(float(d0["vram_free"]) / (1024 ** 3), 1)
+        try:
+            q = json.load(urllib.request.urlopen(url + "/queue", timeout=timeout))
+            res["running"] = len(q.get("queue_running") or [])
+            res["pending"] = len(q.get("queue_pending") or [])
+        except Exception:
+            pass
+        for node_cls, field, key in (
+            ("CheckpointLoaderSimple", "ckpt_name", "checkpoints"),
+            ("UNETLoader", "unet_name", "unets"),
+            ("CLIPLoader", "clip_name", "clips"),
+            ("VAELoader", "vae_name", "vaes"),
+            ("LoraLoader", "lora_name", "loras"),
+            ("UpscaleModelLoader", "model_name", "upscalers"),
+        ):
+            try:
+                oi = json.load(urllib.request.urlopen(f"{url}/object_info/{node_cls}", timeout=max(timeout, 4.0)))
+                res[key] = _extract_combo_options(oi.get(node_cls) or {}, field)
+            except Exception:
+                pass
+        cats = {}
+        for l in res["loras"]:
+            parts = l.replace("/", "\\").split("\\")
+            ck = (parts[0] + "\\" + parts[1]) if len(parts) > 2 else (parts[0] if len(parts) > 1 else "Root")
+            cats[ck] = cats.get(ck, 0) + 1
+        res["lora_categories"] = cats
+    except Exception:
+        res["online"] = False
+
+    with _REMOTE_LOCK:
+        _REMOTE_CACHE.update({"ts": now, "url": url, "data": res})
+    return dict(res)
+
+
+def _shortlist_remote_loras(prompt, loras, chat_context=None, limit=42):
+    """Score remote LoRAs against the user's prompt & chat context so the LLM Director gets a compact, relevant catalog."""
+    import re
+    if not loras:
+        return []
+    ctx_txt = " ".join(str(t.get("content") or "")[:300] for t in (chat_context or [])[-6:] if isinstance(t, dict))
+    tokens = set(re.findall(r"[a-z0-9]{3,}", (str(prompt or "") + " " + ctx_txt).lower()))
+    stop = {"the", "and", "with", "for", "from", "that", "this", "into", "over", "under", "make", "image", "draw", "photo", "picture", "style", "look", "like", "very", "more", "some", "have", "her", "his", "she", "him"}
+    tokens -= stop
+
+    scored = []
+    style_defaults = []
+    for l in loras:
+        norm = l.replace("/", "\\")
+        low = norm.lower()
+        # Keep the Director's auto-shortlist focused on general-purpose Styles, Quality, Characters, LyCORIS, and Concepts
+        parts = norm.split("\\")
+        stem = Path(norm).stem.lower()
+        ltoks = set(re.findall(r"[a-z0-9]{3,}", stem.replace("_", " ").replace("-", " ")))
+        hits = 0
+        for tk in tokens:
+            if tk in ltoks:
+                hits += 3
+            elif len(tk) >= 4 and tk in stem:
+                hits += 2
+        if hits > 0:
+            scored.append((hits, norm))
+        elif len(parts) >= 2 and parts[1].lower() in ("quality modifiers", "styles"):
+            style_defaults.append(norm)
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    picked = [x[1] for x in scored[:limit]]
+    if len(picked) < limit:
+        for s in style_defaults:
+            if s not in picked:
+                picked.append(s)
+                if len(picked) >= limit:
+                    break
+    return picked[:limit]
 
 
 def flux_history_record(entry):
@@ -100,17 +294,21 @@ _FLUX_JOBS_LOCK = threading.Lock()
 _FLUX_LATEST_JOB = None
 
 _NODE_STAGE_LABELS = {
-    "UNETLoader": ("loading", "Loading FLUX transformer weights…"),
+    "CheckpointLoaderSimple": ("loading", "Loading checkpoint weights…"),
+    "CLIPSetLastLayer": ("loading", "Configuring CLIP layers…"),
+    "UNETLoader": ("loading", "Loading diffusion transformer weights…"),
     "CLIPLoader": ("loading", "Loading text/vision encoder…"),
     "VAELoader": ("loading", "Loading VAE…"),
+    "LoraLoader": ("loading", "Applying LoRA…"),
     "LoraLoaderModelOnly": ("loading", "Applying LoRA…"),
     "LoadImage": ("encoding", "Loading reference image…"),
     "ImageScaleToTotalPixels": ("encoding", "Scaling reference image…"),
     "VAEEncode": ("encoding", "Encoding reference latent…"),
     "ReferenceLatent": ("encoding", "Binding reference latent…"),
     "ReferenceMultiLatent": ("encoding", "Binding reference latents…"),
+    "TextEncodeQwenImageEditPlus": ("encoding", "Encoding style reference…"),
     "CLIPTextEncode": ("encoding", "Encoding prompt…"),
-    "ModelSamplingFlux": ("sampling", "Preparing FLUX timestep schedule…"),
+    "ModelSamplingFlux": ("sampling", "Preparing timestep schedule…"),
     "KSampler": ("sampling", "Sampling…"),
     "SamplerCustomAdvanced": ("sampling", "Sampling…"),
     "VAEDecode": ("decoding", "Decoding final image (VAE)…"),
@@ -268,12 +466,18 @@ def flux_job_preview(job_id=None):
         return rec["preview_bytes"], rec.get("preview_mime") or "image/jpeg"
 
 
-def flux_interrupt():
-    try:
-        _post("/interrupt", {})
-        return True
-    except Exception:
-        return False
+def flux_interrupt(base_url=None):
+    ok = False
+    targets = [base_url] if base_url else list(dict.fromkeys([COMFY] + list(_ACTIVE_JOB_BACKEND.values())))
+    for t in targets:
+        if not t:
+            continue
+        try:
+            _post("/interrupt", {}, base_url=t)
+            ok = True
+        except Exception:
+            pass
+    return ok
 
 
 def flux_queue_status():
@@ -319,24 +523,49 @@ def _parse_comfy_preview(raw):
     return None, None
 
 
-def up():
+def up(base_url=None):
     try:
-        urllib.request.urlopen(COMFY + "/system_stats", timeout=3)
+        urllib.request.urlopen(_norm_comfy_url(base_url or COMFY) + "/system_stats", timeout=3)
         return True
     except Exception:
         return False
 
 
-def _post(path, obj):
-    req = urllib.request.Request(COMFY + path, json.dumps(obj).encode(), {"Content-Type": "application/json"})
+def _post(path, obj, base_url=None):
+    base = _norm_comfy_url(base_url or COMFY)
+    req = urllib.request.Request(base + path, json.dumps(obj).encode(), {"Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(req, timeout=60))
 
 
-def _run(wf, timeout=1800, job_id=None, stage_prefix=""):
+def _fetch_output_image(img_info, dst_path, base_url=None):
+    """Copy a local ComfyUI output image or download it over HTTP /view from a remote ComfyUI peer."""
+    import urllib.parse
+    base = _norm_comfy_url(base_url or COMFY)
+    dst = Path(dst_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if base == COMFY:
+        src = COMFY_DIR / "output" / img_info.get("subfolder", "") / img_info["filename"]
+        shutil.copy(src, dst)
+        return dst
+    qs = urllib.parse.urlencode({
+        "filename": img_info.get("filename") or "",
+        "subfolder": img_info.get("subfolder") or "",
+        "type": img_info.get("type") or "output",
+    })
+    with urllib.request.urlopen(f"{base}/view?{qs}", timeout=60) as resp:
+        dst.write_bytes(resp.read())
+    return dst
+
+
+def _run(wf, timeout=1800, job_id=None, stage_prefix="", base_url=None):
+    base = _norm_comfy_url(base_url or COMFY)
+    ws_base = _ws_url_for(base)
     cid = f"lmrunner-{uuid.uuid4().hex[:8]}"
     stop_ws = threading.Event()
     ws_ready = threading.Event()
     ws_prompt_id = {"pid": None}
+    if job_id:
+        _ACTIVE_JOB_BACKEND[str(job_id)] = base
 
     def _ws_loop():
         try:
@@ -345,7 +574,7 @@ def _run(wf, timeout=1800, job_id=None, stage_prefix=""):
             ws_ready.set()
             return
         try:
-            with ws_connect(f"{COMFY_WS}?clientId={cid}", open_timeout=4, close_timeout=2, max_size=16 * 1024 * 1024) as ws:
+            with ws_connect(f"{ws_base}?clientId={cid}", open_timeout=5, close_timeout=2, max_size=16 * 1024 * 1024) as ws:
                 ws_ready.set()
                 while not stop_ws.is_set():
                     try:
@@ -412,14 +641,14 @@ def _run(wf, timeout=1800, job_id=None, stage_prefix=""):
     if job_id:
         ws_thread = threading.Thread(target=_ws_loop, daemon=True)
         ws_thread.start()
-        ws_ready.wait(timeout=2.5)
+        ws_ready.wait(timeout=3.0)
 
     try:
-        pid = _post("/prompt", {"prompt": wf, "client_id": cid})["prompt_id"]
+        pid = _post("/prompt", {"prompt": wf, "client_id": cid}, base_url=base)["prompt_id"]
         ws_prompt_id["pid"] = pid
         t0 = time.time()
         while time.time() - t0 < timeout:
-            h = json.load(urllib.request.urlopen(f"{COMFY}/history/{pid}", timeout=30))
+            h = json.load(urllib.request.urlopen(f"{base}/history/{pid}", timeout=30))
             if pid in h and h[pid].get("status", {}).get("completed") is not None:
                 st = h[pid]["status"]
                 if st.get("status_str") != "success":
@@ -430,6 +659,8 @@ def _run(wf, timeout=1800, job_id=None, stage_prefix=""):
         raise TimeoutError("ComfyUI did not finish in time")
     finally:
         stop_ws.set()
+        if job_id:
+            _ACTIVE_JOB_BACKEND.pop(str(job_id), None)
         if ws_thread is not None:
             ws_thread.join(timeout=1.5)
 
@@ -479,9 +710,31 @@ def _whiten(src, dst):
     im.save(dst)
 
 
-def _upload(path, name):
-    shutil.copy(path, COMFY_DIR / "input" / name)
-    return name
+def _upload(path, name, base_url=None):
+    base = _norm_comfy_url(base_url or COMFY)
+    if base == COMFY:
+        shutil.copy(path, COMFY_DIR / "input" / name)
+        return name
+    raw = Path(path).read_bytes()
+    boundary = f"----LMRBoundary{uuid.uuid4().hex}"
+    ext = Path(name).suffix.lower()
+    mime = "image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png")
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="image"; filename="{name}"\r\n'
+        f"Content-Type: {mime}\r\n\r\n"
+    ).encode("utf-8") + raw + (
+        f"\r\n--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n'
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        base + "/upload/image",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    resp = json.load(urllib.request.urlopen(req, timeout=45))
+    return resp.get("name") or name
 
 
 def views_to_mesh(view_dir, out_glb, seed=42, steps=30, swap_sides=True, previews=True, octree=256):
@@ -566,6 +819,9 @@ def segment_parts(view_dir, parts, box_threshold=0.25, object_name=""):
 FLUX_PRESETS = [
     ("FLUX 3 Image Klein", "flux3-image-klein-bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 16, 1.0, "flux3"),
     ("FLUX 3 Image Klein Base", "flux3-image-klein-base-bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 36, 3.5, "flux3"),
+    ("Krea 2 Turbo", "krea2_turbo_bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 8, 1.0, "krea2"),
+    ("Krea 2 Turbo FP8", "krea2_turbo_fp8_scaled.safetensors", "qwen3vl_4b_bf16.safetensors", 8, 1.0, "krea2"),
+    ("Krea 2 RAW", "krea2_raw_bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 52, 3.5, "krea2"),
     ("FLUX.2 Klein 9B FP8", "flux-2-klein-9b-fp8.safetensors", "qwen_3_8b_fp8mixed.safetensors", 4, 1.0, "flux2"),
     ("FLUX.2 Klein 9B", "flux-2-klein-9b.safetensors", "qwen_3_8b.safetensors", 4, 1.0, "flux2"),
     ("FLUX.2 Klein 4B", "flux-2-klein-4b.safetensors", "qwen_3_4b.safetensors", 4, 1.0, "flux2"),
@@ -813,14 +1069,173 @@ def upsample_flux3_prompt(
     return raw, round(time.time() - t0, 2), None, {}
 
 
+def direct_remote_sdxl_prompt(
+    prompt,
+    checkpoints,
+    loras,
+    width=1024,
+    height=1024,
+    user_set_size=False,
+    user_set_steps=False,
+    user_ckpt="",
+    user_lora="",
+    chat_context=None,
+    ref_rels=None,
+    use_cross_chat=False,
+    llm_base="http://127.0.0.1:8080/v1",
+):
+    """LLM Director for the remote RTX 5070 Ti Illustrious/SDXL ComfyUI peer.
+    Selects the best matching checkpoint from the remote catalog, optionally picks 0-3 relevant LoRAs from the
+    shortlisted remote LoRA catalog, and formats an Illustrious/NoobAI-friendly prompt + negative prompt.
+    Returns (caption, negative, secs, model_id, tweaks_dict)."""
+    import re
+    raw = str(prompt or "").strip()
+    t0 = time.time()
+    if not raw:
+        return raw, SDXL_DEFAULT_NEGATIVE, 0.0, None, {}
+
+    short_loras = _shortlist_remote_loras(raw, loras, chat_context=chat_context, limit=45)
+    ctx_lines = []
+    if isinstance(chat_context, list) and chat_context:
+        budget, used, picked = 3200, 0, []
+        for turn in reversed(chat_context[-10:]):
+            if not isinstance(turn, dict):
+                continue
+            role = str(turn.get("role") or "user").upper()
+            txt = str(turn.get("content") or "").strip()[:700]
+            if not txt:
+                continue
+            line = f"[{role}]: {txt}"
+            if used + len(line) > budget and picked:
+                break
+            picked.append(line)
+            used += len(line)
+        picked.reverse()
+        ctx_lines = picked
+    hist_block = flux_history_context_block(ref_rels=ref_rels, limit=4) if use_cross_chat else ""
+
+    sys_msg = (
+        "You are the Creative Director for an Illustrious / NoobAI / SDXL ComfyUI renderer running on an RTX 5070 Ti.\n"
+        "Your job is to translate the user's request (and any relevant prior chat context) into:\n"
+        "1) A crisp Illustrious/SDXL positive prompt (`caption`) combining strong quality cues (e.g. 'masterpiece, best quality, amazing quality') with concrete visual descriptors/tags (subject, clothing, lighting, framing, medium, colors).\n"
+        "2) A concise tailored negative prompt (`negative`).\n"
+        "3) The best matching `checkpoint` EXACTLY as spelled in AVAILABLE CHECKPOINTS (choose Anime\\ for anime/cel-shaded, 2.5D\\ for semi-realistic/3DCG/painterly, Realism\\ for photorealistic/cinematic photography, Toon\\ for cartoon/western toon).\n"
+        "4) Optional `loras` (0 to 2 items max, each as \"<exact_name_from_list>:<strength>\" where strength is 0.45..0.95) ONLY when a LoRA from AVAILABLE LORAS clearly enhances the requested art style or concept. Do not force LoRAs if none fit well.\n\n"
+        "Return ONLY one compact JSON object (no markdown fences, no commentary) with keys:\n"
+        "- \"caption\": string\n"
+        "- \"negative\": string\n"
+        "- \"checkpoint\": exact string from AVAILABLE CHECKPOINTS\n"
+        "- \"loras\": array of 0-2 strings like \"Lora\\\\Styles\\\\foo.safetensors:0.75\"\n"
+        "- \"aspect\": one of \"keep\", \"1:1\", \"16:9\", \"9:16\", \"3:2\", \"2:3\", \"4:3\", \"3:4\""
+        + (" (MUST be \"keep\")\n" if user_set_size else "\n")
+        + "- \"steps\": integer 24 to 34\n"
+        "- \"cfg\": float 4.5 to 7.0\n"
+        "- \"note\": very short 4-8 word summary of checkpoint/LoRA choices"
+    )
+
+    parts = []
+    if ctx_lines:
+        parts.append("PRIOR CONVERSATION CONTEXT:\n" + "\n".join(ctx_lines))
+    if hist_block:
+        parts.append(hist_block)
+    if user_ckpt:
+        parts.append(f"LOCKED CHECKPOINT (keep this exact value): {user_ckpt}")
+    else:
+        parts.append("AVAILABLE CHECKPOINTS:\n" + "\n".join(checkpoints[:40]))
+    if user_lora:
+        parts.append(f"LOCKED LORA (user explicitly picked; return empty loras array so theirs is preserved): {user_lora}")
+    elif short_loras:
+        parts.append("AVAILABLE LORAS (shortlist relevant to this request):\n" + "\n".join(short_loras))
+    parts.append(f"USER REQUEST:\n{raw}\nReturn the JSON object.")
+    user_msg = "\n\n".join(parts)
+
+    ckpt_lookup = {c.lower(): c for c in checkpoints}
+    lora_lookup = {l.replace("/", "\\").lower(): l for l in loras}
+    lora_stem_lookup = {Path(l).stem.lower(): l for l in loras}
+
+    _META_REFUSAL_RE = re.compile(
+        r"^(?:i(?:'m| am)?\s+(?:sorry|unable|cannot|can't)|sorry[,.! ]|as an ai\b|"
+        r"i\s+(?:cannot|can't|won't|will not)\s+(?:fulfill|generate|assist|comply|create|expand|write|provide))",
+        re.I,
+    )
+
+    for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=3) as mr:
+                md = json.load(mr)
+                mid = ((md.get("data") or [{}])[0]).get("id") or "local"
+            payload = json.dumps({
+                "model": mid,
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+                "temperature": 0.45,
+                "max_tokens": 900,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=45) as cr:
+                ch = (json.load(cr).get("choices") or [{}])[0]
+                txt = ((ch.get("message") or {}).get("content") or "").strip()
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            txt_clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I).strip()
+            idx = txt_clean.find("{")
+            if idx < 0:
+                continue
+            obj, _ = json.JSONDecoder().raw_decode(txt_clean[idx:])
+            if not isinstance(obj, dict):
+                continue
+            cap = str(obj.get("caption") or "").strip()
+            if len(cap) < 16 or _META_REFUSAL_RE.match(cap):
+                continue
+            neg = str(obj.get("negative") or "").strip() or SDXL_DEFAULT_NEGATIVE
+            tw = {}
+            if (not user_ckpt) and isinstance(obj.get("checkpoint"), str):
+                ck_raw = obj["checkpoint"].strip().replace("/", "\\")
+                ck_hit = ckpt_lookup.get(ck_raw.lower())
+                if not ck_hit:
+                    ck_hit = next((c for c in checkpoints if Path(c).stem.lower() == Path(ck_raw).stem.lower()), None)
+                if ck_hit:
+                    tw["checkpoint"] = ck_hit
+            if (not user_lora) and isinstance(obj.get("loras"), list):
+                picked_loras = []
+                for item in obj["loras"][:3]:
+                    s = str(item or "").strip()
+                    if not s:
+                        continue
+                    lp, _, ls = s.rpartition(":")
+                    if lp and ls.replace(".", "", 1).replace("-", "", 1).isdigit():
+                        lname, lstr = lp.strip().replace("/", "\\"), max(0.2, min(1.2, float(ls)))
+                    else:
+                        lname, lstr = s.replace("/", "\\"), 0.75
+                    hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
+                    if hit and not any(x.startswith(hit + ":") for x in picked_loras):
+                        picked_loras.append(f"{hit}:{lstr:.2f}")
+                if picked_loras:
+                    tw["loras"] = picked_loras
+            asp = str(obj.get("aspect") or "keep").strip()
+            if (not user_set_size) and asp in _ASPECT_MAP:
+                tw["aspect"] = asp
+                tw["width"], tw["height"] = _ASPECT_MAP[asp]
+            if (not user_set_steps) and isinstance(obj.get("steps"), (int, float)):
+                tw["steps"] = max(20, min(40, int(round(obj["steps"]))))
+            if isinstance(obj.get("cfg"), (int, float)):
+                tw["cfg"] = round(max(3.5, min(8.5, float(obj["cfg"]))), 2)
+            if obj.get("note"):
+                tw["note"] = str(obj["note"]).strip()[:90]
+            return cap, neg, round(time.time() - t0, 2), mid, tw
+        except Exception:
+            continue
+    return raw, SDXL_DEFAULT_NEGATIVE, round(time.time() - t0, 2), None, {}
+
+
 def flux_models(family=None):
-    """Detect installed FLUX 3 Klein / FLUX.2 Klein stacks in ComfyUI/models (prefers FLUX 3 Klein BF16 unless family='flux2')."""
+    """Detect installed FLUX 3 Klein / Krea 2 / FLUX.2 Klein stacks in local ComfyUI/models plus optional remote 5070 Ti peer."""
     dm = COMFY_DIR / "models" / "diffusion_models"
     te = COMFY_DIR / "models" / "text_encoders"
     vd = COMFY_DIR / "models" / "vae"
-    vae = next((n for n in ("flux2-vae.safetensors", "full_encoder_small_decoder.safetensors") if (vd / n).is_file()), None)
+    flux_vae = next((n for n in ("flux2-vae.safetensors", "full_encoder_small_decoder.safetensors") if (vd / n).is_file()), None)
+    krea_vae = next((n for n in ("qwen_image_vae.safetensors",) if (vd / n).is_file()), None)
     wf_dir = COMFY_DIR / "user" / "default" / "workflows"
-    workflows = sorted(p.name for p in wf_dir.glob("*flux*.json")) if wf_dir.is_dir() else []
+    workflows = sorted(p.name for p in wf_dir.glob("*.json") if ("flux" in p.name.lower() or "krea" in p.name.lower())) if wf_dir.is_dir() else []
     lora_dir = COMFY_DIR / "models" / "loras"
     loras = sorted(p.name for p in lora_dir.glob("*.safetensors")) if lora_dir.is_dir() else []
     up_dir = COMFY_DIR / "models" / "upscale_models"
@@ -829,29 +1244,32 @@ def flux_models(family=None):
     available = []
     chosen = None
     for label, unet, clip, def_steps, def_cfg, fam in FLUX_PRESETS:
-        if (dm / unet).is_file() and (te / clip).is_file() and vae:
-            available.append({"variant": label, "family": fam, "unet": unet, "clip": clip, "default_steps": def_steps, "default_cfg": def_cfg})
+        need_vae = krea_vae if fam == "krea2" else flux_vae
+        if (dm / unet).is_file() and (te / clip).is_file() and need_vae:
+            available.append({"variant": label, "family": fam, "unet": unet, "clip": clip, "vae": need_vae, "default_steps": def_steps, "default_cfg": def_cfg})
             if chosen is None and (want_fam is None or fam == want_fam):
-                chosen = (label, unet, clip, def_steps, def_cfg, fam)
+                chosen = (label, unet, clip, need_vae, def_steps, def_cfg, fam)
+    rem = remote_comfy_status(force=False)
     if chosen is not None:
-        label, unet, clip, def_steps, def_cfg, fam = chosen
+        label, unet, clip, use_vae, def_steps, def_cfg, fam = chosen
         return {
-            "ready": True, "variant": label, "family": fam, "unet": unet, "clip": clip, "vae": vae,
+            "ready": True, "variant": label, "family": fam, "unet": unet, "clip": clip, "vae": use_vae,
             "default_steps": def_steps, "default_cfg": def_cfg,
             "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
-            "available": available, "missing": [],
+            "available": available, "missing": [], "remote": rem,
         }
     missing = []
     if not any((dm / u).is_file() for _, u, _, _, _, f in FLUX_PRESETS if want_fam is None or f == want_fam):
-        missing.append("diffusion_models/flux3-image-klein-bf16.safetensors" if want_fam != "flux2" else "diffusion_models/flux-2-klein-9b.safetensors")
+        missing.append("diffusion_models/krea2_turbo_bf16.safetensors" if want_fam == "krea2" else ("diffusion_models/flux3-image-klein-bf16.safetensors" if want_fam != "flux2" else "diffusion_models/flux-2-klein-9b.safetensors"))
     if not any((te / c).is_file() for _, _, c, _, _, f in FLUX_PRESETS if want_fam is None or f == want_fam):
         missing.append("text_encoders/qwen3vl_4b_bf16.safetensors" if want_fam != "flux2" else "text_encoders/qwen_3_8b.safetensors")
-    if not vae:
-        missing.append("vae/flux2-vae.safetensors")
+    if (want_fam == "krea2" and not krea_vae) or (want_fam != "krea2" and not flux_vae):
+        missing.append("vae/qwen_image_vae.safetensors" if want_fam == "krea2" else "vae/flux2-vae.safetensors")
     return {
-        "ready": False, "variant": "", "family": want_fam or "", "unet": None, "clip": None, "vae": vae,
-        "default_steps": 16 if want_fam != "flux2" else 4, "default_cfg": 1.0,
-        "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "available": available, "missing": missing,
+        "ready": False, "variant": "", "family": want_fam or "", "unet": None, "clip": None, "vae": krea_vae if want_fam == "krea2" else flux_vae,
+        "default_steps": 8 if want_fam == "krea2" else (16 if want_fam != "flux2" else 4), "default_cfg": 1.0,
+        "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
+        "available": available, "missing": missing, "remote": rem,
     }
 
 
@@ -888,25 +1306,191 @@ def flux_generate(
     chat_context=None,
     ref_rels=None,
     use_cross_chat=False,
+    checkpoint="",
 ):
-    """Run FLUX 3 Image Klein (default) or FLUX.2 Klein Text-to-Image / Multi-Reference Image Edit via ComfyUI API,
-    with single-pass local LLM Director + prompt upsampling, Lightning fast-draft mode (--fast / --turbo),
-    live WebSocket step/preview tracking, optional LocalAIConsistencyFilter, and Real-ESRGAN / Hires upscaling.
+    """Run FLUX 3 Image Klein (default), Krea 2 Turbo (12B), FLUX.2 Klein, or Remote RTX 5070 Ti Illustrious/SDXL
+    (with its 300+ LoRA catalog & 32 checkpoints, auto-falling back to local FLUX 3 if offline) via ComfyUI API.
     Returns (Path, seconds, meta_dict)."""
     global _LAST_FLUX_FAMILY
     import math, random
+
+    req_fam = str(model_family or "").strip().lower()
+    want_remote = req_fam in ("remote", "remote_sdxl", "illustrious", "5070ti")
+    fallback_prefix = ""
+
+    # --- Optional Remote RTX 5070 Ti ComfyUI Peer (Illustrious / SDXL + 300+ LoRAs) ---
+    if want_remote:
+        rem = remote_comfy_status(force=True, timeout=3.0)
+        if rem.get("online") and rem.get("checkpoints"):
+            base_url = rem["url"]
+            gpu_lbl = rem.get("gpu_name") or rem.get("label") or "Remote GPU"
+            w = max(512, min(1536, int(round(int(width) / 16) * 16)))
+            h = max(512, min(1536, int(round(int(height) / 16) * 16)))
+            st = max(12, min(50, int(steps))) if steps is not None else 28
+            c = float(cfg) if cfg is not None else 5.5
+            refs = []
+            if image:
+                refs.append(image)
+            for im in (images or []):
+                if im:
+                    refs.append(im)
+            refs = refs[:1]
+            out = Path(out_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+
+            ckpts = rem["checkpoints"]
+            rem_loras = rem.get("loras") or []
+            chosen_ckpt = ""
+            if str(checkpoint or "").strip():
+                cq = str(checkpoint).strip().replace("/", "\\").lower()
+                chosen_ckpt = next((x for x in ckpts if x.replace("/", "\\").lower() == cq or Path(x).stem.lower() == Path(cq).stem.lower()), "")
+            user_locked_ckpt = bool(chosen_ckpt)
+
+            do_dir = (True if upsample is None else bool(upsample))
+            effective_prompt = str(prompt)
+            neg_prompt = SDXL_DEFAULT_NEGATIVE
+            upsampled_prompt = None
+            upsample_secs = 0.0
+            upsample_model = None
+            director_tweaks = {}
+            dir_loras = []
+            if do_dir:
+                if job_id:
+                    flux_job_update(job_id, variant=f"{gpu_lbl} · Illustrious", width=w, height=h, max_steps=st,
+                                    stage="upsampling", label=f"LLM Director picking checkpoint & LoRAs ({len(rem_loras)} available)…", pct=4)
+                cap, neg, up_s, up_mid, tw = direct_remote_sdxl_prompt(
+                    prompt, ckpts, rem_loras, width=w, height=h,
+                    user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
+                    user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(),
+                    chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
+                )
+                director_tweaks = tw or {}
+                if (not user_locked_ckpt) and director_tweaks.get("checkpoint"):
+                    chosen_ckpt = director_tweaks["checkpoint"]
+                if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):
+                    w, h = int(director_tweaks["width"]), int(director_tweaks["height"])
+                if (not user_set_steps) and (steps is None) and director_tweaks.get("steps"):
+                    st = int(director_tweaks["steps"])
+                if cfg is None and director_tweaks.get("cfg"):
+                    c = float(director_tweaks["cfg"])
+                if director_tweaks.get("loras") and not str(lora or "").strip():
+                    dir_loras = list(director_tweaks["loras"])
+                if up_mid and cap:
+                    effective_prompt = cap
+                    neg_prompt = neg or SDXL_DEFAULT_NEGATIVE
+                    upsampled_prompt = cap
+                    upsample_secs = up_s
+                    upsample_model = up_mid
+
+            if not chosen_ckpt:
+                # Sensible default from remote catalog
+                chosen_ckpt = next((x for x in ckpts if "hassaku" in x.lower() or "waiillustrious" in x.lower() or "jibmix" in x.lower()), ckpts[0])
+
+            # Resolve user-specified + Director-picked LoRAs against remote catalog
+            lora_lookup = {x.replace("/", "\\").lower(): x for x in rem_loras}
+            lora_stem_lookup = {Path(x).stem.lower(): x for x in rem_loras}
+            raw_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()] or dir_loras
+            resolved_loras = []
+            for raw_l in raw_lora_specs[:4]:
+                lp, _, ls = raw_l.rpartition(":")
+                if lp and ls.replace(".", "", 1).replace("-", "", 1).isdigit():
+                    lname, lstr = lp.strip().replace("/", "\\"), max(-2.0, min(2.0, float(ls)))
+                else:
+                    lname, lstr = raw_l.replace("/", "\\"), 0.8
+                hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
+                if hit:
+                    resolved_loras.append((hit, lstr))
+
+            ckpt_short = Path(chosen_ckpt).stem
+            v_label = f"5070 Ti · {ckpt_short}"
+            dn_parts = [gpu_lbl, ckpt_short]
+            if resolved_loras:
+                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(Path(x[0]).stem[:24] for x in resolved_loras) + ")")
+            if director_tweaks.get("note"):
+                dn_parts.append(director_tweaks["note"])
+            director_note = " · ".join(dn_parts)
+
+            if job_id:
+                flux_job_update(
+                    job_id, variant=v_label, width=w, height=h, max_steps=st, stage="loading", pct=10,
+                    label=f"Dispatching to {gpu_lbl} ({ckpt_short})…",
+                    upsampled_prompt=upsampled_prompt, upsample_model=upsample_model, upsample_secs=upsample_secs,
+                    director_note=director_note,
+                )
+
+            sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+            stamp = int(time.time() * 1000)
+            wf = {
+                "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
+                "2": {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}},
+            }
+            model_ref, clip_ref, vae_ref = ["1", 0], ["2", 0], ["1", 2]
+            applied_loras = []
+            for lidx, (lname, lstr) in enumerate(resolved_loras):
+                lnode = f"lora_{lidx}"
+                wf[lnode] = {"class_type": "LoraLoader", "inputs": {
+                    "model": model_ref, "clip": clip_ref, "lora_name": lname,
+                    "strength_model": lstr, "strength_clip": lstr,
+                }}
+                model_ref, clip_ref = [lnode, 0], [lnode, 1]
+                applied_loras.append(f"{lname}:{lstr:.2f}")
+
+            wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": clip_ref}}
+            wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": neg_prompt, "clip": clip_ref}}
+            denoise_v = 1.0
+            if refs:
+                ref_name = _upload(refs[0], f"lmr_rem_ref_{stamp}{Path(refs[0]).suffix or '.png'}", base_url=base_url)
+                wf["6a"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+                wf["6b"] = {"class_type": "ImageScale", "inputs": {"image": ["6a", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
+                wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6b", 0], "vae": vae_ref}}
+                denoise_v = 0.65
+            else:
+                wf["6"] = {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}}
+
+            wf["11"] = {"class_type": "KSampler", "inputs": {
+                "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
+                "seed": sd, "steps": st, "cfg": c, "sampler_name": "euler_ancestral", "scheduler": "normal", "denoise": denoise_v,
+            }}
+            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": vae_ref}}
+            wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": f"lmrunner/rem_{stamp}"}}
+
+            imgs, secs = _run(wf, timeout=300, job_id=job_id, stage_prefix="5070 Ti", base_url=base_url)
+            if not imgs:
+                raise RuntimeError("Remote 5070 Ti workflow completed without producing an image")
+            _fetch_output_image(imgs[0], out, base_url=base_url)
+            total_secs = upsample_secs + secs
+            meta = {
+                "variant": v_label, "family": "remote_sdxl", "remote": True, "remote_url": base_url,
+                "checkpoint": chosen_ckpt, "unet": chosen_ckpt, "clip": "SDXL CLIP", "vae": "baked",
+                "width": w, "height": h, "steps": st, "cfg": c, "alpha": None,
+                "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
+                "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
+                "upsample_model": upsample_model, "upsample_secs": upsample_secs,
+                "director_note": director_note, "negative_prompt": neg_prompt,
+                "secs": round(total_secs, 2), "grid_path": None, "consistency": None,
+            }
+            if job_id:
+                flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+            return out, total_secs, meta
+        else:
+            fallback_prefix = "5070 Ti offline → local FLUX 3"
+            model_family = "flux3"
+
     info = flux_models(family=model_family)
     if not info["ready"]:
         if job_id:
-            flux_job_update(job_id, stage="error", done=True, error="FLUX models not ready.")
-        raise RuntimeError("FLUX models not ready. Missing: " + ", ".join(info["missing"]))
+            flux_job_update(job_id, stage="error", done=True, error="Image models not ready.")
+        raise RuntimeError("Image models not ready. Missing: " + ", ".join(info["missing"]))
     is_flux3 = (info.get("family") == "flux3")
+    is_krea2 = (info.get("family") == "krea2")
     cur_fam = info.get("family") or ("flux3" if is_flux3 else "flux2")
     fast_mode = ("turbo" if str(fast or "").lower() == "turbo" else ("fast" if fast else None))
     w = max(512, min(1536, int(round(int(width) / 16) * 16)))
     h = max(512, min(1536, int(round(int(height) / 16) * 16)))
     if steps is not None:
         st = max(1, min(60, int(steps)))
+    elif is_krea2:
+        st = max(4, min(60, int(info["default_steps"])))
     elif is_flux3 and fast_mode == "turbo":
         st = 4
     elif is_flux3 and fast_mode == "fast":
@@ -916,20 +1500,20 @@ def flux_generate(
     if job_id:
         if job_id not in _FLUX_JOBS:
             flux_job_init(job_id, variant=info["variant"], width=w, height=h, prompt=prompt)
-        v_tag = info["variant"] + (" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else ""))
+        v_tag = info["variant"] + ((" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else "")) if is_flux3 else "")
         flux_job_update(job_id, variant=v_tag, width=w, height=h, max_steps=st, stage="loading", label=f"Preparing {v_tag}…")
-    # Free cached ComfyUI weights when switching between FLUX 3 and FLUX 2 to prevent VRAM OOM alongside loaded LLMs
+    # Free cached ComfyUI weights when switching between FLUX 3 / Krea 2 / FLUX 2 to prevent VRAM OOM alongside loaded LLMs
     if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != cur_fam:
         _comfy_free()
     _LAST_FLUX_FAMILY = cur_fam
     c = float(cfg if cfg is not None else info["default_cfg"])
     has_quoted_text = bool((expected_text or "").strip()) or ('"' in str(prompt)) or ('\u201c' in str(prompt))
-    # Auto-enable Best-of-4 + strict OCR only on FLUX.2; FLUX 3 handles text natively in 1 pass unless user opts in
-    if (not is_flux3) and has_quoted_text and int(best_of or 1) <= 1:
+    # Auto-enable Best-of-4 + strict OCR only on FLUX.2; FLUX 3 and Krea 2 run single-pass unless user opts in
+    if (not is_flux3) and (not is_krea2) and has_quoted_text and int(best_of or 1) <= 1:
         batch = 4
     else:
         batch = max(1, min(4, int(best_of or 1)))
-    effective_strict = bool(strict) or ((not is_flux3) and has_quoted_text)
+    effective_strict = bool(strict) or ((not is_flux3) and (not is_krea2) and has_quoted_text)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     refs = []
@@ -938,11 +1522,11 @@ def flux_generate(
     for im in (images or []):
         if im:
             refs.append(im)
-    refs = refs[:10 if is_flux3 else 4]
-    use_filter = (batch > 1) or bool(strict) or bool((expected_text or "").strip()) or ((not is_flux3) and has_quoted_text)
+    refs = refs[:10 if is_flux3 else (1 if is_krea2 else 4)]
+    use_filter = (batch > 1) or bool(strict) or bool((expected_text or "").strip()) or ((not is_flux3) and (not is_krea2) and has_quoted_text)
 
-    # FLUX 3 Image Klein: single-pass LLM Director + prompt upsampler unless --raw
-    do_upsample = (is_flux3 if upsample is None else bool(upsample))
+    # FLUX 3 Image Klein & Krea 2 Turbo: single-pass LLM Director + prompt upsampler unless --raw
+    do_upsample = ((is_flux3 or is_krea2) if upsample is None else bool(upsample))
     effective_prompt = str(prompt)
     upsampled_prompt = None
     upsample_secs = 0.0
@@ -955,15 +1539,15 @@ def flux_generate(
             flux_job_update(job_id, stage="upsampling", label="LLM Director optimizing prompt & settings…", pct=4)
         up_txt, up_s, up_mid, tw = upsample_flux3_prompt(
             prompt, width=w, height=h, refs=refs or None,
-            user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
-            fast=fast_mode, chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
+            user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None or is_krea2),
+            fast=(fast_mode if is_flux3 else None), chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
         )
         director_tweaks = tw or {}
         if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):
             w, h = int(director_tweaks["width"]), int(director_tweaks["height"])
-        if (not user_set_steps) and (steps is None) and (not fast_mode) and director_tweaks.get("steps"):
+        if is_flux3 and (not user_set_steps) and (steps is None) and (not fast_mode) and director_tweaks.get("steps"):
             st = int(director_tweaks["steps"])
-        if alpha is None and director_tweaks.get("alpha"):
+        if is_flux3 and alpha is None and director_tweaks.get("alpha"):
             eff_alpha = float(director_tweaks["alpha"])
         if up_mid and up_txt and up_txt != effective_prompt:
             effective_prompt = up_txt
@@ -981,12 +1565,16 @@ def flux_generate(
 
     # Build concise Director summary string for UI transparency
     dn_parts = []
+    if fallback_prefix:
+        dn_parts.append(fallback_prefix)
     if director_tweaks.get("aspect"):
         dn_parts.append(director_tweaks["aspect"])
-    if fast_mode == "turbo":
+    if is_flux3 and fast_mode == "turbo":
         dn_parts.append(f"Turbo {st}st")
-    elif fast_mode == "fast":
+    elif is_flux3 and fast_mode == "fast":
         dn_parts.append(f"Fast Draft {st}st")
+    elif is_krea2:
+        dn_parts.append(f"Krea 2 · {st} steps")
     elif director_tweaks.get("steps"):
         dn_parts.append(f"{st} steps")
     if is_flux3 and abs(eff_alpha - 16.0) >= 0.25:
@@ -997,7 +1585,7 @@ def flux_generate(
         director_note = " · ".join(dn_parts)
 
     if job_id and (upsampled_prompt or director_note):
-        v_tag = info["variant"] + (" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else ""))
+        v_tag = info["variant"] + ((" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else "")) if is_flux3 else "")
         flux_job_update(
             job_id, stage="loading", pct=8, width=w, height=h, max_steps=st, variant=v_tag,
             label=f"Director ready ({upsample_secs}s) · Queuing {v_tag}…",
@@ -1014,7 +1602,64 @@ def flux_generate(
         sd = base_seed if attempt == 0 else random.randint(1, 2**48 - 1)
         stamp = int(time.time() * 1000)
 
-        if is_flux3:
+        if is_krea2:
+            # Official Comfy-Org Krea 2 Turbo / RAW graph (Qwen3-VL-4B type="krea2" + qwen_image_vae)
+            lora_dir = COMFY_DIR / "models" / "loras"
+            applied_loras = []
+            first_ref_load = None
+            wf = {
+                "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
+                "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "krea2", "device": "default"}},
+                "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
+                "6": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": batch}},
+            }
+            model_ref = ["1", 0]
+            use_style_ref = bool(refs) and (lora_dir / "krea2_style_reference.safetensors").is_file()
+            if use_style_ref:
+                wf["lora_sref"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": "krea2_style_reference.safetensors", "strength_model": 1.0}}
+                model_ref = ["lora_sref", 0]
+                applied_loras.append("krea2_style_reference.safetensors:1.0")
+            if (lora or "").strip():
+                for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
+                    parts = raw_l.rsplit(":", 1)
+                    lname = parts[0].strip()
+                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
+                        lname += ".safetensors"
+                    if (lora_dir / lname).is_file():
+                        lnode = f"lora_{lidx}"
+                        wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
+                        model_ref = [lnode, 0]
+                        applied_loras.append(f"{lname}:{lstrength}")
+            if use_style_ref:
+                ref_name = _upload(refs[0], f"lmr_krea2_ref_{stamp}{Path(refs[0]).suffix or '.png'}")
+                first_ref_load = "ref_load_0"
+                wf["ref_load_0"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+                wf["4a"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {
+                    "clip": ["2", 0], "vae": ["3", 0], "image1": ["ref_load_0", 0], "prompt": effective_prompt,
+                }}
+                wf["4"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {
+                    "conditioning": ["4a", 0], "reference_latents_method": "index_timestep_zero",
+                }}
+                wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
+                wf["10"] = {"class_type": "ModelSamplingFlux", "inputs": {"model": model_ref, "max_shift": 1.15, "base_shift": 0.5, "width": w, "height": h}}
+                wf["7"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": sd}}
+                wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": ["10", 0], "positive": ["4", 0], "negative": ["5", 0], "cfg": c}}
+                wf["9"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+                wf["10b"] = {"class_type": "BasicScheduler", "inputs": {"model": ["10", 0], "scheduler": "simple", "steps": st, "denoise": 1.0}}
+                wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {
+                    "noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10b", 0], "latent_image": ["6", 0],
+                }}
+                wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+            else:
+                wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}}
+                wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
+                wf["11"] = {"class_type": "KSampler", "inputs": {
+                    "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
+                    "seed": sd, "steps": st, "cfg": c, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0,
+                }}
+                wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+        elif is_flux3:
             # Official BFL FLUX 3 Image Klein ComfyUI graph (shift=log(alpha), euler/simple)
             flux3_shift = round(math.log(max(2.0, eff_alpha)), 5)
             wf = {
@@ -1263,7 +1908,8 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     final_img = ["4", 0]
 
     if hires:
-        info = flux_models(family=model_family)
+        refine_fam = "flux3" if str(model_family or "").lower() in ("krea2", "remote", "remote_sdxl", "illustrious", "5070ti") else model_family
+        info = flux_models(family=refine_fam)
         if not info["ready"]:
             raise RuntimeError("FLUX models required for --hires detail refine pass")
         is_flux3 = (info.get("family") == "flux3")
@@ -1336,10 +1982,10 @@ LIVE2D_EXPRESSION_PRESETS = {
 }
 
 
-def _comfy_free():
-    """Ask ComfyUI to release cached model weights from VRAM between heavy pipelines."""
+def _comfy_free(base_url=None):
+    """Ask ComfyUI (local or remote peer) to release cached model weights from VRAM."""
     try:
-        _post("/free", {"unload_models": True, "free_memory": True})
+        _post("/free", {"unload_models": True, "free_memory": True}, base_url=base_url)
     except Exception:
         pass
 

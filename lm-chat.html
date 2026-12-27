@@ -877,12 +877,34 @@ html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; jus
 .cmd-card .cacts button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .cmd-card pre { margin: 6px 0 0; max-height: 200px; overflow: auto; font-size: 11.5px; padding: 8px; border-radius: 6px; background: rgba(0,0,0,.15); }
 .flux-gallery { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-.flux-card { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); max-width: min(520px, 100%); box-shadow: var(--shadow); }
-.flux-card img { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; background: #000; cursor: zoom-in; }
-.flux-card .fbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+.flux-card { border: 1px solid var(--line); border-radius: 12px; overflow: visible; background: var(--panel); max-width: min(520px, 100%); box-shadow: var(--shadow); }
+.flux-card img { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; background: #000; cursor: zoom-in; border-radius: 11px 11px 0 0; }
+.flux-card .fbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 10px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
 .flux-card .fbar .fmeta { flex: 1 1 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flux-card .fbar button, .flux-card .fbar a { padding: 3px 9px; border: 1px solid var(--line); border-radius: 7px; font-size: 11.5px; color: var(--text); text-decoration: none; background: var(--bg); cursor: pointer; white-space: nowrap; }
 .flux-card .fbar button:hover, .flux-card .fbar a:hover { border-color: var(--accent); color: var(--accent); }
+.fmenu-wrap { position: relative; display: inline-flex; }
+.fdrop { position: absolute; bottom: calc(100% + 5px); left: 0; min-width: 195px; max-width: 280px; max-height: 280px; overflow-y: auto; z-index: 25; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 10px; box-shadow: var(--shadow), 0 8px 24px rgba(0,0,0,.38); padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.fdrop[hidden] { display: none; }
+.fdrop .fdrop-hdr { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 5px 8px 2px; pointer-events: none; }
+.fdrop button { text-align: left; border: none !important; background: transparent !important; border-radius: 7px !important; padding: 5px 8px !important; font-size: 12px !important; color: var(--text) !important; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.fdrop button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent) !important; color: var(--accent) !important; }
+.fdrop button small { color: var(--muted); font-size: 10.5px; }
+#modeStrip { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0 0 6px; padding: 4px 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); font-size: 11.5px; color: var(--muted); }
+#modeStrip[hidden] { display: none; }
+#modeStrip .ms-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); color: var(--text); font-size: 11px; cursor: pointer; }
+#modeStrip .ms-chip:hover { border-color: var(--accent); color: var(--accent); }
+#modeStrip .ms-arrow { color: var(--accent); opacity: .75; font-size: 11px; }
+.pill.dimmed { opacity: .48; text-decoration: line-through; }
+#attachMenu { position: absolute; bottom: 52px; left: 8px; width: min(320px, calc(100% - 16px)); max-height: 55vh; overflow-y: auto; z-index: 12; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 12px; box-shadow: var(--shadow), 0 10px 28px rgba(0,0,0,.35); padding: 6px; font-size: 12.5px; }
+#attachMenu[hidden] { display: none; }
+#attachMenu .am-sec { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 5px 8px 3px; }
+#attachMenu .row { display: flex; align-items: center; gap: 4px; }
+#attachMenu .row button:first-child { flex: 1; text-align: left; padding: 6px 8px; border-radius: 7px; color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#attachMenu .row button:first-child:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+#attachMenu .row .del { padding: 4px 7px; border-radius: 6px; color: var(--muted); font-size: 11px; }
+#attachMenu .row .del:hover { color: #f66; background: rgba(255,90,90,.12); }
+#attachMenu hr { border: none; border-top: 1px solid var(--line); margin: 5px 4px; }
 .flux-live { margin-top: 8px; border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 12px; background: var(--panel); max-width: min(520px, 100%); overflow: hidden; box-shadow: var(--shadow); }
 .flux-live .fl-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px 6px; font-size: 12.5px; }
 .flux-live .fl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; animation: flPulse 1.3s ease-in-out infinite; }
@@ -1073,8 +1095,10 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     <button type="button" id="jumpBot" hidden title="Jump to latest output">↓ Latest</button>
     <div id="nudge" hidden><span></span><button class="go">Compact…</button><button class="no" title="Don't remind me again in this chat">Not now</button></div>
     <div id="loopDock" hidden></div>
+    <div id="modeStrip" hidden></div>
     <div id="box">
       <div id="cmdMenu" hidden></div>
+      <div id="attachMenu" hidden></div>
       <div id="presetMenu" hidden></div>
       <div id="loopMenu" hidden></div>
       <div id="resistMenu" hidden></div>
@@ -1082,20 +1106,18 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       <div id="thumbs"></div>
       <textarea id="input" rows="1" placeholder="Message the model…  (/ commands, @ files, Enter to send, Shift+Enter for a new line)"></textarea>
       <div id="tools">
-        <button class="pill" id="attach" title="Attach images or documents: text, code, Word, PowerPoint, Excel, PDF (or paste / drop them)">＋ Files</button>
-        <button class="pill" id="attachDir" title="Attach every text and code file in a folder">＋ Folder</button>
-        <button class="pill" id="presetBtn" title="Saved prompts">Prompts</button>
+        <button class="pill" id="attachMenuBtn" title="Attach files, folder, or saved prompts">＋</button>
         <button class="pill" id="think" title="Let the model reason before answering">Thinking</button>
         <button class="pill" id="loopBtn" title="Looped thought: alternate short thoughts and 1–2 paragraphs with configurable loop count, consideration dial, and steering">⟳ Loop</button>
         <button class="pill" id="resistBtn" title="Resistance & anti-sycophancy: dial in how hard the model pushes back, questions weak premises, or spars with your commands">🛡️ Spine</button>
         <button class="pill" id="comfyBtn" title="ComfyUI Studio controls: FLUX 3/2 engine, Turbo/Fast/HQ speed, aspect ratio, steps, α shift, seed, LoRA, upscaler, VRAM control, and Direct Imagine mode">🎨 ComfyUI</button>
-        <button class="pill" id="web" title="Let the model search the web (Brave) and read pages">Web search</button>
+        <button class="pill" id="web" title="Let the model search the web, browse pages, and inspect online images">Web</button>
         <button class="pill" id="agent" title="Agent mode: the model can search the web, download files (you approve each one) and read and write files in its workspace folder">Agent</button>
         <button class="pill" id="safeAuto" title="Safe Auto-Code: auto-approve safe test, lint, build, and read-only git commands without prompting (risky commands still ask)" hidden>⚡ Safe auto</button>
         <button class="pill" id="agentDir" title="Open the agent's workspace folder" hidden>📁</button>
         <span id="ctxBadge" title="Active project LM.md / rules / memories (click to run /memory)" hidden></span>
         <span class="spacer"></span>
-        <button class="pill" id="export" title="Save this chat as a Markdown file (.md)">↓ Save chat</button>
+        <button class="pill" id="export" title="Save this chat as a Markdown file (.md)">↓ Save</button>
         <button id="send" disabled>Send</button>
       </div>
     </div>
@@ -1916,6 +1938,22 @@ function msgEl(m, i, archived) {
     if (m.modelName) { const by = document.createElement('span'); by.className = 'by'; by.textContent = m.modelName; by.title = 'The model that wrote this reply'; meta.append(by); }
     const copy = document.createElement('button'); copy.textContent = 'Copy'; copy.onclick = () => flash(copy, m.text);
     meta.append(copy);
+    if (!archived && !m.error && (m.text || '').trim().length >= 16 && !(m.genImages && m.genImages.length)) {
+      const rnd = document.createElement('button');
+      rnd.textContent = '🎨 Render';
+      rnd.title = 'Hand this response straight to the ComfyUI Image Director as a visual brief';
+      rnd.onclick = () => {
+        if (ctrl) return;
+        const prevUser = i > 0 && cur.msgs[i - 1].role === 'user' ? cur.msgs[i - 1] : null;
+        const basePrompt = (prevUser && prevUser.text ? prevUser.text.trim() : '') || (m.text || '').trim().slice(0, 180);
+        const parsed = parseImagineCommand(basePrompt);
+        const userRefs = (prevUser && Array.isArray(prevUser.images)) ? prevUser.images.slice() : [];
+        let brief = (m.text || '').trim();
+        if (brief.length < 300 && m.think) brief += '\n\n[Thinking notes]: ' + m.think.trim().slice(-1200);
+        executeFluxImagine(Object.assign({}, parsed, { images: userRefs }), { raw: basePrompt, attachToMsg: m, targetChatOverride: cur, researchBrief: brief });
+      };
+      meta.append(rnd);
+    }
     if (m.beats && m.beats.length) {
       const bt = document.createElement('button');
       bt.textContent = el.classList.contains('beats-clean') ? '💭 Show drawers' : '📖 Clean read';
@@ -2352,8 +2390,7 @@ function paint(el, m, live) {
       const cScore = g.consistency && g.consistency.winner ? (' · score ' + Number(g.consistency.winner.total).toFixed(2) + (g.consistency.passed ? ' ✓' : ' ⚠')) : '';
       meta.textContent = [g.variant || 'FLUX.2', g.width && g.height ? (g.width + '×' + g.height) : '', g.steps ? (g.steps + ' steps') : '', g.secs != null ? (g.secs + 's') : '', g.seed ? ('seed ' + g.seed) : ''].filter(Boolean).join(' · ') + cScore;
       const dl = document.createElement('a'); dl.href = src; dl.download = (g.rel || 'flux.png').split('/').pop(); dl.textContent = '⬇ Save';
-      const refBtn = document.createElement('button'); refBtn.type = 'button'; refBtn.textContent = '✎ Edit ref'; refBtn.title = 'Attach this image to the composer to edit it with /imagine or ask a vision model';
-      refBtn.onclick = async () => {
+      const attachImgToComposer = async (prefixMode) => {
         try {
           const blob = await (await fetch(src)).blob();
           const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
@@ -2364,24 +2401,56 @@ function paint(el, m, live) {
               director_note: g.directorNote || '', variant: g.variant || '', width: g.width, height: g.height, seed: g.seed,
             });
           }
-          renderPending(); $('input').focus();
-          if (!$('input').value.trim()) $('input').value = '/imagine ';
-          grow();
+          renderPending();
+          const inp = $('input');
+          if (prefixMode === 'studio') inp.value = '/studio ';
+          else if (prefixMode === 'imagine' && !(cfg.comfy && cfg.comfy.imagineMode) && !inp.value.trim()) inp.value = '/imagine ';
+          grow(); inp.focus();
         } catch { }
       };
-      bar.append(meta, dl, refBtn);
-      if (g.rel && !g.psdRel && !g.charId && !g.outfitId) {
-        const stBtn = document.createElement('button'); stBtn.type = 'button'; stBtn.textContent = '🎨 Studio'; stBtn.title = 'Attach this image for /studio Florence-2 + SAM 2 masked inpainting';
-        stBtn.onclick = async () => {
-          try {
-            const blob = await (await fetch(src)).blob();
-            const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
-            pending.push(dataUrl);
-            if (g.rel) pendingImgMeta.set(dataUrl, { rel: g.rel, prompt: g.prompt || '', director_prompt: g.upsampledPrompt || g.prompt || '', director_note: g.directorNote || '', variant: g.variant || '', width: g.width, height: g.height, seed: g.seed });
-            renderPending(); $('input').value = '/studio '; grow(); $('input').focus();
-          } catch {}
+      const mkCardMenu = (btnTxt, btnTitle, buildItems) => {
+        const wrap = document.createElement('span'); wrap.className = 'fmenu-wrap';
+        const trig = document.createElement('button'); trig.type = 'button'; trig.textContent = btnTxt; trig.title = btnTitle;
+        const drop = document.createElement('div'); drop.className = 'fdrop'; drop.hidden = true;
+        trig.onclick = async (ev) => {
+          ev.stopPropagation();
+          const willOpen = drop.hidden;
+          document.querySelectorAll('.fdrop').forEach(x => { x.hidden = true; });
+          if (!willOpen) return;
+          drop.innerHTML = '';
+          const populate = () => {
+            drop.innerHTML = '';
+            const items = buildItems(trig, drop) || [];
+            for (const it of items) {
+              if (it.header) {
+                const h = document.createElement('div'); h.className = 'fdrop-hdr'; h.textContent = it.header;
+                drop.append(h);
+              } else {
+                const b = document.createElement('button'); b.type = 'button';
+                b.innerHTML = '<span>' + esc(it.label) + '</span>' + (it.sub ? '<small>' + esc(it.sub) + '</small>' : '');
+                if (it.title) b.title = it.title;
+                b.onclick = (e2) => { e2.stopPropagation(); drop.hidden = true; it.run(trig); };
+                drop.append(b);
+              }
+            }
+          };
+          populate();
+          drop.hidden = false;
+          if (btnTxt.includes('Detail') && !(_comfyAssets.remote && (_comfyAssets.remote.detectors || []).length)) {
+            await loadComfyStudioInfo(true);
+            if (!drop.hidden) populate();
+          }
         };
-        bar.append(stBtn);
+        wrap.append(trig, drop);
+        return wrap;
+      };
+      bar.append(meta, dl);
+      if (g.rel && !g.psdRel && !g.charId && !g.outfitId) {
+        bar.append(mkCardMenu('✎ Use ▾', 'Edit this image in Imagine, /studio, or ask the vision model', () => [
+          { label: (cfg.comfy && cfg.comfy.imagineMode) ? '🎨 Edit in Direct Imagine' : '✎ Edit Ref (/imagine)', sub: 'img2img', run: () => attachImgToComposer('imagine') },
+          { label: '🎭 Mask Edit (/studio)', sub: 'SAM 2', run: () => attachImgToComposer('studio') },
+          { label: '👁️ Ask Vision Model', sub: 'chat', run: () => attachImgToComposer('vision') },
+        ]));
       }
       if (g.upsampledPrompt || g.prompt) {
         const cpBtn = document.createElement('button'); cpBtn.type = 'button'; cpBtn.textContent = '📋 Prompt'; cpBtn.title = 'Copy the exact Director prompt used for this image';
@@ -2454,93 +2523,80 @@ function paint(el, m, live) {
         bar.append(rev, lk, edNext);
       }
       if (g.rel && !g.psdRel && !g.charId && !g.outfitId && !g.upscaled) {
-        const mkUp = (label, opts) => {
-          const ub = document.createElement('button'); ub.type = 'button'; ub.textContent = label;
-          ub.onclick = async () => {
-            ub.disabled = true; const orig = ub.textContent; ub.textContent = '⏳…';
-            const upJobId = 'up_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-            _localFluxJobs.add(upJobId);
-            m._fluxLive = { jobId: upJobId, variant: opts.hires ? 'FLUX Refine 2×' : ('ESRGAN ' + (opts.scale || 2) + '×'), label: 'Starting upscale…', stage: 'starting', pct: 0, step: 0, max_steps: opts.hires ? 4 : 1, elapsed_s: 0, eta_s: null, preview_seq: 0, _loadedSeq: 0, upsampled_prompt: null, director_note: null };
-            renderAll(true);
-            const stopUpPoll = startFluxProgressPoll(upJobId, m);
-            try {
-              const r = await fetch(BRIDGE + '/flux/upscale', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(Object.assign({ rel: g.rel, prompt: g.upsampledPrompt || g.prompt || '', job_id: upJobId, chat_id: cur ? cur.id : '', save_history: !!cfg.fluxCrossChat }, opts)),
-              });
-              const j = await r.json();
-              if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-              m.genImages.push({
-                rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, width: j.width, height: j.height,
-                secs: j.secs, variant: opts.hires ? 'FLUX Refine 2×' : ('ESRGAN ' + (j.scale || 2) + '×'),
-                upscaled: true,
-                fluxOpts: (g.fluxOpts || m.fluxOpts) ? Object.assign({}, g.fluxOpts || m.fluxOpts, { upscale: j.scale || opts.scale || 2, hires: !!opts.hires }) : null,
-              });
-            } catch (e) { ub.textContent = '⚠ Err'; setTimeout(() => { ub.textContent = orig; ub.disabled = false; }, 1800); }
-            finally { stopUpPoll(); delete m._fluxLive; save(); renderAll(true); }
-          };
-          return ub;
+        const runPostOp = async (trigBtn, { idPrefix, endpoint, body, variant, label, maxSteps, makeEntry }) => {
+          trigBtn.disabled = true; const orig = trigBtn.textContent; trigBtn.textContent = '⏳…';
+          const jid = idPrefix + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          _localFluxJobs.add(jid);
+          m._fluxLive = { jobId: jid, variant, label, stage: 'starting', pct: 0, step: 0, max_steps: maxSteps, elapsed_s: 0, eta_s: null, preview_seq: 0, _loadedSeq: 0, upsampled_prompt: null, director_note: null };
+          renderAll(true);
+          const stopPoll = startFluxProgressPoll(jid, m);
+          try {
+            const r = await fetch(BRIDGE + endpoint, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(Object.assign({ job_id: jid, chat_id: cur ? cur.id : '' }, body)),
+            });
+            const j = await r.json();
+            if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+            m.genImages.push(makeEntry(j));
+          } catch (e) {
+            trigBtn.textContent = '⚠ ' + String(e.message || 'Err').slice(0, 24);
+            setTimeout(() => { trigBtn.textContent = orig; trigBtn.disabled = false; }, 2400);
+          } finally { stopPoll(); delete m._fluxLive; save(); renderAll(true); }
         };
-        const mkAd = (label, mode) => {
-          const ab = document.createElement('button'); ab.type = 'button'; ab.textContent = label;
-          ab.title = 'Run Impact Pack FaceDetailer (' + mode + ') on your remote RTX 5070 Ti';
-          ab.onclick = async () => {
-            ab.disabled = true; const orig = ab.textContent; ab.textContent = '⏳…';
-            const adJobId = 'ad_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-            _localFluxJobs.add(adJobId);
-            m._fluxLive = { jobId: adJobId, variant: '5070 Ti · ADetailer (' + mode + ')', label: 'Starting ADetailer on 5070 Ti…', stage: 'starting', pct: 0, step: 0, max_steps: mode === 'face+hands' ? 36 : 18, elapsed_s: 0, eta_s: null, preview_seq: 0, _loadedSeq: 0, upsampled_prompt: null, director_note: null };
-            renderAll(true);
-            const stopAdPoll = startFluxProgressPoll(adJobId, m);
-            try {
-              const fo = g.fluxOpts || m.fluxOpts || {};
-              const r = await fetch(BRIDGE + '/flux/detail', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rel: g.rel, mode, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', lora: fo.lora || '', vae: fo.vae || comfyCfg().vae || 'auto', job_id: adJobId, chat_id: cur ? cur.id : '' }),
-              });
-              const j = await r.json();
-              if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-              m.genImages.push({
-                rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null,
-                directorNote: 'ADetailer (' + j.mode + ') · ' + (j.checkpoint ? j.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : '5070 Ti'),
-                width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('ADetailer (' + mode + ')'),
-                fluxOpts: (g.fluxOpts || m.fluxOpts) ? Object.assign({}, g.fluxOpts || m.fluxOpts) : null,
-              });
-            } catch (e) { ab.textContent = '⚠ ' + String(e.message || 'Err').slice(0, 26); setTimeout(() => { ab.textContent = orig; ab.disabled = false; }, 2400); }
-            finally { stopAdPoll(); delete m._fluxLive; save(); renderAll(true); }
-          };
-          return ab;
-        };
-        const mkImpUp = (label, scale) => {
-          const ib = document.createElement('button'); ib.type = 'button'; ib.textContent = label;
-          ib.title = 'Progressive multi-step Impact Pack IterativeImageUpscale (' + scale + '×) on your RTX 5070 Ti';
-          ib.onclick = async () => {
-            ib.disabled = true; const orig = ib.textContent; ib.textContent = '⏳…';
-            const iuJobId = 'iu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-            _localFluxJobs.add(iuJobId);
-            m._fluxLive = { jobId: iuJobId, variant: '5070 Ti · Impact ' + scale + '×', label: 'Starting Impact Iterative ' + scale + '× on 5070 Ti…', stage: 'starting', pct: 0, step: 0, max_steps: 24, elapsed_s: 0, eta_s: null, preview_seq: 0, _loadedSeq: 0, upsampled_prompt: null, director_note: null };
-            renderAll(true);
-            const stopIuPoll = startFluxProgressPoll(iuJobId, m);
-            try {
-              const fo = g.fluxOpts || m.fluxOpts || {};
-              const r = await fetch(BRIDGE + '/flux/impact-upscale', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rel: g.rel, scale, iterations: 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', vae: fo.vae || comfyCfg().vae || 'auto', job_id: iuJobId, chat_id: cur ? cur.id : '' }),
-              });
-              const j = await r.json();
-              if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-              m.genImages.push({
-                rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null,
-                directorNote: 'Impact Iterative ' + scale + '× (' + (j.model || 'ESRGAN').split(/[\\/]/).pop() + ')',
-                width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('5070 Ti · Impact ' + scale + '×'),
-                upscaled: true,
-                fluxOpts: (g.fluxOpts || m.fluxOpts) ? Object.assign({}, g.fluxOpts || m.fluxOpts) : null,
-              });
-            } catch (e) { ib.textContent = '⚠ ' + String(e.message || 'Err').slice(0, 26); setTimeout(() => { ib.textContent = orig; ib.disabled = false; }, 2400); }
-            finally { stopIuPoll(); delete m._fluxLive; save(); renderAll(true); }
-          };
-          return ib;
-        };
-        bar.append(mkUp('🔍 2×', { scale: 2, hires: false }), mkUp('✨ Refine 2×', { scale: 2, hires: true }), mkImpUp('🚀 Impact 2×', 2), mkAd('👤 Detail', 'face+hands'), mkAd('✋ Hands', 'hands'), mkAd('🧩 Tile', 'tile'));
+        const fo = g.fluxOpts || m.fluxOpts || {};
+        const curVae = fo.vae || comfyCfg().vae || 'auto';
+        const doUpscale = (trigBtn, scale, hires) => runPostOp(trigBtn, {
+          idPrefix: 'up', endpoint: '/flux/upscale',
+          body: { rel: g.rel, prompt: g.upsampledPrompt || g.prompt || '', save_history: !!cfg.fluxCrossChat, scale, hires },
+          variant: hires ? 'FLUX Refine 2×' : ('ESRGAN ' + scale + '×'), label: 'Starting upscale…', maxSteps: hires ? 4 : 1,
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, width: j.width, height: j.height, secs: j.secs, variant: hires ? 'FLUX Refine 2×' : ('ESRGAN ' + (j.scale || scale) + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo, { upscale: j.scale || scale, hires: !!hires }) : null }),
+        });
+        const doImpactUp = (trigBtn, scale) => runPostOp(trigBtn, {
+          idPrefix: 'iu', endpoint: '/flux/impact-upscale',
+          body: { rel: g.rel, scale, iterations: 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', vae: curVae },
+          variant: '5070 Ti · Impact ' + scale + '×', label: 'Starting Impact Iterative ' + scale + '× on 5070 Ti…', maxSteps: 24,
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'Impact Iterative ' + scale + '× (' + (j.model || 'ESRGAN').split(/[\\/]/).pop() + ')', width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('5070 Ti · Impact ' + scale + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo) : null }),
+        });
+        const doDetail = (trigBtn, mode, shortLbl) => runPostOp(trigBtn, {
+          idPrefix: 'ad', endpoint: '/flux/detail',
+          body: { rel: g.rel, mode, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', lora: fo.lora || '', vae: curVae },
+          variant: '5070 Ti · ADetailer (' + (shortLbl || mode) + ')', label: 'Starting ADetailer (' + (shortLbl || mode) + ') on 5070 Ti…', maxSteps: (mode === 'face+hands' || mode === 'all') ? 36 : 18,
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'ADetailer (' + j.mode + ') · ' + (j.checkpoint ? j.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : '5070 Ti'), width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('ADetailer (' + (shortLbl || mode) + ')'), fluxOpts: fo ? Object.assign({}, fo) : null }),
+        });
+        bar.append(
+          mkCardMenu('🔍 Upscale ▾', 'Upscale or refine this image', () => [
+            { label: '🔍 2× ESRGAN', sub: 'fast', run: b => doUpscale(b, 2, false) },
+            { label: '✨ Refine 2× (FLUX)', sub: 'hires', run: b => doUpscale(b, 2, true) },
+            { label: '🚀 Impact Iterative 2×', sub: '5070 Ti', run: b => doImpactUp(b, 2) },
+            { label: '🔍 4× ESRGAN', sub: '4K', run: b => doUpscale(b, 4, false) },
+          ]),
+          mkCardMenu('👤 Detail ▾', 'Run Impact ADetailer using any model in your 5070 Ti ultralytics folder', () => {
+            const dets = (_comfyAssets.remote && _comfyAssets.remote.detectors) || [];
+            const items = [
+              { header: 'Presets' },
+              { label: '🙌 Face + Hands', sub: 'preset', run: b => doDetail(b, 'face+hands', 'face+hands') },
+              { label: '✨ All Installed', sub: dets.length ? (dets.length + ' models') : 'all', run: b => doDetail(b, 'all', 'all') },
+              { label: '🧩 Tile SEGS', sub: 'micro-detail', run: b => doDetail(b, 'tile', 'tile') },
+            ];
+            const bbox = dets.filter(d => !/^segm\//i.test(d) && !/-seg\b/i.test(d));
+            const segm = dets.filter(d => /^segm\//i.test(d) || /-seg\b/i.test(d));
+            if (bbox.length) {
+              items.push({ header: 'ultralytics/bbox (' + bbox.length + ')' });
+              for (const d of bbox) {
+                const nm = d.replace(/^bbox\//i, '');
+                items.push({ label: (/hand/i.test(nm) ? '✋ ' : (/face/i.test(nm) ? '👤 ' : '🎯 ')) + nm, sub: 'bbox', title: d, run: b => doDetail(b, d, nm.replace(/\.pt$/i, '')) });
+              }
+            }
+            if (segm.length) {
+              items.push({ header: 'ultralytics/segm (' + segm.length + ')' });
+              for (const d of segm) {
+                const nm = d.replace(/^segm\//i, '');
+                items.push({ label: '🧍 ' + nm, sub: 'segm', title: d, run: b => doDetail(b, d, nm.replace(/\.pt$/i, '')) });
+              }
+            }
+            return items;
+          })
+        );
       }
       if (g.prompt) {
         const reroll = document.createElement('button'); reroll.type = 'button'; reroll.textContent = '🎲 Re-roll';
@@ -4480,10 +4536,59 @@ function comfyCfg() {
   cfg.comfy = Object.assign(comfyDefaults(), cfg.comfy || {});
   return cfg.comfy;
 }
+function closeAllComposerMenus(exceptId = '') {
+  for (const id of ['attachMenu', 'presetMenu', 'loopMenu', 'resistMenu', 'comfyMenu']) {
+    if (id !== exceptId && $(id)) $(id).hidden = true;
+  }
+  document.querySelectorAll('.fdrop').forEach(x => { x.hidden = true; });
+}
+function syncModeStrip() {
+  const strip = $('modeStrip');
+  const c = comfyCfg();
+  const agBtn = $('agent');
+  if (agBtn) {
+    const agOverridden = !!cfg.agent && !!c.imagineMode;
+    agBtn.classList.toggle('dimmed', agOverridden);
+    agBtn.title = agOverridden
+      ? 'Agent mode is paused while Direct Imagine Mode is ON'
+      : 'Agent mode: the model can search the web, download files (you approve each one) and read and write files in its workspace folder';
+  }
+  if (!strip) return;
+  const stages = [];
+  if (cfg.web) stages.push({ txt: '🌐 Web + Visual Inspect', click: () => $('web').click() });
+  if (cfg.loopThink && (+cfg.loopCount || 4) > 1 && (!cfg.agent || c.imagineMode)) {
+    const n = Math.max(2, Math.min(12, Math.round(+cfg.loopCount || 4)));
+    const isPar = (cfg.loopMode || 'parallel') === 'parallel';
+    stages.push({ txt: (isPar ? '⚡' : '⟳') + ' Loop ×' + n, click: () => $('loopBtn').click() });
+  } else if (cfg.think) {
+    stages.push({ txt: '💭 Thinking', click: () => $('think').click() });
+  }
+  if (cfg.resistOn) {
+    const { lv, theme } = resistMeta();
+    stages.push({ txt: theme.icon + ' ' + theme.short + ' L' + lv, click: () => $('resistBtn').click() });
+  }
+  if (c.imagineMode) {
+    const eng = c.family === 'remote_sdxl' ? '5070 Ti' : (c.family === 'krea2' ? 'Krea 2' : (c.family === 'flux3' ? 'FLUX 3' : (c.family === 'flux2' ? 'FLUX.2' : 'Auto GPU')));
+    stages.push({ txt: '🎨 Direct Imagine · ' + eng, click: () => $('comfyBtn').click() });
+  } else if (cfg.agent) {
+    stages.push({ txt: '🤖 Agent' + (cfg.safeAutoCode !== false ? ' · Safe Auto' : ''), click: () => $('agent').click() });
+  }
+  if (stages.length < 2 && !c.imagineMode) { strip.hidden = true; return; }
+  strip.textContent = '';
+  const lbl = document.createElement('span'); lbl.textContent = 'Pipeline:'; lbl.style.fontSize = '10.5px'; lbl.style.textTransform = 'uppercase'; lbl.style.letterSpacing = '.04em';
+  strip.append(lbl);
+  stages.forEach((st, idx) => {
+    if (idx > 0) { const arr = document.createElement('span'); arr.className = 'ms-arrow'; arr.textContent = '→'; strip.append(arr); }
+    const ch = document.createElement('button'); ch.type = 'button'; ch.className = 'ms-chip'; ch.textContent = st.txt;
+    ch.onclick = e => { e.stopPropagation(); st.click(); };
+    strip.append(ch);
+  });
+  strip.hidden = false;
+}
 function syncComfyBtn() {
   const b = $('comfyBtn'); if (!b) return;
   const c = comfyCfg();
-  const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'flux3' || c.postPass !== 'none' || !!c.lora || !!c.checkpoint || !c.director;
+  const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'auto' || c.postPass !== 'none' || !!c.lora || !!c.checkpoint || (c.adetailer && c.adetailer !== 'auto') || !c.director;
   b.classList.toggle('on', !!nonDef);
   const tag = c.imagineMode ? '🎨 Imagine ON'
     : (c.family === 'auto' ? '🤖 Auto GPU'
@@ -4496,34 +4601,40 @@ function syncComfyBtn() {
   const inp = $('input');
   if (inp && !ctrl) {
     inp.placeholder = c.imagineMode
-      ? '🎨 Direct Imagine mode ON — describe an image (or /chat, Enter to render)…'
+      ? '🎨 Direct Imagine ON — describe an image (Thinking / Loop / Web enrich the Director; Enter to render)…'
       : 'Message the model…  (/ commands, @ files, Enter to send, Shift+Enter for a new line)';
   }
+  syncModeStrip();
 }
 let _comfyAssets = { loras: [], upscalers: [], available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0, remote: null };
 let _cmLoraFilter = '';
 async function loadComfyStudioInfo(forceRemote = false) {
-  try {
-    const [st, q, rem] = await Promise.all([
-      fetch(BRIDGE + '/flux/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
-      fetch(BRIDGE + '/flux/queue', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
-      fetch(BRIDGE + '/flux/remote' + (forceRemote ? '?force=1' : ''), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
-    ]);
-    if (st) {
+  const reRenderIfOpen = () => { const m = $('comfyMenu'); if (m && !m.hidden) renderComfyMenu(); };
+  const pRem = fetch(BRIDGE + '/flux/remote' + (forceRemote ? '?force=1' : ''), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(rem => { if (rem) { _comfyAssets.remote = rem; reRenderIfOpen(); } });
+  const pSt = fetch(BRIDGE + '/flux/status', { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(st => {
+      if (!st) return;
       _comfyAssets.loras = st.loras || [];
       _comfyAssets.upscalers = st.upscalers || [];
       _comfyAssets.available = st.available || [];
       _comfyAssets.comfy_up = !!st.comfy_up;
-      if (st.remote && !rem) _comfyAssets.remote = st.remote;
-    }
-    if (q) {
+      if (st.remote && !_comfyAssets.remote) _comfyAssets.remote = st.remote;
+      reRenderIfOpen();
+    });
+  const pQ = fetch(BRIDGE + '/flux/queue', { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(q => {
+      if (!q) return;
       _comfyAssets.comfy_up = !!q.comfy_up;
       _comfyAssets.vram_free_gb = q.vram_free_gb;
       _comfyAssets.dedicated_gb = q.dedicated_gb;
       _comfyAssets.running = q.running || 0;
-    }
-    if (rem) _comfyAssets.remote = rem;
-  } catch {}
+      reRenderIfOpen();
+    });
+  await Promise.all([pRem, pSt, pQ]);
 }
 function renderComfyMenu() {
   const m = $('comfyMenu'); if (!m) return;
@@ -4552,6 +4663,19 @@ function renderComfyMenu() {
     sdxlVaes.map(v => '<option value="' + esc(v) + '"' + (c.vae === v ? ' selected' : '') + '>' + (/sharpspectrum/i.test(v) ? '★ ' : '') + esc(v) + '</option>').join('');
   const upList = isRem && (rem.upscalers || []).length ? rem.upscalers : (_comfyAssets.upscalers || []);
   const upOpts = '<option value="">Auto (best installed)</option>' + upList.map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
+  const remDets = rem.detectors || [];
+  const bboxDets = remDets.filter(d => !/^segm\//i.test(d) && !/-seg\b/i.test(d));
+  const segmDets = remDets.filter(d => /^segm\//i.test(d) || /-seg\b/i.test(d));
+  const adCur = c.adetailer || 'auto';
+  const adOpts =
+    '<option value="auto"' + (adCur === 'auto' ? ' selected' : '') + '>🤖 Auto (Director)</option>' +
+    '<option value="face+hands"' + (adCur === 'face+hands' ? ' selected' : '') + '>🙌 Face + Hands (preset)</option>' +
+    '<option value="all"' + (adCur === 'all' ? ' selected' : '') + '>✨ All Installed (' + remDets.length + ')</option>' +
+    '<option value="tile"' + (adCur === 'tile' ? ' selected' : '') + '>🧩 Tile SEGS</option>' +
+    '<option value="none"' + (adCur === 'none' ? ' selected' : '') + '>Off</option>' +
+    (bboxDets.length ? ('<optgroup label="ultralytics/bbox (' + bboxDets.length + ')">' + bboxDets.map(d => '<option value="' + esc(d) + '"' + (adCur === d ? ' selected' : '') + '>' + esc(d.replace(/^bbox\//i, '')) + '</option>').join('') + '</optgroup>') : '') +
+    (segmDets.length ? ('<optgroup label="ultralytics/segm (' + segmDets.length + ')">' + segmDets.map(d => '<option value="' + esc(d) + '"' + (adCur === d ? ' selected' : '') + '>' + esc(d.replace(/^segm\//i, '')) + '</option>').join('') + '</optgroup>') : '');
+  const showFluxTuning = (c.family === 'auto' || c.family === 'flux3' || c.family === 'flux2');
   m.innerHTML =
     '<div class="cm-head">' +
       '<b>🎨 ComfyUI Studio</b>' +
@@ -4595,21 +4719,18 @@ function renderComfyMenu() {
       '</div>'
     ) : '')) +
     ((isRem || c.family === 'auto') && rem.has_facedetailer ? (
-      '<div class="cm-row"><div class="cm-lbl"><span>Impact ADetailer (YOLO + SAM)</span><span>Regional &amp; Noise Hook auto</span></div><div class="cm-pills">' +
-        pill('adetailer', 'auto', '🤖 Auto (Director)') +
-        pill('adetailer', 'face', '👤 Face') +
-        pill('adetailer', 'face+hands', '🙌 Face + Hands') +
-        pill('adetailer', 'person+face', '🧍 Person + Face') +
-        pill('adetailer', 'all', '✨ All (P+F+H)') +
-        pill('adetailer', 'none', 'Off') +
+      '<div class="cm-row"><div class="cm-lbl"><span>Impact ADetailer (ultralytics folder)</span><span>' + remDets.length + ' model' + (remDets.length === 1 ? '' : 's') + ' · SAM auto</span></div>' +
+        '<select id="cmAd" style="width:100%">' + adOpts + '</select>' +
+      '</div>'
+    ) : '') +
+    (showFluxTuning ? (
+      '<div class="cm-row"><div class="cm-lbl"><span>FLUX Speed / Quality</span><span>Lightning drafts → ✨ Refine 2×</span></div><div class="cm-pills">' +
+        pill('speed', 'turbo', '⚡ Turbo (4st)') +
+        pill('speed', 'fast', '🚀 Fast (6st)') +
+        pill('speed', 'auto', '🤖 Auto (Director)') +
+        pill('speed', 'hq', '💎 HQ (16st)') +
       '</div></div>'
     ) : '') +
-    '<div class="cm-row"><div class="cm-lbl"><span>Speed / Quality</span><span>' + (isRem ? '5070 Ti SDXL ~3-5s' : (c.family === 'krea2' ? 'Krea 2 Turbo 8 steps' : 'Lightning drafts → ✨ Refine 2×')) + '</span></div><div class="cm-pills">' +
-      pill('speed', 'turbo', '⚡ Turbo (4st)') +
-      pill('speed', 'fast', '🚀 Fast (6st)') +
-      pill('speed', 'auto', '🤖 Auto (Director)') +
-      pill('speed', 'hq', '💎 HQ (16st)') +
-    '</div></div>' +
     '<div class="cm-row"><div class="cm-lbl"><span>Aspect Ratio</span><span>Explicit flags override</span></div><div class="cm-pills">' +
       pill('aspect', 'auto', '🤖 Auto') + pill('aspect', '1:1', '1:1') + pill('aspect', 'duo', '📱 Duo') +
       pill('aspect', 'duo-cover', '📱 Cover') + pill('aspect', '16:9', '16:9') + pill('aspect', '9:16', '9:16') +
@@ -4618,8 +4739,10 @@ function renderComfyMenu() {
     '<div class="cm-grid">' +
       '<div><div class="cm-lbl"><span>Steps</span><span id="cmStepsVal">' + (c.steps > 0 ? c.steps : 'Auto') + '</span></div>' +
         '<input type="range" id="cmSteps" min="0" max="40" step="1" value="' + (c.steps || 0) + '"></div>' +
-      '<div><div class="cm-lbl"><span>Timestep Shift α</span><span id="cmAlphaVal">' + (c.alpha > 0 ? c.alpha : 'Auto') + '</span></div>' +
-        '<input type="range" id="cmAlpha" min="0" max="18" step="0.5" value="' + (c.alpha || 0) + '"></div>' +
+      (showFluxTuning ? (
+        '<div><div class="cm-lbl"><span>Timestep Shift α</span><span id="cmAlphaVal">' + (c.alpha > 0 ? c.alpha : 'Auto') + '</span></div>' +
+          '<input type="range" id="cmAlpha" min="0" max="18" step="0.5" value="' + (c.alpha || 0) + '"></div>'
+      ) : '') +
       '<div><div class="cm-lbl"><span>Seed</span><span>' + (c.lastSeed != null ? ('Last: ' + c.lastSeed) : 'Random') + '</span></div>' +
         '<div style="display:flex;gap:4px"><input type="text" id="cmSeed" placeholder="Random" value="' + esc(c.seed || '') + '">' +
         '<button type="button" class="cm-pill" id="cmLockLast" title="Use last generated seed">🔒</button>' +
@@ -4663,6 +4786,9 @@ function renderComfyMenu() {
   if (m.querySelector('#cmVae')) {
     m.querySelector('#cmVae').onchange = (e) => { c.vae = e.target.value; saveCfg(); };
   }
+  if (m.querySelector('#cmAd')) {
+    m.querySelector('#cmAd').onchange = (e) => { c.adetailer = e.target.value; saveCfg(); syncComfyBtn(); };
+  }
   if (m.querySelector('#cmLoraSearch')) {
     m.querySelector('#cmLoraSearch').oninput = (e) => {
       _cmLoraFilter = e.target.value || '';
@@ -4688,11 +4814,13 @@ function renderComfyMenu() {
     m.querySelector('#cmStepsVal').textContent = c.steps > 0 ? String(c.steps) : 'Auto';
     saveCfg();
   };
-  m.querySelector('#cmAlpha').oninput = (e) => {
-    const v = +e.target.value; c.alpha = v >= 6.5 ? v : 0;
-    m.querySelector('#cmAlphaVal').textContent = c.alpha > 0 ? String(c.alpha) : 'Auto';
-    saveCfg();
-  };
+  if (m.querySelector('#cmAlpha')) {
+    m.querySelector('#cmAlpha').oninput = (e) => {
+      const v = +e.target.value; c.alpha = v >= 6.5 ? v : 0;
+      m.querySelector('#cmAlphaVal').textContent = c.alpha > 0 ? String(c.alpha) : 'Auto';
+      saveCfg();
+    };
+  }
   m.querySelector('#cmSeed').onchange = (e) => { c.seed = e.target.value.replace(/[^\d]/g, ''); e.target.value = c.seed; saveCfg(); };
   m.querySelector('#cmLockLast').onclick = () => { if (c.lastSeed != null) { c.seed = String(c.lastSeed); saveCfg(); renderComfyMenu(); } };
   m.querySelector('#cmRandSeed').onclick = () => { c.seed = ''; saveCfg(); renderComfyMenu(); };
@@ -4721,17 +4849,11 @@ if ($('comfyBtn')) {
     e.stopPropagation();
     const m = $('comfyMenu');
     const willOpen = m.hidden;
-    if ($('loopMenu')) $('loopMenu').hidden = true;
-    if ($('resistMenu')) $('resistMenu').hidden = true;
-    if ($('presetMenu')) $('presetMenu').hidden = true;
+    closeAllComposerMenus('comfyMenu');
     m.hidden = !willOpen;
     if (willOpen) { renderComfyMenu(); await loadComfyStudioInfo(true); if (!m.hidden) renderComfyMenu(); }
   };
 }
-document.addEventListener('click', (e) => {
-  const m = $('comfyMenu');
-  if (m && !m.hidden && !m.contains(e.target) && e.target !== $('comfyBtn')) m.hidden = true;
-});
 
 function openImageLightbox(g, m) {
   const dlg = $('imgLightbox'); if (!dlg || !g || !g.rel) return;
@@ -5927,53 +6049,63 @@ async function addFolder(files) {
   renderPending();
   if (skipped) { $('hint').classList.add('note'); $('hint').textContent += ' Skipped ' + skipped + ' file' + (skipped > 1 ? 's' : '') + ' (binary, too large, or in folders like node_modules and .git).'; }
 }
-$('attach').onclick = () => $('file').click();
+if ($('attach')) $('attach').onclick = () => $('file').click();
 $('file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); };
-$('attachDir').onclick = () => $('dir').click();
+if ($('attachDir')) $('attachDir').onclick = () => $('dir').click();
 $('dir').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; addFolder(fs); };
 
-// ---------- saved prompts ----------
+// ---------- unified ＋ Attach & Prompts menu ----------
 const FLUX_ORCH_PRESET = 'Your Role & Objective: You are the visual reasoning and orchestration layer controlling FLUX.2 Klein in ComfyUI. Always use visual_inspect before/after edits and visual_orchestrate (Florence-2 + SAM 2 auto-masks, KJNodes CreateShapeMask + ConditioningSetMask #HEX regional layouts, non-destructive SetLatentNoiseMask with 0.45-0.60 denoise for color/material tweaks and 0.75-0.85 for object replacement, multi-ref chaining image1..4 + HARD_LOCK Identity Feature Transfer, and branching history via visual_revert). Never ask the user to draw masks.';
-function renderPresets() {
-  const menu = $('presetMenu'); menu.textContent = '';
-  const orchRow = document.createElement('div'); orchRow.className = 'row';
-  const orchBtn = document.createElement('button'); orchBtn.textContent = '🎬 FLUX.2 Visual Orchestrator (System Role)';
-  orchBtn.title = 'Activate Agent mode with the FLUX.2 Klein Visual Reasoning & Orchestration system prompt';
-  orchBtn.onclick = () => {
+function renderAttachMenu() {
+  const menu = $('attachMenu'); if (!menu) return;
+  menu.textContent = '';
+  const mkSec = txt => { const s = document.createElement('div'); s.className = 'am-sec'; s.textContent = txt; menu.append(s); };
+  const mkItem = (label, title, onClick) => {
+    const row = document.createElement('div'); row.className = 'row';
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (title) b.title = title;
+    b.onclick = () => { menu.hidden = true; onClick(); };
+    row.append(b); menu.append(row);
+  };
+  mkSec('Attach');
+  mkItem('📎 Attach files or images…', 'Images, text, code, Word, PowerPoint, Excel, PDF', () => $('file').click());
+  if (!isIOS) mkItem('📂 Attach folder…', 'Attach all text and code files in a folder', () => $('dir').click());
+  menu.append(document.createElement('hr'));
+  mkSec('Roles & Saved Prompts');
+  mkItem('🎬 FLUX.2 Visual Orchestrator (Role)', 'Activate Agent mode with FLUX.2 Visual Reasoning & Orchestration prompt', () => {
     cfg.sys = FLUX_ORCH_PRESET; cfg.agent = true; saveCfg();
-    if ($('agent')) $('agent').classList.add('on');
-    menu.hidden = true;
+    agentShow(); syncModeStrip();
     $('hint').className = 'note';
     $('hint').textContent = '🎬 FLUX.2 Visual Orchestrator role + Agent mode active. Describe any image or edit, or use /studio.';
     $('input').focus();
-  };
-  orchRow.append(orchBtn); menu.append(orchRow);
-  menu.append(document.createElement('hr'));
-  if (!cfg.presets.length) { const n = document.createElement('div'); n.className = 'none'; n.textContent = 'No saved prompts yet.'; menu.append(n); }
-  for (const p of cfg.presets) {
+  });
+  for (const p of cfg.presets || []) {
     const row = document.createElement('div'); row.className = 'row';
-    const use = document.createElement('button'); use.textContent = p.name; use.title = p.text;
+    const use = document.createElement('button'); use.type = 'button'; use.textContent = '📝 ' + p.name; use.title = p.text;
     use.onclick = () => { const t = $('input'); t.value = t.value.trim() ? t.value.replace(/\s*$/, '\n\n') + p.text : p.text; menu.hidden = true; grow(); t.focus(); };
-    const del = document.createElement('button'); del.className = 'del'; del.textContent = '✕'; del.title = 'Delete this prompt';
-    del.onclick = () => { cfg.presets = cfg.presets.filter(x => x !== p); saveCfg(); renderPresets(); };
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'del'; del.textContent = '✕'; del.title = 'Delete this prompt';
+    del.onclick = e => { e.stopPropagation(); cfg.presets = cfg.presets.filter(x => x !== p); saveCfg(); renderAttachMenu(); };
     row.append(use, del); menu.append(row);
   }
   menu.append(document.createElement('hr'));
-  const row = document.createElement('div'); row.className = 'row';
-  const add = document.createElement('button'); add.textContent = '＋ Save the current message as a prompt';
-  add.onclick = () => {
+  mkItem('＋ Save current message as prompt', 'Save the text currently in the composer', () => {
     const text = $('input').value.trim(); if (!text) { alert('Type the prompt in the message box first, then save it.'); return; }
     const name = prompt('Name for this prompt:', text.replace(/\s+/g, ' ').slice(0, 40)); if (!name) return;
-    cfg.presets.push({ name: name.trim().slice(0, 60), text }); saveCfg(); renderPresets();
-  };
-  row.append(add); menu.append(row);
+    cfg.presets.push({ name: name.trim().slice(0, 60), text }); saveCfg();
+  });
 }
-$('presetBtn').onclick = e => { e.stopPropagation(); if ($('loopMenu')) $('loopMenu').hidden = true; if ($('resistMenu')) $('resistMenu').hidden = true; const m = $('presetMenu'); if (m.hidden) renderPresets(); m.hidden = !m.hidden; };
+if ($('attachMenuBtn')) $('attachMenuBtn').onclick = e => {
+  e.stopPropagation();
+  const m = $('attachMenu');
+  const willOpen = m.hidden;
+  closeAllComposerMenus('attachMenu');
+  if (willOpen) renderAttachMenu();
+  m.hidden = !willOpen;
+};
 function syncLoopBtn() {
   const b = $('loopBtn'); if (!b) return;
   const on = !!cfg.loopThink;
   b.classList.toggle('on', on);
-  if (!on) { b.textContent = '⟳ Loop'; return; }
+  if (!on) { b.textContent = '⟳ Loop'; syncModeStrip(); return; }
   const n = Math.max(1, Math.min(12, Math.round(+cfg.loopCount || 4)));
   const isPar = (cfg.loopMode || 'parallel') === 'parallel';
   const sp = Math.max(20, Math.min(75, Math.round(cfg.loopSplit ?? 50)));
@@ -5981,6 +6113,7 @@ function syncLoopBtn() {
   b.textContent = cfg.loopSteer === 'pause'
     ? `${isPar ? '⚡' : '⟳'} ×${n} · Steer`
     : (isPar ? `⚡ ×${n} · ${sp}/${100 - sp}` : `⟳ ×${n} · ${c}%`);
+  syncModeStrip();
 }
 function renderLoopMenu() {
   const menu = $('loopMenu'); if (!menu) return;
@@ -6153,10 +6286,10 @@ function renderLoopMenu() {
 }
 if ($('loopBtn')) $('loopBtn').onclick = async e => {
   e.stopPropagation();
-  if ($('presetMenu')) $('presetMenu').hidden = true;
-  if ($('resistMenu')) $('resistMenu').hidden = true;
   const m = $('loopMenu');
-  if (m.hidden) {
+  const willOpen = m.hidden;
+  closeAllComposerMenus('loopMenu');
+  if (willOpen) {
     renderLoopMenu();
     m.hidden = false;
     await activeRunnerSlots(true);
@@ -6198,10 +6331,11 @@ function syncResistBtn() {
   const b = $('resistBtn'); if (!b) return;
   const on = !!cfg.resistOn;
   b.classList.toggle('on', on);
-  if (!on) { b.textContent = '🛡️ Spine'; b.title = 'Resistance & anti-sycophancy: OFF (click to configure levels & themes)'; return; }
+  if (!on) { b.textContent = '🛡️ Spine'; b.title = 'Resistance & anti-sycophancy: OFF (click to configure levels & themes)'; syncModeStrip(); return; }
   const { lv, level, theme } = resistMeta();
   b.textContent = `${theme.icon} ${theme.short} · L${lv}`;
   b.title = `Resistance ON — ${theme.name} · Level ${lv} (${level.name})`;
+  syncModeStrip();
 }
 function renderResistMenu() {
   const menu = $('resistMenu'); if (!menu) return;
@@ -6286,18 +6420,21 @@ function renderResistMenu() {
 }
 if ($('resistBtn')) $('resistBtn').onclick = e => {
   e.stopPropagation();
-  if ($('presetMenu')) $('presetMenu').hidden = true;
-  if ($('loopMenu')) $('loopMenu').hidden = true;
   const m = $('resistMenu');
-  if (m.hidden) { renderResistMenu(); m.hidden = false; }
+  const willOpen = m.hidden;
+  closeAllComposerMenus('resistMenu');
+  if (willOpen) { renderResistMenu(); m.hidden = false; }
   else m.hidden = true;
 };
 document.addEventListener('click', e => {
-  if (!e.target.closest('#presetMenu')) $('presetMenu').hidden = true;
+  if ($('attachMenu') && !e.target.closest('#attachMenu') && !e.target.closest('#attachMenuBtn')) $('attachMenu').hidden = true;
+  if ($('presetMenu') && !e.target.closest('#presetMenu')) $('presetMenu').hidden = true;
   if ($('loopMenu') && !e.target.closest('#loopMenu') && !e.target.closest('#loopBtn')) $('loopMenu').hidden = true;
   if ($('resistMenu') && !e.target.closest('#resistMenu') && !e.target.closest('#resistBtn')) $('resistMenu').hidden = true;
+  if ($('comfyMenu') && !e.target.closest('#comfyMenu') && !e.target.closest('#comfyBtn')) $('comfyMenu').hidden = true;
+  if (!e.target.closest('.fmenu-wrap')) document.querySelectorAll('.fdrop').forEach(x => { x.hidden = true; });
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('presetMenu').hidden = true; if ($('loopMenu')) $('loopMenu').hidden = true; if ($('resistMenu')) $('resistMenu').hidden = true; } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllComposerMenus(); });
 $('search').addEventListener('input', renderList);
 $('export').onclick = exportChat;
 $('input').addEventListener('paste', e => { const fs = [...(e.clipboardData || {}).files || []].filter(f => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); fs.forEach(addImage); } });
@@ -6325,9 +6462,9 @@ $('theme').onclick = () => {
   cfg.theme = { light: 'dark', dark: 'cyber', cyber: 'amber', amber: 'light' }[now] || 'light'; applyTheme(); saveCfg();
 };
 if (!cfg.cyberIntro) { cfg.cyberIntro = true; cfg.theme = 'cyber'; saveCfg(); }      // new theme: shown once by default
-$('think').onclick = () => { cfg.think = !cfg.think; $('think').classList.toggle('on', cfg.think); saveCfg(); };
+$('think').onclick = () => { cfg.think = !cfg.think; $('think').classList.toggle('on', cfg.think); saveCfg(); syncModeStrip(); };
 $('web').onclick = async () => {
-  cfg.web = !cfg.web; $('web').classList.toggle('on', cfg.web); saveCfg();
+  cfg.web = !cfg.web; $('web').classList.toggle('on', cfg.web); saveCfg(); syncModeStrip();
   if (cfg.web && !(await bridgeUp())) alert('Web search needs the search bridge, which starts with LM-Runner. Restart LM-Runner (right-click the G icon, Exit, then start it again) and try again.');
 };
 // Agent mode: web search plus file tools in the agent's workspace folder (and downloads you approve).
@@ -6339,6 +6476,7 @@ function agentShow() {
   $('safeAuto').hidden = !cfg.agent || isRemote;
   $('safeAuto').classList.toggle('on', cfg.safeAutoCode !== false);
   refreshCtxBadge();
+  syncModeStrip();
 }
 $('safeAuto').onclick = () => { cfg.safeAutoCode = !(cfg.safeAutoCode !== false); saveCfg(); agentShow(); };
 $('agent').onclick = async () => {
@@ -6354,7 +6492,7 @@ $('main').addEventListener('click', e => { const ov = innerWidth <= 760 || docum
 if (location.search && /[?&]r=\d+/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch { } }
 async function doSignOut() { try { await fetch('/auth/logout', { method: 'POST' }); } catch { } location.replace('/'); }
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-if (isIOS) $('attachDir').hidden = true;
+if (isIOS && $('attachDir')) $('attachDir').hidden = true;
 $('newChat').onclick = () => newChat();
 // ---------- Harness X-Ray Inspector, Model Hub, and Agents & Plugins ----------
 let activeXray = null;
@@ -9063,7 +9201,7 @@ function liveShow(on) {
 $('liveBtn').onclick = () => liveShow(!cfg.live);
 $('liveClose').onclick = () => liveShow(false);
 if (cfg.live) liveShow(true);
-applyTheme(); $('think').classList.toggle('on', cfg.think); syncLoopBtn(); syncResistBtn(); syncComfyBtn(); $('web').classList.toggle('on', !!cfg.web); agentShow(); if (cfg.agent) agentInfo().then(agentShow);
+applyTheme(); $('think').classList.toggle('on', cfg.think); syncLoopBtn(); syncResistBtn(); syncComfyBtn(); $('web').classList.toggle('on', !!cfg.web); agentShow(); if (cfg.agent) agentInfo().then(agentShow); loadComfyStudioInfo(false);
 if (innerWidth < 760) document.body.classList.add('noside');
 newChat(); grow(); syncVram().then(fillEngines).then(check); setInterval(() => { if (!ctrl) { syncVram(true).then(check); } }, 10000);
 (async () => {      // load saved chats (moving them over from localStorage the first time) and sync with the host PC

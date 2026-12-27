@@ -1567,7 +1567,7 @@ class Handler(BaseHTTPRequestHandler):
                 upscaler = str(req.get("upscaler") or "").strip()
                 model_family = str(req.get("model_family") or "").strip().lower() or None
                 checkpoint = str(req.get("checkpoint") or "").strip()
-                adetailer = str(req.get("adetailer") or "").strip().lower()
+                adetailer = str(req.get("adetailer") or "").strip()
                 vae = str(req.get("vae") or "").strip()
                 upsample = req.get("upsample")
                 if upsample is not None:
@@ -1741,7 +1741,7 @@ class Handler(BaseHTTPRequestHandler):
                 src = _ws_path(rel_in)
                 if not src.is_file():
                     return self._send(404, {"ok": False, "error": f"Image not found: {rel_in}"})
-                mode = str(req.get("mode") or "face+hands").strip().lower()
+                mode = str(req.get("mode") or "face+hands").strip()
                 prompt = str(req.get("prompt") or "")
                 negative = str(req.get("negative") or "")
                 checkpoint = str(req.get("checkpoint") or "").strip()

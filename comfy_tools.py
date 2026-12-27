@@ -1190,17 +1190,19 @@ def _attach_facedetailer(
     mode, detectors, sam_models, seed, cfg=5.5, sampler_name="euler_ancestral", scheduler_name="normal",
     denoise=None, noise_hook=False, detail_prompt="",
 ):
-    """Attach ComfyUI-Impact-Pack detailer pipeline onto `img_ref`:
-      - 'person' / 'all': SegmDetectorSEGS (person_yolov8m-seg.pt) -> DetailerForEach
-      - 'face' / 'face+hands' / 'all': FaceDetailer (face_yolov8m.pt + SAM)
-      - 'hands' / 'face+hands' / 'all': FaceDetailer (hand_yolov8s.pt + SAM)
-      - 'tile': ImpactMakeTileSEGS -> DetailerForEach (micro-detail tile pass)
+    """Attach ComfyUI-Impact-Pack detailer pipeline onto `img_ref`.
+    `mode` may be a preset ('face', 'hands', 'face+hands', 'person', 'person+face', 'all', 'tile')
+    OR one or more exact model names from the remote ultralytics/ folder (e.g. 'bbox/face_yolov8m.pt',
+    'segm/person_yolov8m-seg.pt', or any newly installed .pt detector).
     Optionally attaches NoiseInjectionDetailerHookProvider. Returns (new_img_ref, list_of_applied_tags)."""
-    m = str(mode or "").strip().lower()
+    raw_mode = str(mode or "").strip()
+    m = raw_mode.lower()
     if not m or m in ("none", "off", "false", "0"):
         return img_ref, []
     dets = list(detectors or [])
     sams = list(sam_models or [])
+    det_lookup = {d.replace("\\", "/").lower(): d for d in dets}
+    det_stem_lookup = {Path(d).stem.lower(): d for d in dets}
     face_det = next((d for d in dets if "face" in d.lower() and d.lower().startswith("bbox/")), None) or next((d for d in dets if "face" in d.lower()), None)
     hand_det = next((d for d in dets if "hand" in d.lower() and d.lower().startswith("bbox/")), None) or next((d for d in dets if "hand" in d.lower()), None)
     person_det = next((d for d in dets if "person" in d.lower() and "seg" in d.lower()), None)
@@ -1240,17 +1242,57 @@ def _attach_facedetailer(
         wf["ad_tile_dfe"] = {"class_type": "DetailerForEach", "inputs": dfe_inp}
         return ["ad_tile_dfe", 0], ["tile"]
 
-    # 2. Person Segmentation Pass (SegmDetectorSEGS -> DetailerForEach)
-    if m in ("person", "person+face", "all", "person+face+hands") and person_det:
-        wf["ad_pdet"] = {"class_type": "UltralyticsDetectorProvider", "inputs": {"model_name": person_det}}
-        wf["ad_psegs"] = {"class_type": "SegmDetectorSEGS", "inputs": {
-            "segm_detector": ["ad_pdet", 1], "image": cur_img,
+    # Resolve exact folder model path(s) if provided (e.g. "bbox/face_yolov8m.pt" or "segm/person_yolov8m-seg.pt")
+    segm_models = []
+    bbox_models = []
+    tokens = [t.strip().replace("\\", "/") for t in raw_mode.split(",") if t.strip()]
+    exact_hits = []
+    for tok in tokens:
+        tl = tok.lower()
+        hit = det_lookup.get(tl) or det_stem_lookup.get(Path(tl).stem.lower())
+        if hit and hit not in exact_hits:
+            exact_hits.append(hit)
+
+    if exact_hits:
+        for hit in exact_hits:
+            hl = hit.replace("\\", "/").lower()
+            if hl.startswith("segm/") or "-seg" in hl:
+                segm_models.append((Path(hit).stem, hit))
+            else:
+                bbox_models.append((Path(hit).stem, hit))
+    else:
+        # Preset resolution
+        if m in ("person", "person+face", "all", "person+face+hands") and person_det:
+            segm_models.append(("person", person_det))
+        if m == "all":
+            # Include all installed segm/bbox detectors dynamically
+            for d in dets:
+                dl = d.replace("\\", "/").lower()
+                if dl.startswith("segm/") or "-seg" in dl:
+                    if not any(x[1] == d for x in segm_models):
+                        segm_models.append((Path(d).stem, d))
+                else:
+                    tag = "hands" if "hand" in dl else ("face" if "face" in dl else Path(d).stem)
+                    if not any(x[1] == d for x in bbox_models):
+                        bbox_models.append((tag, d))
+        else:
+            if m in ("face", "face+hands", "person+face", "both", "person+face+hands", "auto") and face_det:
+                bbox_models.append(("face", face_det))
+            if m in ("hands", "hand", "face+hands", "both", "person+face+hands") and hand_det:
+                bbox_models.append(("hands", hand_det))
+
+    # 2. Segmentation Passes (SegmDetectorSEGS -> DetailerForEach)
+    for sidx, (stag, sdet) in enumerate(segm_models):
+        pdet_k, psegs_k, pdfe_k = f"ad_sdet_{sidx}", f"ad_ssegs_{sidx}", f"ad_sdfe_{sidx}"
+        wf[pdet_k] = {"class_type": "UltralyticsDetectorProvider", "inputs": {"model_name": sdet}}
+        wf[psegs_k] = {"class_type": "SegmDetectorSEGS", "inputs": {
+            "segm_detector": [pdet_k, 1], "image": cur_img,
             "threshold": 0.45, "dilation": 10, "crop_factor": 1.8, "drop_size": 24, "labels": "all",
         }}
         pdfe_inp = {
-            "image": cur_img, "segs": ["ad_psegs", 0], "model": model_ref, "clip": clip_ref, "vae": vae_ref,
+            "image": cur_img, "segs": [psegs_k, 0], "model": model_ref, "clip": clip_ref, "vae": vae_ref,
             "guide_size": 640.0, "guide_size_for": True, "max_size": 1024.0,
-            "seed": int(seed) + 7, "steps": 16, "cfg": eff_cfg,
+            "seed": int(seed) + 7 + sidx, "steps": 16, "cfg": eff_cfg,
             "sampler_name": sampler_name, "scheduler": scheduler_name,
             "positive": pos_ref, "negative": neg_ref,
             "denoise": float(denoise) if denoise else 0.34, "feather": 12,
@@ -1259,20 +1301,23 @@ def _attach_facedetailer(
         }
         if hook_ref:
             pdfe_inp["detailer_hook"] = hook_ref
-        wf["ad_pdfe"] = {"class_type": "DetailerForEach", "inputs": pdfe_inp}
-        cur_img = ["ad_pdfe", 0]
-        applied.append("person")
+        wf[pdfe_k] = {"class_type": "DetailerForEach", "inputs": pdfe_inp}
+        cur_img = [pdfe_k, 0]
+        applied.append(stag)
 
-    # 3. Face & Hands BBox + SAM Passes (FaceDetailer)
-    # Hands get dedicated hand-anatomy conditioning, NO noise injection hook, wider crop context (3.2x for wrist/forearm),
-    # higher guide_size (640), 24 steps, and denoise=0.48 so extra fingers are actually removed instead of sharpened.
-    passes = []
-    if m in ("face", "face+hands", "person+face", "both", "all", "person+face+hands", "auto") and face_det:
-        passes.append(("face", face_det, float(denoise) if denoise else 0.40, 2.8, 0.45, 512.0, 18, 10, 0, 8))
-    if m in ("hands", "hand", "face+hands", "both", "all", "person+face+hands") and hand_det:
-        passes.append(("hands", hand_det, float(denoise) if denoise else 0.48, 3.2, 0.40, 640.0, 24, 16, 6, 12))
-    if not passes:
+    # 3. BBox + SAM Passes (FaceDetailer)
+    # Any detector matching "hand" automatically gets dedicated hand-anatomy conditioning, NO noise hook,
+    # wider crop context (3.2x for wrist/forearm), 640 guide_size, 24 steps, and denoise=0.48.
+    if not bbox_models:
         return cur_img, applied
+
+    passes = []
+    for tag, det_name in bbox_models:
+        is_hand = ("hand" in det_name.lower() or "hand" in tag.lower())
+        if is_hand:
+            passes.append((tag, det_name, True, float(denoise) if denoise else 0.48, 3.2, 0.40, 640.0, 24, 16, 6, 12))
+        else:
+            passes.append((tag, det_name, False, float(denoise) if denoise else 0.40, 2.8, 0.45, 512.0, 18, 10, 0, 8))
 
     sam_ref = None
     if sam_file:
@@ -1280,13 +1325,12 @@ def _attach_facedetailer(
         sam_ref = ["ad_sam", 0]
 
     hand_pos_ref, hand_neg_ref = pos_ref, neg_ref
-    if any(p[0] == "hands" for p in passes):
+    if any(p[2] for p in passes):
         wf["ad_hand_pos"] = {"class_type": "CLIPTextEncode", "inputs": {"text": SDXL_HAND_POSITIVE, "clip": clip_ref}}
         wf["ad_hand_neg"] = {"class_type": "CLIPTextEncode", "inputs": {"text": SDXL_HAND_NEGATIVE, "clip": clip_ref}}
         hand_pos_ref, hand_neg_ref = ["ad_hand_pos", 0], ["ad_hand_neg", 0]
 
-    for idx, (tag, det_name, dn, crop_fac, thr, gsize, nsteps, bdil, sdil, fth) in enumerate(passes):
-        is_hand = (tag == "hands")
+    for idx, (tag, det_name, is_hand, dn, crop_fac, thr, gsize, nsteps, bdil, sdil, fth) in enumerate(passes):
         dnode = f"ad_det_{idx}"
         fnode = f"ad_fd_{idx}"
         wf[dnode] = {"class_type": "UltralyticsDetectorProvider", "inputs": {"model_name": det_name}}
@@ -1766,8 +1810,8 @@ def flux_generate(
                 chosen_ckpt = next((x for x in ckpts if x.replace("/", "\\").lower() == cq or Path(x).stem.lower() == Path(cq).stem.lower()), "")
             user_locked_ckpt = bool(chosen_ckpt)
             user_post_pass = bool(hires or int(upscale or 0) in (2, 4))
-            user_ad = str(adetailer or "").strip().lower()
-            if user_ad == "auto":
+            user_ad = str(adetailer or "").strip()
+            if user_ad.lower() == "auto":
                 user_ad = ""
             user_vae_raw = str(vae or "").strip()
             if user_vae_raw.lower() == "auto":

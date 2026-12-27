@@ -166,7 +166,7 @@ if ($Model -eq 'flashnext' -and (Test-Path "$root\gufo-prev\gufo.exe")) {
     $exeDir = "$root\gufo-prev"
     $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model flash-next-q4 --speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`" --mmproj `"$g\mmproj-BF16.gguf`" --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 } else {
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$fnFirst`" --speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`" --mmproj `"$g\mmproj-BF16.gguf`" --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model `"$fnFirst`" --speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`" --mmproj `"$g\mmproj-BF16.gguf`" --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes off --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 }
 Set-Location $exeDir
 if ($Model -eq 'qwen4') {
@@ -239,14 +239,14 @@ if ($Model -eq 'qwen4') {
     $o = "$root\gufo-models\flash-next-uncensored-ud"
     $first = "$o\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00001-of-00003.gguf"
     if (-not (Test-Path $first)) { [Console]::Error.WriteLine("start-qwen: $first is missing. Download it first (see download-orca.ps1 -FromRepo)."); exit 1 }
-    $dflash = "$g\DFlash2\Qwen3.8-Flash-Next-DFlash2-Q8_0.gguf"
+    $dflash = "$g\DFlash2\Qwen3.8-Flash-Next-DFlash2-Q4_K_M.gguf"
     $spec = switch ($Drafter) {
         'mtp'      { "--speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`"" }
         'own'      { "--speculative mtp --mtp-model `"$o\Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-mtp-Q8_0.gguf`"" }
         'off'      { '--speculative off' }
         default    { if (Test-Path $dflash) { "--speculative dflash2 --dflash-model `"$dflash`"" } else { "--speculative mtp --mtp-model `"$g\MTP\mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf`"" } }
     }
-    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model $first $spec --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --prefill-chunk 4096 --served-model-name flash-next --cache-ram-bytes 1 --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
+    $argLine = "serve --host 127.0.0.1 --port $Port --max-request-bytes 134217728 llm --model $first $spec --mmproj $g\mmproj-BF16.gguf --sessions 1 --context $Context --served-model-name flash-next --cache-ram-bytes off --stall-timeout-ms 120000 --reasoning-effort medium --reasoning-budget 4000"
 }
 if ($Extra) { $argLine += ' ' + ($Extra -join ' ') }
 

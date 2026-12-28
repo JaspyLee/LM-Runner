@@ -3,7 +3,7 @@ results into the agent workspace. Only these workflows are exposed; the agent pi
     multiview(prompt, out_dir, seed, steps, image=None)  6 views of one object (MV-Adapter on SDXL): front, front-right,
                                                          right, back, left, front-left (azimuth 0, 45, 90, 180, 270, 315)
 Usable from the bridge (agent tools) and from the command line:  python comfy_tools.py "<prompt>" <out_dir>"""
-import json, math, shutil, struct, sys, threading, time, urllib.request, uuid
+import json, math, re, shutil, struct, sys, threading, time, urllib.request, uuid
 from pathlib import Path
 import lm_paths
 
@@ -90,6 +90,39 @@ def _extract_combo_options(node_info, field):
     return []
 
 
+_ANIMA_ARCH_RE = re.compile(r"(?:^|[\\/_ .-])anima(?![a-z])", re.I)
+_KREA2_ARCH_RE = re.compile(r"krea\s*[-_]?2", re.I)
+_FLUX_ARCH_RE = re.compile(r"(?:(?:^|[\\/_ .-])flux(?![a-z])|z[-_]?image)", re.I)
+
+
+def _classify_remote_model_arch(name):
+    s = str(name or "").replace("/", "\\")
+    if _KREA2_ARCH_RE.search(s):
+        return "krea2"
+    if _ANIMA_ARCH_RE.search(s):
+        return "anima"
+    return "illustrious"
+
+
+def _classify_remote_lora_arch(name):
+    s = str(name or "").replace("/", "\\")
+    if _KREA2_ARCH_RE.search(s):
+        return "krea2"
+    if _ANIMA_ARCH_RE.search(s):
+        return "anima"
+    if _FLUX_ARCH_RE.search(s):
+        return "flux"
+    return "illustrious"
+
+
+def _remote_arch_to_family(arch):
+    if arch == "anima":
+        return "remote_anima"
+    if arch == "krea2":
+        return "remote_krea2"
+    return "remote_sdxl"
+
+
 def remote_comfy_status(force=False, timeout=2.5):
     """Fast cached probe of the optional remote ComfyUI peer (e.g. RTX 5070 Ti over Tailscale).
     Returns online status, GPU stats, checkpoints, UNETs, LoRAs (with category counts), and upscalers."""
@@ -113,11 +146,13 @@ def remote_comfy_status(force=False, timeout=2.5):
         "running": 0,
         "pending": 0,
         "checkpoints": [],
+        "sdxl_checkpoints": [],
         "unets": [],
         "clips": [],
         "vaes": [],
         "loras": [],
         "lora_categories": {},
+        "families": {},
         "controlnets": [],
         "upscalers": [],
         "detectors": [],
@@ -179,6 +214,71 @@ def remote_comfy_status(force=False, timeout=2.5):
             ck = (parts[0] + "\\" + parts[1]) if len(parts) > 2 else (parts[0] if len(parts) > 1 else "Root")
             cats[ck] = cats.get(ck, 0) + 1
         res["lora_categories"] = cats
+
+        # Classify remote models & LoRAs by architecture (Illustrious/SDXL, Anima, Krea 2)
+        sdxl_models = [x for x in res["checkpoints"] if _classify_remote_model_arch(x) == "illustrious"]
+        sdxl_loras = [x for x in res["loras"] if _classify_remote_lora_arch(x) == "illustrious"]
+
+        anima_models = (
+            [{"id": x, "loader": "unet"} for x in res["unets"] if _classify_remote_model_arch(x) == "anima"]
+            + [{"id": x, "loader": "ckpt"} for x in res["checkpoints"] if _classify_remote_model_arch(x) == "anima"]
+        )
+        anima_loras = [x for x in res["loras"] if _classify_remote_lora_arch(x) == "anima"]
+        anima_clip = next((c for c in res["clips"] if re.search(r"qwen[_-]?3[_-]?0\.?6b|anima", c, re.I)), "")
+        anima_vae = next((v for v in res["vaes"] if re.search(r"qwen[_-]?image[_-]?vae|wan[_-]?2\.?1[_-]?vae|anima", v, re.I)), "")
+        anima_missing = (
+            (["qwen_3_06b_base.safetensors -> TextEncoders/"] if not anima_clip else [])
+            + (["qwen_image_vae.safetensors -> VAE/"] if not anima_vae else [])
+        )
+
+        krea_models = (
+            [{"id": x, "loader": "unet"} for x in res["unets"] if _classify_remote_model_arch(x) == "krea2"]
+            + [{"id": x, "loader": "ckpt"} for x in res["checkpoints"] if _classify_remote_model_arch(x) == "krea2"]
+        )
+        krea_loras = [x for x in res["loras"] if _classify_remote_lora_arch(x) == "krea2"]
+        krea_clip = next((c for c in res["clips"] if re.search(r"qwen[_-]?3[_-]?vl|krea\s*[-_]?2", c, re.I)), "")
+        krea_vae = next((v for v in res["vaes"] if re.search(r"qwen[_-]?image[_-]?vae", v, re.I)), "")
+        krea_missing = (
+            (["qwen3vl_4b_bf16.safetensors -> TextEncoders/"] if not krea_clip else [])
+            + (["qwen_image_vae.safetensors -> VAE/"] if not krea_vae else [])
+        )
+
+        res["sdxl_checkpoints"] = sdxl_models
+        res["families"] = {
+            "remote_sdxl": {
+                "label": "Illustrious",
+                "arch": "illustrious",
+                "models": [{"id": x, "loader": "ckpt"} for x in sdxl_models],
+                "model_ids": sdxl_models,
+                "loras": sdxl_loras,
+                "clip": "baked",
+                "vae": "sdxl",
+                "missing": [],
+                "ready": bool(sdxl_models),
+            },
+            "remote_anima": {
+                "label": "Anima",
+                "arch": "anima",
+                "models": anima_models,
+                "model_ids": [m["id"] for m in anima_models],
+                "loras": anima_loras,
+                "clip": anima_clip,
+                "vae": anima_vae,
+                "missing": anima_missing,
+                "ready": bool(anima_models and anima_clip and anima_vae),
+            },
+            "remote_krea2": {
+                "label": "Krea 2",
+                "arch": "krea2",
+                "models": krea_models,
+                "model_ids": [m["id"] for m in krea_models],
+                "loras": krea_loras,
+                "clip": krea_clip,
+                "vae": krea_vae,
+                "missing": krea_missing,
+                "ready": bool(krea_models and krea_clip and krea_vae),
+            },
+        }
     except Exception:
         res["online"] = False
 
@@ -1861,9 +1961,24 @@ def route_engine_director(prompt, refs=None, chat_context=None, research_brief="
     avail_fams = {a["family"] for a in (local_info.get("available") or [])}
     rem_ok = bool(rem.get("online") and rem.get("checkpoints"))
 
+    rem_fams = (rem.get("families") or {}) if rem_ok else {}
+    sdxl_f = rem_fams.get("remote_sdxl") or {}
+    anima_f = rem_fams.get("remote_anima") or {}
+    krea_rem_f = rem_fams.get("remote_krea2") or {}
+
     opts = []
-    if rem_ok:
-        opts.append(f"- \"remote_sdxl\": Remote RTX 5070 Ti with 32 Illustrious/NoobAI/SDXL checkpoints (Anime, 2.5D, Realism, Toon), {len(rem.get('loras') or [])} LoRAs, SDXL Canny ControlNet, PAG/RescaleCFG/FreeU, and 16 ESRGAN upscalers. Best for anime, 2.5D, toon, stylized art, specialized LoRA styles, or fast high-res renders.")
+    valid_remote = []
+    if rem_ok and sdxl_f.get("ready", True):
+        n_ck = len(sdxl_f.get("model_ids") or rem.get("checkpoints") or [])
+        n_lr = len(sdxl_f.get("loras") or rem.get("loras") or [])
+        opts.append(f"- \"remote_sdxl\": Remote RTX 5070 Ti with {n_ck} Illustrious/NoobAI/SDXL checkpoints (Anime, 2.5D, Realism, Toon), {n_lr} compatible LoRAs, SDXL Canny ControlNet, PAG/RescaleCFG/FreeU, and ESRGAN upscalers. Best for anime, 2.5D, toon, stylized art, specialized LoRA styles, or fast high-res renders.")
+        valid_remote.append("remote_sdxl")
+    if rem_ok and anima_f.get("ready"):
+        opts.append(f"- \"remote_anima\": Remote RTX 5070 Ti running Anima (2B anime/illustration DiT, {len(anima_f.get('loras') or [])} compatible LoRAs). Best for crisp modern anime/illustrative artwork.")
+        valid_remote.append("remote_anima")
+    if rem_ok and krea_rem_f.get("ready"):
+        opts.append(f"- \"remote_krea2\": Remote RTX 5070 Ti running Krea 2 Turbo (12B INT8 DiT, 8 steps, {len(krea_rem_f.get('loras') or [])} compatible LoRAs). Best for natural editorial/analog photography, organic textures, rich painterly scenes.")
+        valid_remote.append("remote_krea2")
     if "krea2" in avail_fams:
         opts.append("- \"krea2\": Local Krea 2 Turbo (12B BF16, 8 steps + style-ref). Best for natural editorial/analog photography, organic textures, rich painterly T2I without generic AI gloss.")
     if "zimage" in avail_fams:
@@ -1872,12 +1987,12 @@ def route_engine_director(prompt, refs=None, chat_context=None, research_brief="
         opts.append("- \"flux3\": Local FLUX 3 Image Klein (BF16). Best for exact quoted text/typography/signage/UI, complex compositional edits with a reference image, or general photorealistic scenes.")
     if len(opts) <= 1:
         if rem_ok:
-            return "remote_sdxl", "5070 Ti online"
+            return (valid_remote[0] if valid_remote else "remote_sdxl"), "5070 Ti online"
         return ("flux3" if "flux3" in avail_fams else ("zimage" if "zimage" in avail_fams else ("krea2" if "krea2" in avail_fams else "flux3"))), "single engine available"
     if has_quotes and "flux3" in avail_fams:
         return "flux3", "quoted text/typography → FLUX 3 Klein"
 
-    valid_choices = ([("remote_sdxl")] if rem_ok else []) + [f for f in ("krea2", "zimage", "flux3") if f in avail_fams]
+    valid_choices = valid_remote + [f for f in ("krea2", "zimage", "flux3") if f in avail_fams]
     sys_msg = (
         "Pick the single best image engine for the user's request from the options below. "
         "Return ONLY compact JSON: {\"engine\": \"<choice>\", \"reason\": \"3-6 word reason\"}.\n\n"
@@ -2497,6 +2612,219 @@ def direct_remote_sdxl_prompt(
     return raw, SDXL_DEFAULT_NEGATIVE, round(time.time() - t0, 2), None, {}
 
 
+def direct_remote_dit_prompt(
+    prompt,
+    arch,
+    models,
+    loras,
+    has_ref=False,
+    width=1024,
+    height=1024,
+    user_set_size=False,
+    user_set_steps=False,
+    user_model="",
+    user_lora="",
+    chat_context=None,
+    ref_rels=None,
+    use_cross_chat=False,
+    research_brief="",
+    llm_base="http://127.0.0.1:8080/v1",
+):
+    """Dedicated LLM Director for non-SDXL remote 5070 Ti DiT architectures (`anima` and `krea2`).
+    Never mixes in SDXL/Illustrious LoRAs or CLIPSetLastLayer assumptions."""
+    raw = str(prompt or "").strip()
+    t0 = time.time()
+    is_anima = (arch == "anima")
+    def_neg = SDXL_DEFAULT_NEGATIVE if is_anima else ""
+    if not raw:
+        return raw, def_neg, 0.0, None, {}
+
+    model_ids = list(models or [])
+    compat_loras = list(loras or [])
+    is_turbo = any("turbo" in m.lower() for m in ([user_model] if user_model else model_ids))
+
+    ctx_lines = []
+    if isinstance(chat_context, list) and chat_context:
+        budget, used, picked = 2400, 0, []
+        for turn in reversed(chat_context[-8:]):
+            if not isinstance(turn, dict):
+                continue
+            role = str(turn.get("role") or "user").upper()
+            txt = str(turn.get("content") or "").strip()[:600]
+            if not txt:
+                continue
+            line = f"[{role}]: {txt}"
+            if used + len(line) > budget and picked:
+                break
+            picked.append(line)
+            used += len(line)
+        picked.reverse()
+        ctx_lines = picked
+    hist_block = flux_history_context_block(ref_rels=ref_rels, limit=4) if use_cross_chat else ""
+
+    if is_anima:
+        sys_msg = (
+            "You are the ComfyUI Creative Director for Anima (2B CircleStone Labs / Comfy-Org anime & illustration DiT on RTX 5070 Ti).\n"
+            "Write vivid anime/illustration prompts (quality descriptors + danbooru-friendly tags & natural phrases). "
+            + ("This is Anima-Turbo: use steps=8, cfg=1.0, sampler='euler', scheduler='simple'.\n" if is_turbo else "Use steps=28, cfg=4.0, sampler='er_sde', scheduler='simple'.\n")
+            + "ONLY choose LoRAs from AVAILABLE COMPATIBLE LORAS (never invent Illustrious/SDXL LoRAs).\n"
+            "Return ONLY one compact JSON object (no markdown fences) with keys: "
+            "caption, negative, model, loras, aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
+            + (" - MUST be \"keep\"" if user_set_size else "")
+            + "), steps, cfg, sampler, scheduler, note (4-8 words)."
+        )
+    else:
+        sys_msg = (
+            "You are the ComfyUI Creative Director for Krea 2 (12B natural editorial/painterly DiT on RTX 5070 Ti).\n"
+            "Write rich, concrete natural-language photographic/artistic descriptions without buzzword spam or danbooru tag soup. "
+            + ("This is Krea 2 Turbo: use steps=8, cfg=1.0, sampler='euler', scheduler='simple'.\n" if is_turbo else "Use steps=36, cfg=3.5, sampler='euler', scheduler='simple'.\n")
+            + "ONLY choose LoRAs from AVAILABLE COMPATIBLE LORAS (never invent Illustrious/SDXL LoRAs).\n"
+            "Return ONLY one compact JSON object (no markdown fences) with keys: "
+            "caption, negative (empty string for turbo), model, loras, aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
+            + (" - MUST be \"keep\"" if user_set_size else "")
+            + "), steps, cfg, sampler, scheduler, note (4-8 words)."
+        )
+
+    parts = []
+    if str(research_brief or "").strip():
+        parts.append("VISUAL RESEARCH BRIEF:\n" + str(research_brief).strip()[:3500])
+    if ctx_lines:
+        parts.append("PRIOR CONVERSATION CONTEXT:\n" + "\n".join(ctx_lines))
+    if hist_block:
+        parts.append(hist_block)
+    if user_model:
+        parts.append(f"LOCKED MODEL (keep exact): {user_model}")
+    elif model_ids:
+        parts.append("AVAILABLE MODELS:\n" + "\n".join(model_ids[:20]))
+
+    lora_lookup = {l.replace("/", "\\").lower(): l for l in compat_loras}
+    lora_stem_lookup = {Path(l).stem.lower(): l for l in compat_loras}
+    user_lora_entries = []
+    for raw_l in [x.strip() for x in str(user_lora or "").split(",") if x.strip()][:4]:
+        ln, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
+        ln_norm = ln.replace("/", "\\")
+        lhit = lora_lookup.get(ln_norm.lower()) or lora_stem_lookup.get(Path(ln_norm).stem.lower())
+        if lhit:
+            user_lora_entries.append((lhit, lstr, is_auto))
+    locked_lora_entries = [(h, s) for h, s, a in user_lora_entries if not a]
+    auto_lora_entries = [h for h, s, a in user_lora_entries if a]
+
+    if auto_lora_entries:
+        ul_lines = ["USER-SELECTED COMPATIBLE LORAS:"]
+        for h, s in locked_lora_entries:
+            ul_lines.append(f"- LOCKED WEIGHT: {h}:{s:.2f}")
+        for h in auto_lora_entries:
+            ul_lines.append(f"- DIRECTOR DECIDES WEIGHT (∞): return \"{h}:<weight>\" in JSON loras (-10.0..10.0).")
+        parts.append("\n".join(ul_lines))
+    elif locked_lora_entries:
+        parts.append("LOCKED COMPATIBLE LORAS (return empty loras array): " + ", ".join(f"{h}:{s:.2f}" for h, s in locked_lora_entries))
+    elif compat_loras:
+        parts.append("AVAILABLE COMPATIBLE LORAS:\n" + "\n".join(compat_loras[:35]))
+    else:
+        parts.append(f"AVAILABLE COMPATIBLE LORAS: none installed for {arch} (return empty loras array).")
+
+    try:
+        import model_guide_tools
+        guide_lines = []
+        if user_model:
+            cg = model_guide_tools.ensure_model_guide("checkpoints", user_model, llm_base=llm_base)
+            if cg and cg.get("ok") and cg.get("director_brief"):
+                guide_lines.append(f"- [MODEL] `{user_model}`: {cg['director_brief']}")
+        for lhit, _, _ in user_lora_entries:
+            lg = model_guide_tools.ensure_model_guide("loras", lhit, llm_base=llm_base)
+            if lg and lg.get("ok") and lg.get("director_brief"):
+                guide_lines.append(f"- [LoRA] `{lhit}`: {lg['director_brief']}")
+        if guide_lines:
+            parts.append("MODEL INSTRUCTION GUIDES:\n" + "\n".join(dict.fromkeys(guide_lines)))
+    except Exception:
+        pass
+    parts.append(f"USER REQUEST:\n{raw}\nReturn the JSON object.")
+    user_msg = "\n\n".join(parts)
+
+    _META_REFUSAL_RE = re.compile(
+        r"^(?:i(?:'m| am)?\s+(?:sorry|unable|cannot|can't)|sorry[,.! ]|as an ai\b|"
+        r"i\s+(?:cannot|can't|won't|will not)\s+(?:fulfill|generate|assist|comply|create|expand|write|provide))",
+        re.I,
+    )
+    valid_samplers = _SDXL_SAMPLERS | {"er_sde", "res_multistep"}
+    for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=3) as mr:
+                mid = ((json.load(mr).get("data") or [{}])[0]).get("id") or "local"
+            payload = json.dumps({
+                "model": mid,
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+                "temperature": 0.45,
+                "max_tokens": 900,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=45) as cr:
+                ch = (json.load(cr).get("choices") or [{}])[0]
+                txt = ((ch.get("message") or {}).get("content") or "").strip()
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            txt_clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I).strip()
+            idx = txt_clean.find("{")
+            if idx < 0:
+                continue
+            obj, _ = json.JSONDecoder().raw_decode(txt_clean[idx:])
+            if not isinstance(obj, dict):
+                continue
+            cap = str(obj.get("caption") or "").strip()
+            if len(cap) < 12 or _META_REFUSAL_RE.match(cap):
+                continue
+            neg = str(obj.get("negative") or "").strip() if is_anima else str(obj.get("negative") or "").strip()
+            tw = {}
+            if (not user_model) and isinstance(obj.get("model"), str):
+                mk = obj["model"].strip().replace("/", "\\").lower()
+                mhit = next((x for x in model_ids if x.replace("/", "\\").lower() == mk or Path(x).stem.lower() == Path(mk).stem.lower()), None)
+                if mhit:
+                    tw["model"] = mhit
+            if auto_lora_entries and isinstance(obj.get("loras"), list):
+                lw = {}
+                for item in obj["loras"][:6]:
+                    ln, ls, ia = _split_lora_spec_ex(str(item or "").strip(), default=1.0, lo=-10.0, hi=10.0)
+                    if ia or ls is None or abs(ls) < 0.01:
+                        continue
+                    hit = lora_lookup.get(ln.replace("/", "\\").lower()) or lora_stem_lookup.get(Path(ln).stem.lower())
+                    if hit:
+                        lw[hit.lower()] = ls
+                        lw[Path(hit).stem.lower()] = ls
+                if lw:
+                    tw["lora_weights"] = lw
+            elif (not user_lora_entries) and isinstance(obj.get("loras"), list):
+                picked_l = []
+                for item in obj["loras"][:3]:
+                    ln, ls = _split_lora_spec(str(item or "").strip(), default=1.0, lo=-10.0, hi=10.0)
+                    if abs(ls) < 0.01:
+                        continue
+                    hit = lora_lookup.get(ln.replace("/", "\\").lower()) or lora_stem_lookup.get(Path(ln).stem.lower())
+                    if hit and not any(x.startswith(hit + ":") for x in picked_l):
+                        picked_l.append(f"{hit}:{ls:.2f}")
+                if picked_l:
+                    tw["loras"] = picked_l
+            asp = str(obj.get("aspect") or "keep").strip()
+            if (not user_set_size) and asp in _ASPECT_MAP:
+                tw["aspect"] = asp
+                tw["width"], tw["height"] = _ASPECT_MAP[asp]
+            if (not user_set_steps) and isinstance(obj.get("steps"), (int, float)):
+                tw["steps"] = max(4, min(50, int(round(obj["steps"]))))
+            if isinstance(obj.get("cfg"), (int, float)):
+                tw["cfg"] = round(max(1.0, min(8.0, float(obj["cfg"]))), 2)
+            smp = str(obj.get("sampler") or "").strip().lower()
+            if smp in valid_samplers:
+                tw["sampler"] = smp
+            sch = str(obj.get("scheduler") or "").strip().lower()
+            if sch in _SDXL_SCHEDULERS:
+                tw["scheduler"] = sch
+            if obj.get("note"):
+                tw["note"] = str(obj["note"]).strip()[:90]
+            return cap, neg, round(time.time() - t0, 2), mid, tw
+        except Exception:
+            continue
+    return raw, def_neg, round(time.time() - t0, 2), None, {}
+
+
 def flux_models(family=None):
     """Detect installed FLUX 3 Klein / Krea 2 / FLUX.2 Klein stacks in local ComfyUI/models plus optional remote 5070 Ti peer."""
     dm = COMFY_DIR / "models" / "diffusion_models"
@@ -2627,13 +2955,24 @@ def flux_generate(
         model_family = picked_fam
         route_note = f"Auto → {picked_fam} ({route_reason})"
 
+    if str(checkpoint or "").strip() and req_fam in ("auto", "remote", "remote_sdxl", "illustrious", "5070ti"):
+        ckpt_arch = _classify_remote_model_arch(checkpoint)
+        if ckpt_arch in ("anima", "krea2"):
+            req_fam = _remote_arch_to_family(ckpt_arch)
+            model_family = req_fam
+
     want_remote = req_fam in ("remote", "remote_sdxl", "illustrious", "5070ti")
+    want_remote_dit = req_fam in ("remote_anima", "anima", "remote_krea2", "remote_krea")
     fallback_prefix = route_note
 
     # --- Optional Remote RTX 5070 Ti ComfyUI Peer (Full-Toolset Illustrious / SDXL) ---
     if want_remote:
         rem = remote_comfy_status(force=True, timeout=3.0)
-        if rem.get("online") and rem.get("checkpoints"):
+        rem_fams = rem.get("families") or {}
+        sdxl_fam = rem_fams.get("remote_sdxl") or {}
+        sdxl_ckpts = list(sdxl_fam.get("model_ids") or [x for x in (rem.get("checkpoints") or []) if _classify_remote_model_arch(x) == "illustrious"])
+        sdxl_loras = list(sdxl_fam.get("loras") or [x for x in (rem.get("loras") or []) if _classify_remote_lora_arch(x) == "illustrious"])
+        if rem.get("online") and sdxl_ckpts:
             base_url = rem["url"]
             gpu_lbl = rem.get("gpu_name") or rem.get("label") or "Remote GPU"
             w = max(512, min(1536, int(round(int(width) / 16) * 16)))
@@ -2650,8 +2989,8 @@ def flux_generate(
             out = Path(out_path)
             out.parent.mkdir(parents=True, exist_ok=True)
 
-            ckpts = rem["checkpoints"]
-            rem_loras = rem.get("loras") or []
+            ckpts = sdxl_ckpts
+            rem_loras = sdxl_loras
             rem_vaes = rem.get("vaes") or []
             rem_upscalers = rem.get("upscalers") or []
             rem_cns = rem.get("controlnets") or []
@@ -3072,6 +3411,259 @@ def flux_generate(
             return out, total_secs, meta
         else:
             fallback_prefix = "5070 Ti offline → local FLUX 3"
+            model_family = "flux3"
+
+    # --- Optional Remote RTX 5070 Ti DiT Architectures (Anima & Krea 2) ---
+    if want_remote_dit:
+        dit_fam = "remote_anima" if req_fam in ("remote_anima", "anima") else "remote_krea2"
+        dit_arch = "anima" if dit_fam == "remote_anima" else "krea2"
+        dit_label = "Anima" if dit_arch == "anima" else "Krea 2"
+        rem = remote_comfy_status(force=True, timeout=3.0)
+        finfo = ((rem.get("families") or {}).get(dit_fam)) or {}
+        fmodels = list(finfo.get("models") or [])
+        if rem.get("online") and fmodels:
+            missing = list(finfo.get("missing") or [])
+            if missing:
+                msg = (
+                    f"5070 Ti {dit_label} needs companion files before running: "
+                    + ", ".join(missing)
+                    + " (place under Stability Matrix Data\\Models\\, then click ↻ in ComfyUI Studio)."
+                )
+                if job_id:
+                    flux_job_update(job_id, stage="error", done=True, error=msg)
+                raise RuntimeError(msg)
+            base_url = rem["url"]
+            gpu_lbl = rem.get("gpu_name") or rem.get("label") or "Remote GPU"
+            w = max(512, min(1536, int(round(int(width) / 16) * 16)))
+            h = max(512, min(1536, int(round(int(height) / 16) * 16)))
+            refs = []
+            if image:
+                refs.append(image)
+            for im in (images or []):
+                if im:
+                    refs.append(im)
+            refs = refs[:1]
+            out = Path(out_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+
+            model_ids = [m["id"] for m in fmodels]
+            loader_map = {m["id"]: m["loader"] for m in fmodels}
+            compat_loras = list(finfo.get("loras") or [])
+            chosen_model = ""
+            if str(checkpoint or "").strip():
+                cq = str(checkpoint).strip().replace("/", "\\").lower()
+                chosen_model = next((x for x in model_ids if x.replace("/", "\\").lower() == cq or Path(x).stem.lower() == Path(cq).stem.lower()), "")
+            user_locked_model = bool(chosen_model)
+            is_turbo_default = any("turbo" in (chosen_model or x).lower() for x in ([chosen_model] if chosen_model else model_ids))
+            st = max(4, min(50, int(steps))) if steps is not None else (8 if is_turbo_default else (28 if dit_arch == "anima" else 36))
+            c = float(cfg) if cfg is not None else (1.0 if is_turbo_default else (4.0 if dit_arch == "anima" else 3.5))
+            sampler_name = "euler" if is_turbo_default else ("er_sde" if dit_arch == "anima" else "euler")
+            scheduler_name = "simple"
+
+            do_dir = (True if upsample is None else bool(upsample))
+            effective_prompt = str(prompt)
+            neg_prompt = str(negative_prompt or "").strip() or (SDXL_DEFAULT_NEGATIVE if (dit_arch == "anima" and c > 1.05) else "")
+            upsampled_prompt = None
+            upsample_secs = 0.0
+            upsample_model = None
+            director_tweaks = {}
+            dir_loras = []
+            if do_dir:
+                if job_id:
+                    flux_job_update(job_id, variant=f"{gpu_lbl} · {dit_label}", width=w, height=h, max_steps=st,
+                                    stage="upsampling", label=f"LLM Director planning 5070 Ti {dit_label} ({len(compat_loras)} compatible LoRAs)…", pct=4)
+                cap, neg, up_s, up_mid, tw = direct_remote_dit_prompt(
+                    prompt, dit_arch, model_ids, compat_loras,
+                    has_ref=bool(refs), width=w, height=h,
+                    user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
+                    user_model=chosen_model, user_lora=str(lora or "").strip(),
+                    chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
+                    research_brief=research_brief,
+                )
+                director_tweaks = tw or {}
+                if (not user_locked_model) and director_tweaks.get("model"):
+                    chosen_model = director_tweaks["model"]
+                if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):
+                    w, h = int(director_tweaks["width"]), int(director_tweaks["height"])
+                if (not user_set_steps) and (steps is None) and director_tweaks.get("steps"):
+                    st = int(director_tweaks["steps"])
+                if cfg is None and director_tweaks.get("cfg") is not None:
+                    c = float(director_tweaks["cfg"])
+                if director_tweaks.get("sampler"):
+                    sampler_name = director_tweaks["sampler"]
+                if director_tweaks.get("scheduler"):
+                    scheduler_name = director_tweaks["scheduler"]
+                if director_tweaks.get("loras") and not str(lora or "").strip():
+                    dir_loras = list(director_tweaks["loras"])
+                if up_mid and cap:
+                    effective_prompt = cap
+                    neg_prompt = neg if dit_arch == "anima" else str(neg or "")
+                    upsampled_prompt = cap
+                    upsample_secs = up_s
+                    upsample_model = up_mid
+
+            if not chosen_model:
+                chosen_model = model_ids[0]
+            if "turbo" in chosen_model.lower() and steps is None and not director_tweaks.get("steps"):
+                st = 8
+            if "turbo" in chosen_model.lower() and cfg is None:
+                c = min(c, 1.0)
+            loader_kind = loader_map.get(chosen_model, "ckpt")
+
+            # Resolve ONLY compatible LoRAs for this DiT architecture
+            lora_lookup = {x.replace("/", "\\").lower(): x for x in compat_loras}
+            lora_stem_lookup = {Path(x).stem.lower(): x for x in compat_loras}
+            dir_weight_map = director_tweaks.get("lora_weights") or {}
+            raw_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()] or dir_loras
+            resolved_loras = []
+            auto_fallback_idx = set()
+            for raw_l in raw_lora_specs[:4]:
+                lname, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
+                lname = lname.replace("/", "\\")
+                hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
+                if hit:
+                    if is_auto:
+                        dw = dir_weight_map.get(hit.lower())
+                        if dw is None:
+                            dw = dir_weight_map.get(Path(hit).stem.lower())
+                        if dw is not None:
+                            final_str = _parse_lora_strength(dw, default=1.0, lo=-10.0, hi=10.0)
+                        else:
+                            final_str = None
+                            try:
+                                import model_guide_tools
+                                lg = model_guide_tools.get_cached_guide("loras", hit)
+                                if lg and lg.get("weight_recommended") is not None:
+                                    final_str = _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0)
+                            except Exception:
+                                pass
+                            if final_str is None:
+                                final_str = 1.0
+                                auto_fallback_idx.add(len(resolved_loras))
+                        resolved_loras.append((hit, final_str))
+                    else:
+                        resolved_loras.append((hit, lstr))
+
+            try:
+                import model_guide_tools
+                from concurrent.futures import ThreadPoolExecutor
+                missing_guides = []
+                if chosen_model and not model_guide_tools.has_guide("checkpoints", chosen_model):
+                    missing_guides.append(("checkpoints", chosen_model))
+                for ln, _ in resolved_loras:
+                    if not model_guide_tools.has_guide("loras", ln):
+                        missing_guides.append(("loras", ln))
+                if missing_guides:
+                    short_names = ", ".join(Path(x[1]).stem[:22] for x in missing_guides[:3])
+                    if job_id:
+                        flux_job_update(job_id, stage="loading", pct=9, label=f"Researching CivitAI guide for {short_names} (first use)…")
+                    with ThreadPoolExecutor(max_workers=3) as ex:
+                        list(ex.map(lambda item: model_guide_tools.ensure_model_guide(item[0], item[1]), missing_guides))
+                for idx in sorted(auto_fallback_idx):
+                    ln, _ = resolved_loras[idx]
+                    lg = model_guide_tools.get_cached_guide("loras", ln)
+                    if lg and lg.get("weight_recommended") is not None:
+                        resolved_loras[idx] = (ln, _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0))
+            except Exception:
+                pass
+
+            model_short = Path(chosen_model).stem
+            v_label = f"5070 Ti · {dit_label} · {model_short}"
+            dn_parts = ([route_note] if route_note else []) + [gpu_lbl, f"{dit_label} ({model_short})"]
+            if resolved_loras:
+                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else ""))
+            dn_parts.append(f"{sampler_name}/{scheduler_name} {st}st CFG={c:g}")
+            if director_tweaks.get("note"):
+                dn_parts.append(director_tweaks["note"])
+            director_note = " · ".join(dn_parts)
+
+            if job_id:
+                flux_job_update(
+                    job_id, variant=v_label, width=w, height=h, max_steps=st, stage="loading", pct=10,
+                    label=f"Dispatching {dit_label} to {gpu_lbl} ({model_short})…",
+                    upsampled_prompt=upsampled_prompt, upsample_model=upsample_model, upsample_secs=upsample_secs,
+                    director_note=director_note,
+                )
+
+            sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+            stamp = int(time.time() * 1000)
+            clip_type = "krea2" if dit_arch == "krea2" else "stable_diffusion"
+            wf = {
+                "1": (
+                    {"class_type": "UNETLoader", "inputs": {"unet_name": chosen_model, "weight_dtype": "default"}}
+                    if loader_kind == "unet"
+                    else {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_model}}
+                ),
+                "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": finfo["clip"], "type": clip_type, "device": "default"}},
+                "3": {"class_type": "VAELoader", "inputs": {"vae_name": finfo["vae"]}},
+            }
+            model_ref = ["1", 0]
+            applied_loras = []
+            for lidx, (lname, lstr) in enumerate(resolved_loras):
+                lnode = f"lora_{lidx}"
+                wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstr}}
+                model_ref = [lnode, 0]
+                applied_loras.append(f"{lname}:{lstr:.2f}")
+            wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}}
+            if c <= 1.05:
+                wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
+            else:
+                wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": neg_prompt, "clip": ["2", 0]}}
+            denoise_v = 1.0
+            if refs:
+                ref_name = _upload(refs[0], f"lmr_{dit_arch}_ref_{stamp}{Path(refs[0]).suffix or '.png'}", base_url=base_url)
+                wf["6a"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+                wf["6b"] = {"class_type": "ImageScale", "inputs": {"image": ["6a", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
+                wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6b", 0], "vae": ["3", 0]}}
+                denoise_v = float(director_tweaks.get("denoise") or 0.65)
+            else:
+                lat_cls = "EmptySD3LatentImage" if dit_arch == "anima" else "EmptyLatentImage"
+                wf["6"] = {"class_type": lat_cls, "inputs": {"width": w, "height": h, "batch_size": 1}}
+            wf["11"] = {"class_type": "KSampler", "inputs": {
+                "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
+                "seed": sd, "steps": st, "cfg": c, "sampler_name": sampler_name, "scheduler": scheduler_name, "denoise": denoise_v,
+            }}
+            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+            final_img_ref = ["12", 0]
+            out_w, out_h = w, h
+            upscaled_meta = None
+            rem_upscalers = rem.get("upscalers") or []
+            if int(upscale or 0) in (2, 4) and rem_upscalers:
+                chosen_up = str(upscaler or "").strip() if str(upscaler or "").strip() in rem_upscalers else next((x for x in rem_upscalers if "ultrasharp" in x.lower() or "realesrgan_x4plus" in x.lower()), rem_upscalers[0])
+                sc_fac = 4.0 if int(upscale or 2) >= 4 else 2.0
+                tw = int(round((w * sc_fac) / 16) * 16)
+                th = int(round((h * sc_fac) / 16) * 16)
+                wf["20"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": chosen_up}}
+                wf["21"] = {"class_type": "ImageUpscaleWithModel", "inputs": {"upscale_model": ["20", 0], "image": ["12", 0]}}
+                wf["22"] = {"class_type": "ImageScale", "inputs": {"image": ["21", 0], "upscale_method": "lanczos", "width": tw, "height": th, "crop": "disabled"}}
+                final_img_ref = ["22", 0]
+                out_w, out_h = tw, th
+                upscaled_meta = {"scale": int(upscale or 2), "model": chosen_up, "hires": False, "width": tw, "height": th}
+            wf["13"] = {"class_type": "SaveImage", "inputs": {"images": final_img_ref, "filename_prefix": f"lmrunner/{dit_arch}_{stamp}"}}
+
+            imgs, secs = _run(wf, timeout=360, job_id=job_id, stage_prefix=f"5070 Ti {dit_label}", base_url=base_url)
+            if not imgs:
+                raise RuntimeError(f"Remote 5070 Ti {dit_label} workflow completed without producing an image")
+            _fetch_output_image(imgs[0], out, base_url=base_url)
+            total_secs = upsample_secs + secs
+            meta = {
+                "variant": v_label, "family": dit_fam, "remote": True, "remote_url": base_url,
+                "checkpoint": chosen_model, "unet": chosen_model, "clip": finfo["clip"], "clip_skip": None, "vae": finfo["vae"],
+                "width": out_w, "height": out_h, "steps": st, "cfg": c, "alpha": None,
+                "sampler": sampler_name, "scheduler": scheduler_name,
+                "pag_scale": None, "rescale_cfg": None, "freeu": False,
+                "controlnet": None, "upscaled": upscaled_meta, "adetailer": None,
+                "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
+                "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
+                "upsample_model": upsample_model, "upsample_secs": upsample_secs,
+                "director_note": director_note, "negative_prompt": neg_prompt,
+                "secs": round(total_secs, 2), "grid_path": None, "consistency": None,
+            }
+            if job_id:
+                flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+            return out, total_secs, meta
+        else:
+            fallback_prefix = f"5070 Ti {dit_label} unavailable → local FLUX 3"
             model_family = "flux3"
 
     if not up():

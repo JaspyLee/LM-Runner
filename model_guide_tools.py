@@ -19,6 +19,7 @@ import hashlib
 import html as _html
 import json
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -27,6 +28,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+if str(Path(__file__).parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).parent))
 import lm_paths
 
 GUIDES_DIR: Path = lm_paths.JSON_DIR / "model_guides"

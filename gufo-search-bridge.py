@@ -232,6 +232,8 @@ def halobox_model_info() -> dict:
             "recommended_ctx": prof["recommended_ctx"],
         }
     return info
+if str(Path(__file__).parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).parent))
 spec = importlib.util.spec_from_file_location("brave_tools", Path(__file__).with_name("brave-search-mcp.py"))
 brave = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(brave)
@@ -258,8 +260,6 @@ ALLOWED_ARGS.update(model_guide_tools.ALLOWED)
 # The model can list, read and write files and download from the web, all inside WORKSPACE (never outside it: paths
 # are resolved and checked). Nothing is ever run or opened. Downloads go to WORKSPACE\downloads, http(s) only, not
 # to this PC or the local network, at most 500 MB, never overwriting; LM Chat asks you before each one.
-if str(Path(__file__).parent) not in sys.path:
-    sys.path.insert(0, str(Path(__file__).parent))
 import lm_paths
 WORKSPACE = Path(r"D:\LocalAI\agent-workspace")
 IMAGES_DIR = lm_paths.IMAGES_DIR

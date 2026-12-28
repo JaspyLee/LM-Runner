@@ -2153,7 +2153,7 @@ def _build_impact_regional_sampler(
     return ["reg_sampler", 0]
 
 
-def _parse_lora_strength(raw_val, default=0.85, lo=-2.0, hi=2.0):
+def _parse_lora_strength(raw_val, default=0.85, lo=-10.0, hi=10.0):
     try:
         v = float(str(raw_val).strip())
         if math.isnan(v) or math.isinf(v):
@@ -2163,7 +2163,7 @@ def _parse_lora_strength(raw_val, default=0.85, lo=-2.0, hi=2.0):
         return default
 
 
-def _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0):
+def _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0):
     """Split '<name>:<strength>' cleanly supporting negative/leading-dot floats like '-0.75' or '-.5'."""
     s = str(raw_l or "").strip()
     lp, sep, ls = s.rpartition(":")
@@ -2243,7 +2243,7 @@ def direct_remote_sdxl_prompt(
         "1) `caption`: crisp Illustrious/SDXL positive prompt combining quality tags + concrete visual descriptors.\n"
         "2) `negative`: tailored negative prompt (always include hand anatomy guards like 'extra fingers, too many fingers, six fingers, fused fingers, mutated hands' whenever people/hands appear).\n"
         "3) `checkpoint`: exact filename from AVAILABLE CHECKPOINTS (Anime\\ for anime, 2.5D\\ for painterly/2.5D/3DCG, Realism\\ for photographic, Toon\\ for cartoon).\n"
-        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (range -2.0..2.0; normally 0.45..0.95 positive to add a style/concept, or negative like -0.35..-1.0 when inverting/suppressing a trait such as slider LoRAs, de-glossing, or when the user asks for negative LoRA weight) ONLY when clearly helpful (for complex character poses/hands on Illustrious, `Lora\\Quality Modifiers\\illustriousXLv01_stabilizer_v1.198.safetensors:0.55` helps keep 5-finger anatomy clean!).\n"
+        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (range -10.0..10.0; normally 0.45..0.95 positive for standard style LoRAs, or negative / stronger weights up to ±7.0 for slider LoRAs, strong trait inversion/suppression, or when the user asks for strong/negative weights) ONLY when clearly helpful (for complex character poses/hands on Illustrious, `Lora\\Quality Modifiers\\illustriousXLv01_stabilizer_v1.198.safetensors:0.55` helps keep 5-finger anatomy clean!).\n"
         "5) Full ComfyUI node controls:\n"
         "   - `sampler`: one of euler_ancestral (anime/expressive), dpmpp_2m_sde (detailed/realistic), dpmpp_2m (clean/fast), dpmpp_sde, euler, heun, uni_pc\n"
         "   - `scheduler`: one of normal, karras (best with dpmpp), sgm_uniform, simple, beta, exponential\n"
@@ -2353,7 +2353,7 @@ def direct_remote_sdxl_prompt(
                     s = str(item or "").strip()
                     if not s:
                         continue
-                    lname, lstr = _split_lora_spec(s, default=0.75, lo=-2.0, hi=2.0)
+                    lname, lstr = _split_lora_spec(s, default=0.75, lo=-10.0, hi=10.0)
                     lname = lname.replace("/", "\\")
                     if abs(lstr) < 1e-4:
                         continue
@@ -2656,7 +2656,7 @@ def flux_generate(
             raw_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()] or dir_loras
             resolved_loras = []
             for raw_l in raw_lora_specs[:4]:
-                lname, lstr = _split_lora_spec(raw_l, default=0.8, lo=-2.0, hi=2.0)
+                lname, lstr = _split_lora_spec(raw_l, default=0.8, lo=-10.0, hi=10.0)
                 lname = lname.replace("/", "\\")
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
                 if hit:
@@ -3111,7 +3111,7 @@ def flux_generate(
                 applied_loras.append("krea2_style_reference.safetensors:1.0")
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3163,7 +3163,7 @@ def flux_generate(
             model_ref = ["1s", 0]
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3217,7 +3217,7 @@ def flux_generate(
             applied_loras = []
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3269,7 +3269,7 @@ def flux_generate(
             applied_loras = []
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3468,7 +3468,7 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
         lora_dir = COMFY_DIR / "models" / "loras"
         if (lora or "").strip():
             for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
+                lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0)
                 if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                     lname += ".safetensors"
                 if (lora_dir / lname).is_file():
@@ -3581,7 +3581,7 @@ def remote_adetailer(
     lora_lookup = {x.replace("/", "\\").lower(): x for x in rem_loras}
     lora_stem_lookup = {Path(x).stem.lower(): x for x in rem_loras}
     for lidx, raw_l in enumerate([x.strip() for x in str(lora or "").split(",") if x.strip()][:3]):
-        lname, lstr = _split_lora_spec(raw_l, default=0.75, lo=-2.0, hi=2.0)
+        lname, lstr = _split_lora_spec(raw_l, default=0.75, lo=-10.0, hi=10.0)
         lname = lname.replace("/", "\\")
         hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
         if hit:
@@ -4270,7 +4270,7 @@ def live2d_mascot_outfit(
     lora_dir = COMFY_DIR / "models" / "loras"
     if (lora or "").strip():
         for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-            lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
+            lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0)
             if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                 lname += ".safetensors"
             if (lora_dir / lname).is_file():

@@ -4647,7 +4647,7 @@ const COMFY_ASPECT_DIMS = {
 function normLoraStr(v, fallback = 0.85) {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
-  return Math.round(Math.max(-2.0, Math.min(2.0, n)) * 100) / 100;
+  return Math.round(Math.max(-10.0, Math.min(10.0, n)) * 100) / 100;
 }
 function comfyCfg() {
   if (!cfg.comfy || typeof cfg.comfy !== 'object') cfg.comfy = comfyDefaults();
@@ -5011,7 +5011,7 @@ function renderComfyMenu() {
               '<div style="min-width:0;flex:1">' +
                 '<div class="mb-name">' + esc(it.name) + '</div>' +
                 '<div class="mb-sublbl">' + esc(it.folder || '') + '</div>' +
-                (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-2" max="2" step="0.05" value="' + normLoraStr(lObj.strength).toFixed(2) + '"></div>') : '') +
+                (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-10" max="10" step="0.05" value="' + normLoraStr(lObj.strength).toFixed(2) + '"></div>') : '') +
               '</div>' +
             '</div>';
           }
@@ -5022,7 +5022,7 @@ function renderComfyMenu() {
               '<div class="mb-name">' + esc(it.name) + '</div>' +
               '<div class="mb-sublbl">' + esc(it.folder || '') + '</div>' +
             '</div>' +
-            (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-2" max="2" step="0.05" value="' + normLoraStr(lObj.strength).toFixed(2) + '"></div>') : '') +
+            (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-10" max="10" step="0.05" value="' + normLoraStr(lObj.strength).toFixed(2) + '"></div>') : '') +
             '<button type="button" class="mb-info-btn" data-stop="1" data-mbinfo="' + esc(it.id) + '" data-mbname="' + esc(it.name) + '" title="' + (hasMeta ? 'Inspect model metadata & trigger words' : 'Inspect model info') + '">ⓘ</button>' +
           '</div>';
         }).join('') : '<div style="padding:18px;text-align:center;color:var(--muted)">No matching ' + curSub.k + (rem.online ? '.' : ' (5070 Ti offline).') + '</div>') +
@@ -5188,7 +5188,7 @@ function renderComfyMenu() {
       '<div><div class="cm-lbl"><span>LoRA' + (activeLoras.length > 20 ? (' (' + activeLoras.length + ')') : '') + '</span><span id="cmLoraStrVal">' + (c.lora ? ('str ' + normLoraStr(c.loraStrength)) : (isRem ? 'Director Auto' : 'None')) + '</span></div>' +
         (activeLoras.length > 20 ? ('<input type="text" id="cmLoraSearch" placeholder="Filter LoRAs…" value="' + esc(_cmLoraFilter) + '" style="width:100%;margin-bottom:4px;font-size:11px;padding:3px 6px">') : '') +
         '<div style="display:flex;gap:4px"><select id="cmLora">' + loraOpts + '</select>' +
-        '<input type="number" id="cmLoraStr" min="-2" max="2" step="0.05" value="' + normLoraStr(c.loraStrength) + '" style="width:70px" title="LoRA strength (-2.0 to +2.0; negative inverts/suppresses the LoRA)"></div></div>' +
+        '<input type="number" id="cmLoraStr" min="-10" max="10" step="0.05" value="' + normLoraStr(c.loraStrength) + '" style="width:70px" title="LoRA strength (-10.0 to +10.0; negative inverts/suppresses the LoRA; supports ±7 sliders)"></div></div>' +
       '<div><div class="cm-lbl"><span>Upscaler Model</span><span>LLM Director</span></div>' +
         '<div style="display:flex;gap:4px"><select id="cmUp">' + upOpts + '</select>' +
         '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt/LoRA selection" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +

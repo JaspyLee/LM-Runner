@@ -363,9 +363,42 @@ body.noside #side { margin-left: -260px; }
 #delMsgDlg .btns button.danger-soft:hover { background: color-mix(in srgb, var(--danger) 20%, var(--bg)); }
 /* Dynamic ComfyUI Studio Popover (#comfyMenu) */
 #comfyBtn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-#comfyMenu { position: absolute; bottom: 52px; left: 8px; right: 8px; max-width: 600px; z-index: 12; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 14px; box-shadow: var(--shadow), 0 10px 32px rgba(0,0,0,.38); padding: 12px 14px; font-size: 12.5px; max-height: 70vh; overflow-y: auto; }
+#comfyMenu { position: absolute; bottom: 52px; left: 8px; right: 8px; max-width: 660px; z-index: 12; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 14px; box-shadow: var(--shadow), 0 10px 32px rgba(0,0,0,.38); padding: 12px 14px; font-size: 12.5px; max-height: 76vh; overflow-y: auto; }
 #comfyMenu[hidden] { display: none; }
-#comfyMenu .cm-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+#comfyMenu .cm-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; flex-wrap: wrap; }
+#comfyMenu .cm-tabs { display: inline-flex; gap: 3px; padding: 2px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); }
+#comfyMenu .cm-tab { padding: 3px 10px; border-radius: 7px; border: none; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+#comfyMenu .cm-tab.on { background: var(--accent); color: #051018; }
+#comfyMenu .mb-subtabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+#comfyMenu .mb-sub { padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+#comfyMenu .mb-sub:hover { color: var(--text); border-color: var(--accent); }
+#comfyMenu .mb-sub.on { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); font-weight: 600; }
+#comfyMenu .mb-sub .mb-cnt { font-size: 10px; opacity: .8; padding: 0 4px; border-radius: 99px; background: var(--panel); }
+#comfyMenu .mb-bar { display: flex; gap: 5px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+#comfyMenu .mb-bar input[type="text"] { flex: 1 1 160px; min-width: 120px; }
+#comfyMenu .mb-items { max-height: 300px; overflow-y: auto; padding: 2px; }
+#comfyMenu .mb-items.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+#comfyMenu .mb-items.list { display: flex; flex-direction: column; gap: 4px; }
+#comfyMenu .mb-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; transition: border-color .12s, background .12s; position: relative; min-width: 0; }
+#comfyMenu .mb-items.list .mb-card { flex-direction: row; align-items: center; gap: 8px; padding: 5px 8px; }
+#comfyMenu .mb-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+#comfyMenu .mb-card.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+#comfyMenu .mb-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#comfyMenu .mb-ico { width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; flex: none; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); }
+#comfyMenu .mb-items.list .mb-ico { width: 22px; height: 22px; font-size: 12px; }
+#comfyMenu .mb-chk { margin-left: auto; accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; flex: none; }
+#comfyMenu .mb-items.list .mb-top { flex: none; }
+#comfyMenu .mb-items.list .mb-chk { order: -1; margin-left: 0; }
+#comfyMenu .mb-name { font-size: 11.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
+#comfyMenu .mb-items.grid .mb-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+#comfyMenu .mb-sublbl { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#comfyMenu .mb-str { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
+#comfyMenu .mb-str input { width: 52px !important; padding: 2px 4px !important; font-size: 11px !important; }
+#comfyMenu .mb-queued { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; margin-top: 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); font-size: 11px; }
+#comfyMenu .mb-qchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); color: var(--text); font-size: 11px; max-width: 210px; }
+#comfyMenu .mb-qchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#comfyMenu .mb-qchip button { border: none; background: transparent; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 11px; }
+#comfyMenu .mb-qchip button:hover { color: #f66; }
 #comfyMenu .cm-head b { font-size: 13.5px; color: var(--text); }
 #comfyMenu .cm-stat { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); white-space: nowrap; }
 #comfyMenu .cm-stat.up { color: #3ee6a8; border-color: rgba(62, 230, 168, .4); }
@@ -991,8 +1024,21 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docImgGrid { flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--img-tile, 148px), 1fr)); grid-auto-rows: max-content; gap: 9px; align-content: start; -webkit-overflow-scrolling: touch; }
 #docImgGrid[hidden] { display: none; }
 .dimg-empty { grid-column: 1 / -1; text-align: center; padding: 40px 18px; color: var(--muted); font-size: 13px; line-height: 1.6; }
-.dimg-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); cursor: pointer; transition: border-color .14s ease, transform .14s ease, box-shadow .14s ease; }
+.dimg-card { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); cursor: pointer; transition: border-color .14s ease, transform .14s ease, box-shadow .14s ease; }
 .dimg-card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.22); }
+.dimg-card.sel { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.dimg-chk { position: absolute; top: 6px; left: 6px; z-index: 3; width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; opacity: 0; transition: opacity .12s; }
+.dimg-card:hover .dimg-chk, .dimg-card.sel .dimg-chk, #docImgGrid.selecting .dimg-chk { opacity: 1; }
+.dimg-qacts { position: absolute; top: 5px; right: 5px; z-index: 3; display: flex; gap: 3px; opacity: 0; transition: opacity .12s; }
+.dimg-card:hover .dimg-qacts { opacity: 1; }
+.dimg-qacts button { padding: 2px 6px; border-radius: 6px; border: 1px solid rgba(255,255,255,.22); background: rgba(10,14,22,.82); color: #fff; font-size: 11px; cursor: pointer; backdrop-filter: blur(4px); }
+.dimg-qacts button:hover { border-color: var(--accent); color: var(--accent); }
+.dimg-qacts button.danger:hover { border-color: #f66; color: #f66; }
+#docImgBatch { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); font-size: 12px; flex-wrap: wrap; }
+#docImgBatch[hidden] { display: none; }
+#docImgBatch button { padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 11.5px; cursor: pointer; }
+#docImgBatch button:hover { border-color: var(--accent); color: var(--accent); }
+#docImgBatch button.danger:hover { border-color: #f66; color: #f66; }
 .dimg-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .dimg-thumb { aspect-ratio: 4 / 3; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; background-color: #101319; background-image: linear-gradient(45deg, rgba(255,255,255,.045) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.045) 75%), linear-gradient(45deg, rgba(255,255,255,.045) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.045) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
 .dimg-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -1290,7 +1336,14 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
         <input id="docImgSearch" type="search" placeholder="Filter images…" aria-label="Filter images">
         <button type="button" id="docImgSort" title="Toggle sort order (Newest / Name)">🕒 Newest</button>
         <button type="button" id="docImgDensity" title="Cycle grid thumbnail size (S / M / L)">⊞ M</button>
+        <button type="button" id="docImgSelectMode" title="Toggle multi-select mode for batch img2img or deletion">☑ Select</button>
         <button type="button" id="docImgRefresh" title="Refresh image list">↻</button>
+      </div>
+      <div id="docImgBatch" hidden>
+        <span id="docImgSelCount" style="font-weight:600">0 selected</span>
+        <button type="button" id="docImgBatchIter" title="Attach all selected images to composer for img2img / multi-ref">🎨 img2img Selected</button>
+        <button type="button" id="docImgBatchDel" class="danger" title="Permanently delete selected images">🗑 Delete Selected</button>
+        <button type="button" id="docImgBatchClear" style="margin-left:auto">Clear</button>
       </div>
       <div id="docImgGrid"></div>
       <div id="docImgViewer" hidden>
@@ -1303,11 +1356,15 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
           <button type="button" id="docImgZoomFit" title="Toggle Fit / 100% (0)">Fit</button>
           <button type="button" id="docImgZoomIn" title="Zoom in (+)">+</button>
           <span id="docImgActSep"></span>
-          <button type="button" id="docImgToChat" title="Attach image to chat composer">💬 Chat</button>
-          <button type="button" id="docImgImagine" title="Attach image as /imagine reference">✎ /imagine</button>
+          <button type="button" id="docImgIterate" title="Run an immediate img2img iteration from this image with a quick tweak prompt">🔁 Iterate</button>
+          <button type="button" id="docImgImagine" title="Attach image to composer as img2img reference">🎨 img2img</button>
+          <button type="button" id="docImgStudio" title="Attach image to /studio for Florence-2 + SAM 2 masked editing">🎭 Studio</button>
+          <button type="button" id="docImgToChat" title="Attach image to chat for vision model">💬 Chat</button>
           <button type="button" id="docImgInsertMd" title="Insert Markdown image link into editor">📝 MD</button>
+          <button type="button" id="docImgDetail" hidden title="Run Impact ADetailer on this image (5070 Ti)">👤 Detail</button>
           <button type="button" id="docImgUp2x" hidden title="Real-ESRGAN 2× upscale">🔍 2×</button>
           <button type="button" id="docImgUpHires" hidden title="Real-ESRGAN 2× + FLUX.2 Hires refine">✨ Hires</button>
+          <button type="button" id="docImgDel" title="Delete this image from disk" style="color:#f77">🗑</button>
           <a id="docImgDl" download title="Download full-resolution image">⬇</a>
           <a id="docImgRaw" target="_blank" rel="noopener" title="Open full image in new tab">↗</a>
         </div>
@@ -2599,51 +2656,11 @@ function paint(el, m, live) {
         );
       }
       if (g.prompt) {
-        const reroll = document.createElement('button'); reroll.type = 'button'; reroll.textContent = '🎲 Re-roll';
-        reroll.onclick = () => {
-          if (ctrl) return;
-          const msgIdx = cur.msgs.indexOf(m);
-          const prevUser = msgIdx > 0 && cur.msgs[msgIdx - 1].role === 'user' ? cur.msgs[msgIdx - 1] : null;
-          const prevImages = (prevUser && prevUser.images && prevUser.images.length) ? prevUser.images.slice(0, 4) : [];
-          if (g.fluxOpts || m.fluxOpts) {
-            const base = Object.assign({}, g.fluxOpts || m.fluxOpts);
-            const cmNow = comfyCfg();
-            const rawCmd = base.raw || (prevUser && /^\/imagine\b/i.test(prevUser.text || '') ? prevUser.text : ('/imagine ' + (base.prompt || g.prompt)));
-            const hasExplicitFam = /(?:^|\s)--(?:auto|flux2|flux3|krea2?|5070ti|remote|illustrious|sdxl)\b/i.test(rawCmd);
-            const effFam = hasExplicitFam ? base.model_family : (cmNow.family || base.model_family || 'auto');
-            const famChanged = effFam !== base.model_family;
-            executeFluxImagine(Object.assign({}, base, {
-              model_family: effFam,
-              checkpoint: famChanged ? (cmNow.checkpoint || '') : (cmNow.checkpoint || base.checkpoint || ''),
-              lora: famChanged ? (cmNow.lora ? (cmNow.lora + ':' + (cmNow.loraStrength || 0.85)) : '') : (cmNow.lora ? (cmNow.lora + ':' + (cmNow.loraStrength || 0.85)) : (base.lora || '')),
-              upsample: (cmNow.director === false ? false : null),
-              seed: null,
-              images: prevImages,
-            }), { raw: rawCmd, reuseUser: false });
-            return;
-          }
-          if (prevUser && /^\/imagine\s+/i.test((prevUser.text || '').trim())) {
-            const rawCmd = prevUser.text.trim();
-            const parsed = parseImagineCommand(rawCmd.replace(/^\/imagine\b/i, '').trim());
-            if (parsed.prompt) {
-              executeFluxImagine(Object.assign({}, parsed, { seed: null, images: prevImages }), { raw: rawCmd, reuseUser: false });
-              return;
-            }
-          }
-          const dimFlag = (g.width === 1248 && g.height === 880) ? ' --duo'
-            : (g.width === 880 && g.height === 1248) ? ' --duo-portrait'
-            : (g.width === 848 && g.height === 1264) ? ' --duo-cover'
-            : (g.width === 1264 && g.height === 848) ? ' --duo-cover-land'
-            : (g.width === 1344 && g.height === 768) ? ' --16:9'
-            : (g.width === 768 && g.height === 1344) ? ' --9:16'
-            : (g.width === 1440 && g.height === 608) ? ' --21:9'
-            : (g.width === 1248 && g.height === 832) ? ' --3:2'
-            : (g.width === 832 && g.height === 1248) ? ' --2:3'
-            : (g.width === 1152 && g.height === 864) ? ' --4:3'
-            : (g.width === 864 && g.height === 1152) ? ' --3:4' : '';
-          runSlashCommand('/imagine ' + g.prompt + dimFlag);
-        };
-        bar.append(reroll);
+        bar.append(mkCardMenu('🎲 Re-roll ▾', 'Choose how to re-roll this image', () => [
+          { label: '🎲 New Seed Only', sub: 'same prompt & layout', title: 'Keep exact prompt, model, LoRAs, and settings — change only the random seed', run: () => rerollImage(g, m, 'seed') },
+          { label: '✍️ New Prompt (Keep Layout)', sub: 'same ComfyUI graph', title: 'Keep current checkpoint, LoRAs, VAE, sampler, and settings — regenerate the prompt via Director', run: () => rerollImage(g, m, 'prompt') },
+          { label: '🔄 Full Re-roll (Scratch)', sub: 'rewire + new prompt', title: 'Regenerate prompt AND rewire ComfyUI from scratch (uses any models checked in Model Browser)', run: () => rerollImage(g, m, 'full') },
+        ]));
       }
       if (!IS_WEB) {
         const cf = document.createElement('a'); cf.href = comfyUiUrl(); cf.target = '_blank'; cf.rel = 'noopener'; cf.textContent = 'ComfyUI ↗';
@@ -4521,9 +4538,12 @@ function comfyDefaults() {
     director: true,
     checkpoint: '',     // optional remote 5070 Ti checkpoint override ('' = Director auto-picks)
     vae: 'auto',        // 'auto' (prefers sharpspectrumvaexl_v1) | 'baked' | '<vae>.safetensors'
-    adetailer: 'auto',  // 'auto' | 'face' | 'face+hands' | 'person+face' | 'all' | 'none'
+    adetailer: 'auto',  // 'auto' | 'face+hands' | 'all' | 'tile' | 'none' | comma-separated exact model paths
+    selectedAdetailers: [], // multi-checked detector paths from Model Browser
     lora: '',
     loraStrength: 0.85,
+    selectedLoras: [],  // [{ name, strength }] multi-checked LoRAs from Model Browser (up to 4)
+    controlnet: '',     // optional checked ControlNet model from Model Browser
     upscaler: '',
   };
 }
@@ -4533,8 +4553,39 @@ const COMFY_ASPECT_DIMS = {
   '4:3': [1152, 864], '3:4': [864, 1152], '21:9': [1440, 608],
 };
 function comfyCfg() {
-  cfg.comfy = Object.assign(comfyDefaults(), cfg.comfy || {});
+  if (!cfg.comfy || typeof cfg.comfy !== 'object') cfg.comfy = comfyDefaults();
+  const def = comfyDefaults();
+  for (const k of Object.keys(def)) if (cfg.comfy[k] === undefined) cfg.comfy[k] = def[k];
+  if (!Array.isArray(cfg.comfy.selectedLoras)) cfg.comfy.selectedLoras = [];
+  if (!Array.isArray(cfg.comfy.selectedAdetailers)) cfg.comfy.selectedAdetailers = [];
+  if (!cfg.comfy.selectedLoras.length && cfg.comfy.lora) {
+    cfg.comfy.selectedLoras = [{ name: cfg.comfy.lora, strength: cfg.comfy.loraStrength || 0.85 }];
+  }
   return cfg.comfy;
+}
+function comfyLoraSpec(c) {
+  const list = Array.isArray(c.selectedLoras) && c.selectedLoras.length
+    ? c.selectedLoras
+    : (c.lora ? [{ name: c.lora, strength: c.loraStrength || 0.85 }] : []);
+  return list.slice(0, 4).map(x => `${x.name}:${Number(x.strength || 0.85).toFixed(2)}`).join(',');
+}
+function comfyQueuedSummary(c) {
+  const chips = [];
+  if (c.checkpoint) chips.push({ kind: 'checkpoint', icon: '🎨', label: c.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''), remove: () => { c.checkpoint = ''; } });
+  for (const l of (c.selectedLoras || [])) {
+    chips.push({ kind: 'lora', icon: '✨', label: l.name.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') + ' :' + Number(l.strength || 0.85).toFixed(2), remove: () => { c.selectedLoras = c.selectedLoras.filter(x => x.name !== l.name); c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : ''; } });
+  }
+  if ((c.selectedAdetailers || []).length) {
+    for (const d of c.selectedAdetailers) {
+      chips.push({ kind: 'adetailer', icon: /hand/i.test(d) ? '✋' : (/tile/i.test(d) ? '🧩' : (/seg/i.test(d) ? '🧍' : '👤')), label: d.split(/[\\/]/).pop().replace(/\.pt$/i, ''), remove: () => { c.selectedAdetailers = c.selectedAdetailers.filter(x => x !== d); c.adetailer = c.selectedAdetailers.length ? c.selectedAdetailers.join(',') : 'auto'; } });
+    }
+  } else if (c.adetailer && c.adetailer !== 'auto' && c.adetailer !== 'none') {
+    chips.push({ kind: 'adetailer', icon: '👤', label: c.adetailer, remove: () => { c.adetailer = 'auto'; } });
+  }
+  if (c.vae && c.vae !== 'auto') chips.push({ kind: 'vae', icon: '💎', label: c.vae === 'baked' ? 'Baked VAE' : c.vae.replace(/\.safetensors$/i, ''), remove: () => { c.vae = 'auto'; } });
+  if (c.upscaler) chips.push({ kind: 'upscaler', icon: '🔍', label: c.upscaler.replace(/\.(pth|safetensors|pt)$/i, ''), remove: () => { c.upscaler = ''; } });
+  if (c.controlnet) chips.push({ kind: 'controlnet', icon: '🧭', label: c.controlnet.split(/[\\/]/).pop().replace(/\.(safetensors|pth|pt)$/i, ''), remove: () => { c.controlnet = ''; } });
+  return chips;
 }
 function closeAllComposerMenus(exceptId = '') {
   for (const id of ['attachMenu', 'presetMenu', 'loopMenu', 'resistMenu', 'comfyMenu']) {
@@ -4588,11 +4639,12 @@ function syncModeStrip() {
 function syncComfyBtn() {
   const b = $('comfyBtn'); if (!b) return;
   const c = comfyCfg();
-  const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'auto' || c.postPass !== 'none' || !!c.lora || !!c.checkpoint || (c.adetailer && c.adetailer !== 'auto') || !c.director;
+  const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'auto' || c.postPass !== 'none' || !!c.lora || !!(c.selectedLoras && c.selectedLoras.length) || !!c.checkpoint || !!c.controlnet || (c.adetailer && c.adetailer !== 'auto') || !c.director;
   b.classList.toggle('on', !!nonDef);
-  const tag = c.imagineMode ? '🎨 Imagine ON'
-    : (c.family === 'auto' ? '🤖 Auto GPU'
-    : (c.family === 'remote_sdxl' ? '🚀 5070 Ti'
+  const qCnt = comfyQueuedSummary(c).length;
+  const tag = c.imagineMode ? ('🎨 Imagine ON' + (qCnt ? (' · ' + qCnt) : ''))
+    : (c.family === 'auto' ? ('🤖 Auto GPU' + (qCnt ? (' · ' + qCnt) : ''))
+    : (c.family === 'remote_sdxl' ? ('🚀 5070 Ti' + (qCnt ? (' · ' + qCnt) : ''))
     : (c.family === 'krea2' ? '🎨 Krea 2'
     : (c.speed === 'turbo' ? '🎨 Turbo'
     : (c.speed === 'fast' ? '🎨 Fast'
@@ -4608,6 +4660,11 @@ function syncComfyBtn() {
 }
 let _comfyAssets = { loras: [], upscalers: [], available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0, remote: null };
 let _cmLoraFilter = '';
+let _cmTab = 'studio';        // 'studio' | 'browser'
+let _mbSubTab = 'loras';      // 'checkpoints' | 'loras' | 'adetailers' | 'vaes' | 'upscalers' | 'controlnets'
+let _mbView = 'grid';         // 'grid' | 'list'
+let _mbFilter = '';
+let _mbOnlyChecked = false;
 async function loadComfyStudioInfo(forceRemote = false) {
   const reRenderIfOpen = () => { const m = $('comfyMenu'); if (m && !m.hidden) renderComfyMenu(); };
   const pRem = fetch(BRIDGE + '/flux/remote' + (forceRemote ? '?force=1' : ''), { cache: 'no-store' })
@@ -4676,12 +4733,190 @@ function renderComfyMenu() {
     (bboxDets.length ? ('<optgroup label="ultralytics/bbox (' + bboxDets.length + ')">' + bboxDets.map(d => '<option value="' + esc(d) + '"' + (adCur === d ? ' selected' : '') + '>' + esc(d.replace(/^bbox\//i, '')) + '</option>').join('') + '</optgroup>') : '') +
     (segmDets.length ? ('<optgroup label="ultralytics/segm (' + segmDets.length + ')">' + segmDets.map(d => '<option value="' + esc(d) + '"' + (adCur === d ? ' selected' : '') + '>' + esc(d.replace(/^segm\//i, '')) + '</option>').join('') + '</optgroup>') : '');
   const showFluxTuning = (c.family === 'auto' || c.family === 'flux3' || c.family === 'flux2');
-  m.innerHTML =
+  const qChips = comfyQueuedSummary(c);
+  const queuedBarHtml = qChips.length ? (
+    '<div class="mb-queued"><span style="color:var(--muted);font-weight:600">Next gen (' + qChips.length + '):</span>' +
+      qChips.map((q, qi) => '<span class="mb-qchip" title="' + esc(q.label) + '"><span>' + q.icon + ' ' + esc(q.label) + '</span><button type="button" data-qrm="' + qi + '" title="Remove">✕</button></span>').join('') +
+    '</div>'
+  ) : '';
+
+  const headHtml =
     '<div class="cm-head">' +
-      '<b>🎨 ComfyUI Studio</b>' +
-      '<span class="cm-stat' + (_comfyAssets.comfy_up ? ' up' : '') + '">' + esc(statTxt) + '</span>' +
+      '<b>🎨 ComfyUI</b>' +
+      '<div class="cm-tabs" role="tablist">' +
+        '<button type="button" class="cm-tab' + (_cmTab === 'studio' ? ' on' : '') + '" data-cmtab="studio">🎛️ Studio</button>' +
+        '<button type="button" class="cm-tab' + (_cmTab === 'browser' ? ' on' : '') + '" data-cmtab="browser">🗂️ Models' + (qChips.length ? (' (' + qChips.length + ')') : '') + '</button>' +
+      '</div>' +
+      '<span class="cm-stat' + (rem.online || _comfyAssets.comfy_up ? ' up' : '') + '">' + esc(rem.online ? ('● 5070 Ti') : statTxt) + '</span>' +
       '<button type="button" class="cm-x" id="cmClose" title="Close">✕</button>' +
-    '</div>' +
+    '</div>';
+
+  if (_cmTab === 'browser') {
+    const allLoras = [
+      ...((rem.loras || []).map(x => ({ id: x, name: x.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''), folder: x.includes('\\') ? x.replace(/^Lora\\/i, '').split('\\').slice(0, -1).join('/') : '5070 Ti', src: '5070 Ti' }))),
+      ...((_comfyAssets.loras || []).filter(x => !(rem.loras || []).includes(x)).map(x => ({ id: x, name: x.replace(/\.safetensors$/i, ''), folder: 'Local FLUX/Krea', src: 'Local' }))),
+    ];
+    const allCkpts = (rem.checkpoints || []).map(x => ({
+      id: x, name: x.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''),
+      folder: x.includes('\\') ? x.split('\\')[0] : 'SDXL', src: '5070 Ti',
+    }));
+    const allAds = [
+      ...remDets.map(d => ({
+        id: d, name: d.replace(/^(?:bbox|segm)\//i, '').replace(/\.pt$/i, ''),
+        folder: /^segm\//i.test(d) ? 'segm (mask)' : 'bbox + SAM',
+        icon: /hand/i.test(d) ? '✋' : (/face/i.test(d) ? '👤' : (/person|seg/i.test(d) ? '🧍' : '🎯')),
+      })),
+      { id: 'tile', name: 'Tile SEGS', folder: 'micro-detail pass', icon: '🧩' },
+    ];
+    const allVaes = [
+      { id: 'baked', name: 'Baked (Checkpoint default)', folder: 'Built-in', icon: '🧁' },
+      ...sdxlVaes.map(v => ({
+        id: v, name: v.replace(/\.safetensors$/i, ''),
+        folder: /sharpspectrum/i.test(v) ? '★ Favorite SDXL VAE' : 'SDXL VAE',
+        icon: /sharpspectrum/i.test(v) ? '⭐' : '💎',
+      })),
+    ];
+    const allUps = [...new Set([...(rem.upscalers || []), ...(_comfyAssets.upscalers || [])])].map(u => ({
+      id: u, name: u.replace(/\.(pth|safetensors|pt)$/i, ''),
+      folder: (rem.upscalers || []).includes(u) ? '5070 Ti ESRGAN' : 'Local ESRGAN',
+    }));
+    const allCns = (rem.controlnets || []).map(cn => ({
+      id: cn, name: cn.split(/[\\/]/).pop().replace(/\.(safetensors|pth|pt)$/i, ''),
+      folder: cn.includes('\\') ? cn.split('\\')[0] : 'ControlNet',
+    }));
+
+    const subDefs = [
+      { k: 'loras', lbl: '✨ LoRAs', items: allLoras, multi: true, icon: '✨' },
+      { k: 'checkpoints', lbl: '🎨 Checkpoints', items: allCkpts, multi: false, icon: '🎨' },
+      { k: 'adetailers', lbl: '👤 ADetailers', items: allAds, multi: true, icon: '👤' },
+      { k: 'vaes', lbl: '💎 VAEs', items: allVaes, multi: false, icon: '💎' },
+      { k: 'upscalers', lbl: '🔍 Upscalers', items: allUps, multi: false, icon: '🔍' },
+      { k: 'controlnets', lbl: '🧭 ControlNets', items: allCns, multi: false, icon: '🧭' },
+    ];
+    const curSub = subDefs.find(s => s.k === _mbSubTab) || subDefs[0];
+    const isItemChecked = (subK, id) => {
+      if (subK === 'loras') return (c.selectedLoras || []).some(x => x.name === id);
+      if (subK === 'checkpoints') return c.checkpoint === id;
+      if (subK === 'adetailers') return (c.selectedAdetailers || []).includes(id) || (c.adetailer === id);
+      if (subK === 'vaes') return c.vae === id;
+      if (subK === 'upscalers') return c.upscaler === id;
+      if (subK === 'controlnets') return c.controlnet === id;
+      return false;
+    };
+    const flq = (_mbFilter || '').trim().toLowerCase();
+    const filtered = curSub.items.filter(it => {
+      if (_mbOnlyChecked && !isItemChecked(curSub.k, it.id)) return false;
+      if (flq && !it.name.toLowerCase().includes(flq) && !(it.folder || '').toLowerCase().includes(flq) && !it.id.toLowerCase().includes(flq)) return false;
+      return true;
+    });
+    const shown = filtered.slice(0, 120);
+    const checkedInTab = curSub.items.filter(it => isItemChecked(curSub.k, it.id)).length;
+
+    m.innerHTML = headHtml +
+      '<div class="mb-subtabs">' +
+        subDefs.map(s => '<button type="button" class="mb-sub' + (s.k === curSub.k ? ' on' : '') + '" data-mbsub="' + s.k + '">' + s.lbl + '<span class="mb-cnt">' + s.items.length + '</span></button>').join('') +
+      '</div>' +
+      '<div class="mb-bar">' +
+        '<input type="text" id="mbSearch" placeholder="Filter ' + curSub.k + ' (' + curSub.items.length + ')…" value="' + esc(_mbFilter) + '">' +
+        '<button type="button" class="cm-pill' + (_mbOnlyChecked ? ' on' : '') + '" id="mbOnlyChk" title="Show only checked items">✓ Checked (' + checkedInTab + ')</button>' +
+        '<button type="button" class="cm-pill' + (_mbView === 'grid' ? ' on' : '') + '" id="mbViewGrid" title="Icon grid view">⊞</button>' +
+        '<button type="button" class="cm-pill' + (_mbView === 'list' ? ' on' : '') + '" id="mbViewList" title="Compact list view">☰</button>' +
+      '</div>' +
+      '<div class="mb-items ' + _mbView + '" id="mbList">' +
+        (shown.length ? shown.map(it => {
+          const chk = isItemChecked(curSub.k, it.id);
+          const ico = it.icon || curSub.icon;
+          const lObj = curSub.k === 'loras' && chk ? (c.selectedLoras || []).find(x => x.name === it.id) : null;
+          return '<div class="mb-card' + (chk ? ' sel' : '') + '" data-mbid="' + esc(it.id) + '" title="' + esc(it.id) + '">' +
+            '<div class="mb-top">' +
+              '<span class="mb-ico">' + ico + '</span>' +
+              '<input type="checkbox" class="mb-chk"' + (chk ? ' checked' : '') + ' aria-label="Select ' + esc(it.name) + '">' +
+            '</div>' +
+            '<div style="min-width:0;flex:1">' +
+              '<div class="mb-name">' + esc(it.name) + '</div>' +
+              '<div class="mb-sublbl">' + esc(it.folder || '') + '</div>' +
+              (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="0.1" max="1.5" step="0.05" value="' + Number(lObj.strength || 0.85).toFixed(2) + '"></div>') : '') +
+            '</div>' +
+          '</div>';
+        }).join('') : '<div style="padding:18px;text-align:center;color:var(--muted)">No matching ' + curSub.k + (rem.online ? '.' : ' (5070 Ti offline).') + '</div>') +
+        (filtered.length > shown.length ? '<div style="grid-column:1/-1;text-align:center;font-size:11px;color:var(--muted);padding:6px">Showing ' + shown.length + ' of ' + filtered.length + ' — type above to narrow down</div>' : '') +
+      '</div>' +
+      queuedBarHtml +
+      '<div class="cm-foot">' +
+        '<button type="button" id="mbClearAll" title="Uncheck all queued models (return to Director Auto)">↺ Clear Checked</button>' +
+        '<button type="button" id="mbBackStudio">🎛️ Back to Studio</button>' +
+        '<a href="' + esc(rem.url || comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
+      '</div>';
+
+    m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
+    m.querySelectorAll('.cm-tab[data-cmtab]').forEach(b => { b.onclick = () => { _cmTab = b.dataset.cmtab; renderComfyMenu(); }; });
+    m.querySelectorAll('.mb-sub[data-mbsub]').forEach(b => { b.onclick = () => { _mbSubTab = b.dataset.mbsub; _mbFilter = ''; _mbOnlyChecked = false; renderComfyMenu(); }; });
+    const srch = m.querySelector('#mbSearch');
+    if (srch) {
+      srch.oninput = (e) => {
+        _mbFilter = e.target.value || '';
+        const pos = srch.selectionStart;
+        renderComfyMenu();
+        const s2 = $('comfyMenu') && $('comfyMenu').querySelector('#mbSearch');
+        if (s2) { s2.focus(); try { s2.setSelectionRange(pos, pos); } catch {} }
+      };
+    }
+    m.querySelector('#mbOnlyChk').onclick = () => { _mbOnlyChecked = !_mbOnlyChecked; renderComfyMenu(); };
+    m.querySelector('#mbViewGrid').onclick = () => { _mbView = 'grid'; renderComfyMenu(); };
+    m.querySelector('#mbViewList').onclick = () => { _mbView = 'list'; renderComfyMenu(); };
+    m.querySelector('#mbBackStudio').onclick = () => { _cmTab = 'studio'; renderComfyMenu(); };
+    m.querySelector('#mbClearAll').onclick = () => {
+      c.checkpoint = ''; c.selectedLoras = []; c.lora = ''; c.selectedAdetailers = []; c.adetailer = 'auto'; c.vae = 'auto'; c.upscaler = ''; c.controlnet = '';
+      saveCfg(); syncComfyBtn(); renderComfyMenu();
+    };
+    m.querySelectorAll('[data-qrm]').forEach(b => {
+      b.onclick = (e) => { e.stopPropagation(); const q = qChips[+b.dataset.qrm]; if (q) { q.remove(); saveCfg(); syncComfyBtn(); renderComfyMenu(); } };
+    });
+    m.querySelectorAll('.mb-lstr').forEach(inp => {
+      inp.onclick = e => e.stopPropagation();
+      inp.onchange = e => {
+        e.stopPropagation();
+        const item = (c.selectedLoras || []).find(x => x.name === inp.dataset.lname);
+        if (item) { item.strength = Math.max(0.1, Math.min(1.5, +inp.value || 0.85)); if (c.lora === item.name) c.loraStrength = item.strength; saveCfg(); renderComfyMenu(); }
+      };
+    });
+    m.querySelectorAll('.mb-card[data-mbid]').forEach(card => {
+      card.onclick = (e) => {
+        if (e.target.closest('[data-stop]')) return;
+        const id = card.dataset.mbid;
+        if (curSub.k === 'loras') {
+          const idx = (c.selectedLoras || []).findIndex(x => x.name === id);
+          if (idx >= 0) c.selectedLoras.splice(idx, 1);
+          else {
+            if (c.selectedLoras.length >= 4) c.selectedLoras.shift();
+            c.selectedLoras.push({ name: id, strength: c.loraStrength || 0.85 });
+          }
+          c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
+        } else if (curSub.k === 'checkpoints') {
+          c.checkpoint = (c.checkpoint === id) ? '' : id;
+          if (c.checkpoint && c.family !== 'remote_sdxl' && c.family !== 'auto') c.family = 'remote_sdxl';
+        } else if (curSub.k === 'adetailers') {
+          const curList = Array.isArray(c.selectedAdetailers) ? c.selectedAdetailers.slice() : [];
+          const idx = curList.indexOf(id);
+          if (idx >= 0) curList.splice(idx, 1);
+          else curList.push(id);
+          c.selectedAdetailers = curList;
+          c.adetailer = curList.length ? curList.join(',') : 'auto';
+        } else if (curSub.k === 'vaes') {
+          c.vae = (c.vae === id) ? 'auto' : id;
+        } else if (curSub.k === 'upscalers') {
+          c.upscaler = (c.upscaler === id) ? '' : id;
+        } else if (curSub.k === 'controlnets') {
+          c.controlnet = (c.controlnet === id) ? '' : id;
+        }
+        saveCfg(); syncComfyBtn(); renderComfyMenu();
+      };
+    });
+    return;
+  }
+
+  m.innerHTML =
+    headHtml +
     '<div class="cm-mode' + (rem.online ? ' on' : '') + '" style="margin-bottom:8px;padding:7px 10px">' +
       '<div style="min-width:0;flex:1">' +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
@@ -4764,12 +4999,17 @@ function renderComfyMenu() {
         '<div style="display:flex;gap:4px"><select id="cmUp">' + upOpts + '</select>' +
         '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt/LoRA selection" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +
     '</div>' +
+    queuedBarHtml +
     '<div class="cm-foot">' +
       '<button type="button" id="cmFreeVram" title="Ask ComfyUI (local & remote) to unload cached models from VRAM">🧹 Free Comfy VRAM</button>' +
       '<button type="button" id="cmReset">↺ Reset</button>' +
       '<a href="' + esc(isRem && rem.url ? rem.url : comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ' + (isRem ? '5070 Ti UI' : 'ComfyUI UI') + '</a>' +
     '</div>';
   m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
+  m.querySelectorAll('.cm-tab[data-cmtab]').forEach(b => { b.onclick = () => { _cmTab = b.dataset.cmtab; renderComfyMenu(); }; });
+  m.querySelectorAll('[data-qrm]').forEach(b => {
+    b.onclick = (e) => { e.stopPropagation(); const q = qChips[+b.dataset.qrm]; if (q) { q.remove(); saveCfg(); syncComfyBtn(); renderComfyMenu(); } };
+  });
   m.querySelector('#cmDirect').onchange = (e) => { c.imagineMode = e.target.checked; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
   m.querySelector('#cmRemSave').onclick = async () => {
     const u = (m.querySelector('#cmRemUrl').value || '').trim();
@@ -4787,7 +5027,7 @@ function renderComfyMenu() {
     m.querySelector('#cmVae').onchange = (e) => { c.vae = e.target.value; saveCfg(); };
   }
   if (m.querySelector('#cmAd')) {
-    m.querySelector('#cmAd').onchange = (e) => { c.adetailer = e.target.value; saveCfg(); syncComfyBtn(); };
+    m.querySelector('#cmAd').onchange = (e) => { c.adetailer = e.target.value; c.selectedAdetailers = []; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
   }
   if (m.querySelector('#cmLoraSearch')) {
     m.querySelector('#cmLoraSearch').oninput = (e) => {
@@ -4826,8 +5066,16 @@ function renderComfyMenu() {
   m.querySelector('#cmRandSeed').onclick = () => { c.seed = ''; saveCfg(); renderComfyMenu(); };
   m.querySelector('#cmPost').onchange = (e) => { c.postPass = e.target.value; saveCfg(); syncComfyBtn(); };
   m.querySelector('#cmBest').onchange = (e) => { c.bestOf = +e.target.value || 1; saveCfg(); renderComfyMenu(); };
-  m.querySelector('#cmLora').onchange = (e) => { c.lora = e.target.value; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
-  m.querySelector('#cmLoraStr').onchange = (e) => { c.loraStrength = Math.max(0.1, Math.min(1.5, +e.target.value || 0.85)); saveCfg(); renderComfyMenu(); };
+  m.querySelector('#cmLora').onchange = (e) => {
+    c.lora = e.target.value;
+    c.selectedLoras = c.lora ? [{ name: c.lora, strength: c.loraStrength || 0.85 }] : [];
+    saveCfg(); syncComfyBtn(); renderComfyMenu();
+  };
+  m.querySelector('#cmLoraStr').onchange = (e) => {
+    c.loraStrength = Math.max(0.1, Math.min(1.5, +e.target.value || 0.85));
+    if (c.selectedLoras && c.selectedLoras.length === 1) c.selectedLoras[0].strength = c.loraStrength;
+    saveCfg(); renderComfyMenu();
+  };
   m.querySelector('#cmUp').onchange = (e) => { c.upscaler = e.target.value; saveCfg(); };
   m.querySelector('#cmDir').onclick = () => { c.director = !c.director; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
   m.querySelector('#cmReset').onclick = () => { const ls = c.lastSeed; cfg.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); saveCfg(); syncComfyBtn(); renderComfyMenu(); };
@@ -4898,8 +5146,15 @@ function openImageLightbox(g, m) {
       $('input').value = prefix; grow(); $('input').focus();
     } catch {}
   };
+  if (g.prompt) {
+    acts.append(
+      mkB('🎲 New Seed', () => { dlg.close(); rerollImage(g, m, 'seed'); }),
+      mkB('✍️ New Prompt', () => { dlg.close(); rerollImage(g, m, 'prompt'); }),
+      mkB('🔄 Full Re-roll', () => { dlg.close(); rerollImage(g, m, 'full'); }),
+    );
+  }
   acts.append(
-    mkB('✎ Edit Ref', () => attachFromLb('/imagine ')),
+    mkB('✎ Edit Ref', () => attachFromLb((cfg.comfy && cfg.comfy.imagineMode) ? '' : '/imagine ')),
     mkB('🎨 /studio Edit', () => attachFromLb('/studio ')),
     mkA('↗ Open Tab', src, null),
   );
@@ -4908,7 +5163,7 @@ function openImageLightbox(g, m) {
 
 function parseImagineCommand(arg) {
   const cm = comfyCfg();
-  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = (cm.lora ? (cm.lora + ':' + (cm.loraStrength || 0.85)) : ''), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = cm.adetailer || 'auto', upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = comfyLoraSpec(cm), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = ((cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : (cm.adetailer || 'auto')), controlnet = cm.controlnet || '', upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
   if (cm.aspect && cm.aspect !== 'auto' && COMFY_ASPECT_DIMS[cm.aspect]) {
     [width, height] = COMFY_ASPECT_DIMS[cm.aspect]; user_set_size = true;
   }
@@ -4963,7 +5218,7 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--face\b/i.test(prompt)) { adetailer = 'face'; prompt = prompt.replace(/(?:^|\s)--face\b/ig, ' '); }
   if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
-  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, vae, adetailer, upsample, fast, alpha, user_set_size, user_set_steps };
+  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, vae, adetailer, controlnet, upsample, fast, alpha, user_set_size, user_set_steps };
 }
 const _localFluxJobs = new Set();
 const _insertedRemoteFluxJobs = new Set();
@@ -5272,14 +5527,89 @@ function startGlobalFluxWatcher() {
   poll();
 }
 
+function rerollImage(g, m, mode = 'full') {
+  if (ctrl || !g) return;
+  const msgIdx = m ? cur.msgs.indexOf(m) : -1;
+  const prevUser = msgIdx > 0 && cur.msgs[msgIdx - 1].role === 'user' ? cur.msgs[msgIdx - 1] : null;
+  const prevImages = (prevUser && prevUser.images && prevUser.images.length) ? prevUser.images.slice(0, 4) : [];
+  const base = Object.assign({}, g.fluxOpts || (m && m.fluxOpts) || {});
+  const userPrompt = (base.prompt || g.prompt || (prevUser ? (prevUser.text || '').replace(/^\/imagine\b/i, '').trim() : '')).trim();
+  const layout = g.layout ? Object.assign({}, g.layout) : {
+    family: base.model_family || 'auto',
+    checkpoint: base.checkpoint || '',
+    vae: base.vae || 'auto',
+    adetailer: base.adetailer || 'none',
+    lora: base.lora || '',
+    controlnet: base.controlnet || '',
+    steps: g.steps || base.steps || null,
+    width: g.width || base.width || 1024,
+    height: g.height || base.height || 1024,
+    alpha: g.alpha ?? base.alpha ?? null,
+  };
+  if (mode === 'seed') {
+    // 1. Seed-only re-roll: exact prompt + exact ComfyUI layout, new random seed (skips LLM Director)
+    const activePrompt = (g.upsampledPrompt || userPrompt).trim();
+    executeFluxImagine({
+      prompt: activePrompt,
+      negative_prompt: g.negativePrompt || '',
+      width: layout.width || g.width || 1024,
+      height: layout.height || g.height || 1024,
+      steps: layout.steps ?? g.steps ?? null,
+      seed: null,
+      model_family: layout.family || base.model_family || 'auto',
+      checkpoint: layout.checkpoint || '',
+      vae: layout.vae || 'auto',
+      adetailer: layout.adetailer || 'none',
+      lora: layout.lora || '',
+      controlnet: layout.controlnet || '',
+      alpha: layout.alpha ?? null,
+      upsample: false,
+      user_set_size: true,
+      user_set_steps: !!(layout.steps || g.steps),
+      locked_layout: layout,
+      images: prevImages,
+    }, { raw: '🎲 Seed re-roll · ' + userPrompt, reuseUser: false });
+    return;
+  }
+  if (mode === 'prompt') {
+    // 2. Prompt-only re-roll: lock current ComfyUI layout/models/sampler, regenerate prompt via Director
+    executeFluxImagine({
+      prompt: userPrompt,
+      width: layout.width || g.width || 1024,
+      height: layout.height || g.height || 1024,
+      steps: layout.steps ?? g.steps ?? null,
+      seed: null,
+      model_family: layout.family || base.model_family || 'auto',
+      checkpoint: layout.checkpoint || '',
+      vae: layout.vae || 'auto',
+      adetailer: layout.adetailer || 'none',
+      lora: layout.lora || '',
+      controlnet: layout.controlnet || '',
+      alpha: layout.alpha ?? null,
+      upsample: true,
+      user_set_size: true,
+      user_set_steps: !!(layout.steps || g.steps),
+      locked_layout: layout,
+      images: prevImages,
+    }, { raw: '✍️ Prompt re-roll (same layout) · ' + userPrompt, reuseUser: false });
+    return;
+  }
+  // 3. Full re-roll from scratch: re-parse using current Studio / Model Browser selections, fresh Director + wiring
+  const parsed = parseImagineCommand(userPrompt);
+  executeFluxImagine(Object.assign({}, parsed, {
+    seed: null,
+    images: prevImages,
+  }), { raw: '🔄 Full re-roll · ' + userPrompt, reuseUser: false });
+}
+
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null, attachToMsg = null, targetChatOverride = null, researchBrief = '' } = {}) {
-  const { prompt, width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false } = opts;
+  const { prompt, negative_prompt = '', width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', controlnet = '', upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false, locked_layout = null } = opts;
   const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'remote_sdxl' ? 1 : 10));
   const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
   const chatContext = buildFluxChatContext();
   for (const u of refs) pendingImgMeta.delete(u);
   const rawText = raw || ('/imagine ' + prompt);
-  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, checkpoint, vae, adetailer, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
+  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, checkpoint, vae, adetailer, controlnet, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
   const labelModel = (model_family === 'auto' ? 'Auto Director' : (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein')))) + (model_family !== 'auto' && model_family !== 'krea2' && model_family !== 'remote_sdxl' ? (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : '')) : '');
   const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   _localFluxJobs.add(jobId);
@@ -5325,7 +5655,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, research_brief: researchBrief || '', chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
+      body: JSON.stringify({ prompt, negative_prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, research_brief: researchBrief || '', chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, controlnet, locked_layout, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -5340,6 +5670,26 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       const ocrFound = (w.detected_text || []).slice(0, 6).join(', ') || 'none';
       dirLines.push(`**Consistency (${j.consistency.passed ? '✅ PASS' : '⚠ BEST EFFORT'} · Best-of-${j.best_of || 1}):** Total \`${w.total.toFixed(2)}\` · Image \`${w.image_score.toFixed(2)}\` · Text \`${w.text_score.toFixed(2)}\` · OCR \`${w.ocr_score.toFixed(2)}\` · Geometry \`${w.geometry_score.toFixed(2)}\` · Detected text: \`${ocrFound}\``);
     }
+    const layoutSnap = {
+      family: j.family || model_family || 'auto',
+      checkpoint: j.checkpoint || checkpoint || '',
+      vae: j.vae || vae || 'auto',
+      adetailer: j.adetailer || (adetailer === 'auto' ? 'none' : adetailer) || 'none',
+      lora: Array.isArray(j.loras) ? j.loras.join(',') : (lora || ''),
+      controlnet: j.controlnet || controlnet || '',
+      sampler: j.sampler || '',
+      scheduler: j.scheduler || '',
+      cfg: j.cfg ?? null,
+      clip_skip: j.clip_skip ?? null,
+      steps: j.steps ?? steps ?? null,
+      width: j.width || width,
+      height: j.height || height,
+      alpha: j.alpha ?? alpha ?? null,
+      pag_scale: j.pag_scale ?? 0,
+      rescale_cfg: j.rescale_cfg ?? 0,
+      freeu: !!j.freeu,
+    };
+    const imgEntry = { rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, negativePrompt: j.negative_prompt || negative_prompt || '', directorNote: j.director_note || null, alpha: j.alpha ?? null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, layout: layoutSnap, fluxOpts: savedOpts };
     if (attachToMsg) {
       am.modelName = (am.modelName ? (am.modelName + ' → ') : '') + renderTag;
       if (am.beats && am.beats.length) {
@@ -5347,13 +5697,13 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       } else if (dirLines.length) {
         am.text = (am.text || '').trimEnd() + '\n\n---\n\n' + dirLines.join('\n\n');
       }
-      am.genImages = (am.genImages || []).concat([{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, directorNote: j.director_note || null, alpha: j.alpha ?? null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, fluxOpts: savedOpts }]);
+      am.genImages = (am.genImages || []).concat([imgEntry]);
       const renderStat = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
       am.stats = am.stats ? (am.stats + ' · 🎨 ' + renderStat) : renderStat;
     } else {
       am.modelName = renderTag;
       am.text = ['> ' + prompt, ...dirLines].join('\n\n');
-      am.genImages = [{ rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, directorNote: j.director_note || null, alpha: j.alpha ?? null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, fluxOpts: savedOpts }];
+      am.genImages = [imgEntry];
       am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
     }
   } catch (e) {
@@ -9229,6 +9579,103 @@ let docImgMode = store.get('gufo.docImgMode', 'grid'); // 'grid' | 'viewer'
 let docImgSort = store.get('gufo.docImgSort', 'newest'); // 'newest' | 'name'
 let docImgDensity = store.get('gufo.docImgDensity', 'M'); // 'S' | 'M' | 'L'
 let docImgItems = [], docImgLocal = [], docImgFolders = [], docImgIdx = -1, docImgZoom = 0; // 0 = Fit
+let docImgSelected = new Set(), docImgSelectMode = false;
+function syncDocImgBatchBar() {
+  const n = docImgSelected.size;
+  const bar = $('docImgBatch');
+  if (bar) bar.hidden = !docImgSelectMode && n === 0;
+  if ($('docImgSelCount')) $('docImgSelCount').textContent = n + ' selected';
+  if ($('docImgSelectMode')) $('docImgSelectMode').classList.toggle('on', docImgSelectMode);
+  if ($('docImgGrid')) $('docImgGrid').classList.toggle('selecting', docImgSelectMode || n > 0);
+}
+async function deleteDocImages(rels) {
+  const list = (rels || []).filter(Boolean);
+  if (!list.length) return;
+  const msg = list.length === 1
+    ? `Permanently delete "${list[0].split('/').pop()}" from disk?`
+    : `Permanently delete ${list.length} selected images from disk?`;
+  if (!confirm(msg)) return;
+  const localOnes = new Set(list.filter(r => r.startsWith('local/')));
+  const wsOnes = list.filter(r => !r.startsWith('local/'));
+  if (localOnes.size) docImgLocal = docImgLocal.filter(x => !localOnes.has(x.rel));
+  let deletedCount = localOnes.size;
+  if (wsOnes.length) {
+    try {
+      const r = await fetch(BRIDGE + '/workspace/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dir: activeProjectDir(), paths: wsOnes }),
+      });
+      const j = await r.json();
+      if (!r.ok && !(j.deleted && j.deleted.length)) throw new Error((j.errors && j.errors[0]) || j.error || ('HTTP ' + r.status));
+      deletedCount += (j.deleted || []).length;
+    } catch (e) { $('docStatus').textContent = 'Delete failed: ' + (e.message || e); return; }
+  }
+  for (const r of list) docImgSelected.delete(r);
+  syncDocImgBatchBar();
+  $('docStatus').textContent = `Deleted ${deletedCount} image${deletedCount === 1 ? '' : 's'}.`;
+  await refreshDocImages();
+}
+async function attachDocImageItem(it, mode = 'chat') {
+  if (!it) return;
+  let dataUrl = it.dataUrl || '';
+  if (!dataUrl) {
+    const blob = await (await fetch(docImgUrl(it, 0))).blob();
+    dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+  }
+  pending.push(dataUrl);
+  if (it.rel) pendingImgMeta.set(dataUrl, { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
+  renderPending();
+  const inp = $('input');
+  if (mode === 'studio') inp.value = '/studio ';
+  else if (mode === 'imagine' && !(cfg.comfy && cfg.comfy.imagineMode) && !inp.value.trim()) inp.value = '/imagine ';
+  grow();
+  $('docStatus').textContent = 'Attached ' + it.name + (mode === 'studio' ? ' to /studio' : (mode === 'imagine' ? ' for img2img' : ' to chat'));
+  if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+  inp.focus();
+}
+async function iterateDocImage(it) {
+  if (!it || ctrl) return;
+  const tweak = prompt('img2img iteration prompt for ' + it.name + ' (describe changes, lighting, style, or leave short):', 'enhance details, refine lighting and composition');
+  if (tweak === null) return;
+  const cleanPrompt = tweak.trim() || 'refine and iterate on this image with enhanced details';
+  try {
+    let dataUrl = it.dataUrl || '';
+    if (!dataUrl) {
+      const blob = await (await fetch(docImgUrl(it, 0))).blob();
+      dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+    }
+    if (it.rel) pendingImgMeta.set(dataUrl, { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
+    const parsed = parseImagineCommand(cleanPrompt);
+    $('docStatus').textContent = 'Running img2img iteration on ' + it.name + '…';
+    if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+    await executeFluxImagine(Object.assign({}, parsed, { images: [dataUrl] }), { raw: '🔁 img2img (' + it.name + '): ' + cleanPrompt, reuseUser: false });
+    await refreshDocImages();
+  } catch (e) { $('docStatus').textContent = 'img2img failed: ' + (e.message || e); }
+}
+async function detailCurrentDocImage() {
+  const list = docImgFiltered(), it = list[docImgIdx];
+  if (!it || !it.ws_rel) return;
+  const btn = $('docImgDetail'); const orig = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳…';
+  const cm = comfyCfg();
+  const mode = (cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : (cm.adetailer && cm.adetailer !== 'auto' && cm.adetailer !== 'none' ? cm.adetailer : 'face+hands');
+  $('docStatus').textContent = 'Running ADetailer (' + mode + ') on ' + it.name + '…';
+  try {
+    const r = await fetch(BRIDGE + '/flux/detail', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rel: it.ws_rel, mode, vae: cm.vae || 'auto' }),
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    $('docStatus').textContent = `ADetailer → ${j.rel} (${j.secs}s)`;
+    await refreshDocImages(j.rel);
+    setDocImgMode('viewer');
+  } catch (e) {
+    $('docStatus').textContent = 'ADetailer failed: ' + (e.message || e);
+    btn.textContent = '⚠ Err';
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 2000);
+  }
+}
 const DOC_IMG_RE = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i;
 const isImgPath = p => DOC_IMG_RE.test(String(p || '').trim());
 const fmtBytes = b => b == null ? '' : (b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(2) + ' MB');
@@ -9291,8 +9738,26 @@ function renderDocImgGrid() {
   const showFolder = !$('docImgFolder').value;
   list.forEach((it, idx) => {
     const card = document.createElement('div');
-    card.className = 'dimg-card' + (it.rel === activeRel ? ' on' : '');
+    const isSel = docImgSelected.has(it.rel);
+    card.className = 'dimg-card' + (it.rel === activeRel ? ' on' : '') + (isSel ? ' sel' : '');
     card.title = it.rel + (it.width && it.height ? ` (${it.width}×${it.height})` : '');
+    const chk = document.createElement('input');
+    chk.type = 'checkbox'; chk.className = 'dimg-chk'; chk.checked = isSel;
+    chk.title = 'Select image';
+    chk.onclick = (e) => {
+      e.stopPropagation();
+      if (chk.checked) docImgSelected.add(it.rel); else docImgSelected.delete(it.rel);
+      card.classList.toggle('sel', chk.checked);
+      syncDocImgBatchBar();
+    };
+    const qacts = document.createElement('div'); qacts.className = 'dimg-qacts';
+    const qIter = document.createElement('button'); qIter.type = 'button'; qIter.textContent = '🔁'; qIter.title = 'Quick img2img iteration from this image';
+    qIter.onclick = (e) => { e.stopPropagation(); iterateDocImage(it); };
+    const qImg = document.createElement('button'); qImg.type = 'button'; qImg.textContent = '🎨'; qImg.title = 'Attach to composer as img2img ref';
+    qImg.onclick = (e) => { e.stopPropagation(); attachDocImageItem(it, 'imagine'); };
+    const qDel = document.createElement('button'); qDel.type = 'button'; qDel.className = 'danger'; qDel.textContent = '🗑'; qDel.title = 'Delete this image';
+    qDel.onclick = (e) => { e.stopPropagation(); deleteDocImages([it.rel]); };
+    qacts.append(qIter, qImg, qDel);
     const th = document.createElement('div'); th.className = 'dimg-thumb';
     const im = document.createElement('img'); im.src = docImgUrl(it, 360); im.alt = it.name; im.loading = 'lazy';
     th.append(im);
@@ -9303,10 +9768,14 @@ function renderDocImgGrid() {
     const bits = [dims, fmtBytes(it.size), showFolder && it.folder && it.folder !== '.' ? it.folder + '/' : ''].filter(Boolean);
     sub.textContent = bits.join(' · ');
     cap.append(nm, sub);
-    card.append(th, cap);
-    card.onclick = () => { docImgIdx = idx; docImgZoom = 0; setDocImgMode('viewer'); };
+    card.append(chk, qacts, th, cap);
+    card.onclick = () => {
+      if (docImgSelectMode) { chk.checked = !chk.checked; chk.onclick(new MouseEvent('click')); return; }
+      docImgIdx = idx; docImgZoom = 0; setDocImgMode('viewer');
+    };
     grid.append(card);
   });
+  syncDocImgBatchBar();
   updateDocStats();
 }
 function applyDocImgZoom() {
@@ -9364,6 +9833,7 @@ function renderDocImgViewer() {
   const canUpscale = !!it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || '');
   $('docImgUp2x').hidden = !canUpscale;
   $('docImgUpHires').hidden = !canUpscale;
+  if ($('docImgDetail')) { $('docImgDetail').hidden = !canUpscale; $('docImgDetail').disabled = false; $('docImgDetail').textContent = '👤 Detail'; }
   $('docImgUp2x').disabled = false; $('docImgUp2x').textContent = '🔍 2×';
   $('docImgUpHires').disabled = false; $('docImgUpHires').textContent = '✨ Hires';
   // Render compact bottom filmstrip
@@ -9443,7 +9913,7 @@ async function attachCurrentDocImage(prefillImagine = false) {
       }
     }
     renderPending();
-    if (prefillImagine && !$('input').value.trim()) $('input').value = '/imagine ';
+    if (prefillImagine && !(cfg.comfy && cfg.comfy.imagineMode) && !$('input').value.trim()) $('input').value = '/imagine ';
     grow();
     $('docStatus').textContent = 'Attached ' + it.name + (prefillImagine ? ' to /imagine' : ' to chat');
     if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
@@ -9752,6 +10222,18 @@ $('docImgZoomFit').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; apply
 $('docImgFull').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
 $('docImgToChat').onclick = () => attachCurrentDocImage(false);
 $('docImgImagine').onclick = () => attachCurrentDocImage(true);
+if ($('docImgStudio')) $('docImgStudio').onclick = () => { const list = docImgFiltered(); attachDocImageItem(list[docImgIdx], 'studio'); };
+if ($('docImgIterate')) $('docImgIterate').onclick = () => { const list = docImgFiltered(); iterateDocImage(list[docImgIdx]); };
+if ($('docImgDetail')) $('docImgDetail').onclick = () => detailCurrentDocImage();
+if ($('docImgDel')) $('docImgDel').onclick = () => { const list = docImgFiltered(), it = list[docImgIdx]; if (it) deleteDocImages([it.rel]); };
+if ($('docImgSelectMode')) $('docImgSelectMode').onclick = () => { docImgSelectMode = !docImgSelectMode; if (!docImgSelectMode) docImgSelected.clear(); syncDocImgBatchBar(); renderDocImgGrid(); };
+if ($('docImgBatchClear')) $('docImgBatchClear').onclick = () => { docImgSelected.clear(); docImgSelectMode = false; syncDocImgBatchBar(); renderDocImgGrid(); };
+if ($('docImgBatchDel')) $('docImgBatchDel').onclick = () => deleteDocImages([...docImgSelected]);
+if ($('docImgBatchIter')) $('docImgBatchIter').onclick = async () => {
+  const list = docImgFiltered().filter(it => docImgSelected.has(it.rel)).slice(0, 4);
+  for (const it of list) await attachDocImageItem(it, 'imagine');
+  docImgSelected.clear(); docImgSelectMode = false; syncDocImgBatchBar(); renderDocImgGrid();
+};
 $('docImgInsertMd').onclick = () => {
   const list = docImgFiltered(), it = list[docImgIdx];
   if (!it) return;

@@ -1754,6 +1754,9 @@ def flux_generate(
     checkpoint="",
     adetailer="",
     vae="",
+    controlnet="",
+    negative_prompt="",
+    locked_layout=None,
     research_brief="",
 ):
     """Run FLUX 3 Image Klein (default), Krea 2 Turbo (12B), FLUX.2 Klein, or Remote RTX 5070 Ti Illustrious/SDXL
@@ -1761,6 +1764,31 @@ def flux_generate(
     Returns (Path, seconds, meta_dict)."""
     global _LAST_FLUX_FAMILY
     import math, random
+
+    ll = locked_layout if isinstance(locked_layout, dict) else None
+    if ll:
+        if ll.get("family") and not str(model_family or "").strip():
+            model_family = ll["family"]
+        if ll.get("checkpoint") and not str(checkpoint or "").strip():
+            checkpoint = str(ll["checkpoint"])
+        if ll.get("vae") and not str(vae or "").strip():
+            vae = str(ll["vae"])
+        if ll.get("adetailer") is not None and not str(adetailer or "").strip():
+            adetailer = str(ll["adetailer"] or "none")
+        if ll.get("lora") is not None and not str(lora or "").strip():
+            lora = str(ll["lora"] or "")
+        if ll.get("controlnet") and not str(controlnet or "").strip():
+            controlnet = str(ll["controlnet"])
+        if ll.get("cfg") is not None and cfg is None:
+            cfg = float(ll["cfg"])
+        if ll.get("steps") is not None and steps is None:
+            steps = int(ll["steps"])
+            user_set_steps = True
+        if ll.get("width") and ll.get("height"):
+            width, height = int(ll["width"]), int(ll["height"])
+            user_set_size = True
+        if ll.get("alpha") is not None and alpha is None:
+            alpha = float(ll["alpha"])
 
     req_fam = str(model_family or "").strip().lower()
     route_note = ""
@@ -1826,7 +1854,7 @@ def flux_generate(
 
             do_dir = (True if upsample is None else bool(upsample))
             effective_prompt = str(prompt)
-            neg_prompt = SDXL_DEFAULT_NEGATIVE
+            neg_prompt = str(negative_prompt or "").strip() or SDXL_DEFAULT_NEGATIVE
             upsampled_prompt = None
             upsample_secs = 0.0
             upsample_model = None
@@ -1881,10 +1909,10 @@ def flux_generate(
                 if hit:
                     resolved_loras.append((hit, lstr))
 
-            # Resolve full ComfyUI pipeline controls
-            sampler_name = director_tweaks.get("sampler") or "euler_ancestral"
-            scheduler_name = director_tweaks.get("scheduler") or "normal"
-            clip_skip = int(director_tweaks.get("clip_skip") or -2)
+            # Resolve full ComfyUI pipeline controls (honoring locked_layout when re-rolling prompt-only or seed-only)
+            sampler_name = (ll.get("sampler") if (ll and ll.get("sampler") in _SDXL_SAMPLERS) else None) or director_tweaks.get("sampler") or "euler_ancestral"
+            scheduler_name = (ll.get("scheduler") if (ll and ll.get("scheduler") in _SDXL_SCHEDULERS) else None) or director_tweaks.get("scheduler") or "normal"
+            clip_skip = int(ll["clip_skip"]) if (ll and ll.get("clip_skip") is not None) else int(director_tweaks.get("clip_skip") or -2)
             pref_sharp = next((v for v in rem_vaes if "sharpspectrum" in v.lower()), "")
             fp16_fix_vae = next((v for v in rem_vaes if "fixfp16" in v.lower() or "fp16_fix" in v.lower()), "")
             if locked_vae == "baked":
@@ -1897,9 +1925,9 @@ def flux_generate(
                 ext_vae = director_tweaks["vae"]
             else:
                 ext_vae = pref_sharp
-            pag_scale = float(director_tweaks.get("pag_scale") or 0.0)
-            rescale_cfg = float(director_tweaks.get("rescale_cfg") or 0.0)
-            use_freeu = bool(director_tweaks.get("freeu"))
+            pag_scale = float(ll["pag_scale"] or 0.0) if (ll and "pag_scale" in ll) else float(director_tweaks.get("pag_scale") or 0.0)
+            rescale_cfg = float(ll["rescale_cfg"] or 0.0) if (ll and "rescale_cfg" in ll) else float(director_tweaks.get("rescale_cfg") or 0.0)
+            use_freeu = bool(ll["freeu"]) if (ll and "freeu" in ll) else bool(director_tweaks.get("freeu"))
 
             # Safety guards:
             # 1) Realism checkpoints (vividlense / cyberrealistic / etc.) produce grey static noise if FreeU_V2 + PAG + RescaleCFG are stacked.
@@ -1925,8 +1953,14 @@ def flux_generate(
                 if pag_scale >= 1.0 and rescale_cfg > 0 and c < 7.0:
                     rescale_cfg = 0.0
 
-            use_canny = bool(refs and director_tweaks.get("controlnet") == "canny")
-            canny_cn = next((x for x in rem_cns if "canny" in x.lower() and "sdxl" in x.lower()), "") if use_canny else ""
+            user_cn_raw = str(controlnet or "").strip()
+            canny_cn = ""
+            if refs:
+                if user_cn_raw and user_cn_raw.lower() not in ("none", "off", "auto"):
+                    cn_q = user_cn_raw.replace("/", "\\").lower()
+                    canny_cn = next((x for x in rem_cns if x.replace("/", "\\").lower() == cn_q or Path(x).stem.lower() == Path(cn_q).stem.lower()), "")
+                elif director_tweaks.get("controlnet") == "canny":
+                    canny_cn = next((x for x in rem_cns if "canny" in x.lower() and "sdxl" in x.lower()), "")
             cn_strength = float(director_tweaks.get("cn_strength") or 0.65)
             do_hires = bool(hires)
             do_upscale_only = (not do_hires) and int(upscale or 0) in (2, 4)
@@ -2136,7 +2170,7 @@ def flux_generate(
             total_secs = upsample_secs + secs
             meta = {
                 "variant": v_label, "family": "remote_sdxl", "remote": True, "remote_url": base_url,
-                "checkpoint": chosen_ckpt, "unet": chosen_ckpt, "clip": f"CLIP {clip_skip}", "vae": ext_vae or "baked",
+                "checkpoint": chosen_ckpt, "unet": chosen_ckpt, "clip": f"CLIP {clip_skip}", "clip_skip": clip_skip, "vae": ext_vae or "baked",
                 "width": out_w, "height": out_h, "steps": st, "cfg": c, "alpha": None,
                 "sampler": sampler_name, "scheduler": scheduler_name,
                 "pag_scale": pag_scale or None, "rescale_cfg": rescale_cfg or None, "freeu": use_freeu,

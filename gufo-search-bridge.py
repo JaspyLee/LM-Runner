@@ -1415,6 +1415,44 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": not msg.startswith("Refused"), "result": msg})
             except Exception as e:
                 return self._send(400, {"error": str(e)})
+        if self.path == "/workspace/delete":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > 200_000:
+                    return self._send(400, {"ok": False, "error": "Invalid delete payload"})
+                req = json.loads(self.rfile.read(n))
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                ws_root = WORKSPACE.resolve()
+                raw_paths = req.get("paths")
+                if not isinstance(raw_paths, list):
+                    p1 = str(req.get("path") or "").strip()
+                    raw_paths = [p1] if p1 else []
+                deleted, errors = [], []
+                for rp in raw_paths[:100]:
+                    raw_p = str(rp or "").strip().lstrip("@")
+                    if not raw_p or raw_p in (".", "./", "\\", "/"):
+                        errors.append(f"Invalid path: {raw_p}")
+                        continue
+                    try:
+                        if proj == ws_root and (raw_p.lower() == "flux" or raw_p.lower().startswith("flux/")):
+                            target = _ws_path(raw_p)
+                        else:
+                            target = (proj / raw_p).resolve()
+                            if target != proj and proj not in target.parents:
+                                raise ValueError("Path escapes workspace")
+                        if target in (proj, ws_root, IMAGES_DIR.resolve()) or target.is_dir():
+                            errors.append(f"Refused directory: {raw_p}")
+                            continue
+                        if not target.is_file():
+                            errors.append(f"Not found: {raw_p}")
+                            continue
+                        target.unlink()
+                        deleted.append(raw_p)
+                    except Exception as de:
+                        errors.append(f"{raw_p}: {de}")
+                return self._send(200 if deleted or not errors else 400, {"ok": bool(deleted), "deleted": deleted, "errors": errors})
+            except Exception as e:
+                return self._send(400, {"ok": False, "error": str(e)})
         if self.path == "/workspace/file":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -1569,6 +1607,9 @@ class Handler(BaseHTTPRequestHandler):
                 checkpoint = str(req.get("checkpoint") or "").strip()
                 adetailer = str(req.get("adetailer") or "").strip()
                 vae = str(req.get("vae") or "").strip()
+                controlnet = str(req.get("controlnet") or "").strip()
+                negative_prompt = str(req.get("negative_prompt") or "").strip()
+                locked_layout = req.get("locked_layout") if isinstance(req.get("locked_layout"), dict) else None
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
@@ -1613,7 +1654,8 @@ class Handler(BaseHTTPRequestHandler):
                     model_family=model_family, upsample=upsample, job_id=job_id,
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
-                    checkpoint=checkpoint, adetailer=adetailer, vae=vae, research_brief=research_brief,
+                    checkpoint=checkpoint, adetailer=adetailer, vae=vae, controlnet=controlnet,
+                    negative_prompt=negative_prompt, locked_layout=locked_layout, research_brief=research_brief,
                 )
                 rel = _ws_rel(saved)
                 grid_rel = None

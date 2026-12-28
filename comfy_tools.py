@@ -1585,6 +1585,7 @@ FLUX_PRESETS = [
     ("Krea 2 Turbo", "krea2_turbo_bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 8, 1.0, "krea2"),
     ("Krea 2 Turbo FP8", "krea2_turbo_fp8_scaled.safetensors", "qwen3vl_4b_bf16.safetensors", 8, 1.0, "krea2"),
     ("Krea 2 RAW", "krea2_raw_bf16.safetensors", "qwen3vl_4b_bf16.safetensors", 52, 3.5, "krea2"),
+    ("Z-Image Turbo", "z_image_turbo_bf16.safetensors", "qwen_3_4b.safetensors", 9, 1.0, "zimage"),
     ("FLUX.2 Klein 9B FP8", "flux-2-klein-9b-fp8.safetensors", "qwen_3_8b_fp8mixed.safetensors", 4, 1.0, "flux2"),
     ("FLUX.2 Klein 9B", "flux-2-klein-9b.safetensors", "qwen_3_8b.safetensors", 4, 1.0, "flux2"),
     ("FLUX.2 Klein 4B", "flux-2-klein-4b.safetensors", "qwen_3_4b.safetensors", 4, 1.0, "flux2"),
@@ -1865,16 +1866,18 @@ def route_engine_director(prompt, refs=None, chat_context=None, research_brief="
         opts.append(f"- \"remote_sdxl\": Remote RTX 5070 Ti with 32 Illustrious/NoobAI/SDXL checkpoints (Anime, 2.5D, Realism, Toon), {len(rem.get('loras') or [])} LoRAs, SDXL Canny ControlNet, PAG/RescaleCFG/FreeU, and 16 ESRGAN upscalers. Best for anime, 2.5D, toon, stylized art, specialized LoRA styles, or fast high-res renders.")
     if "krea2" in avail_fams:
         opts.append("- \"krea2\": Local Krea 2 Turbo (12B BF16, 8 steps + style-ref). Best for natural editorial/analog photography, organic textures, rich painterly T2I without generic AI gloss.")
+    if "zimage" in avail_fams:
+        opts.append("- \"zimage\": Local Z-Image Turbo (6B BF16, 9 steps). Fast local photorealistic/general T2I (~2x faster than Krea 2 on the Radeon 8060S).")
     if "flux3" in avail_fams:
         opts.append("- \"flux3\": Local FLUX 3 Image Klein (BF16). Best for exact quoted text/typography/signage/UI, complex compositional edits with a reference image, or general photorealistic scenes.")
     if len(opts) <= 1:
         if rem_ok:
             return "remote_sdxl", "5070 Ti online"
-        return ("flux3" if "flux3" in avail_fams else ("krea2" if "krea2" in avail_fams else "flux3")), "single engine available"
+        return ("flux3" if "flux3" in avail_fams else ("zimage" if "zimage" in avail_fams else ("krea2" if "krea2" in avail_fams else "flux3"))), "single engine available"
     if has_quotes and "flux3" in avail_fams:
         return "flux3", "quoted text/typography → FLUX 3 Klein"
 
-    valid_choices = ([("remote_sdxl")] if rem_ok else []) + [f for f in ("krea2", "flux3") if f in avail_fams]
+    valid_choices = ([("remote_sdxl")] if rem_ok else []) + [f for f in ("krea2", "zimage", "flux3") if f in avail_fams]
     sys_msg = (
         "Pick the single best image engine for the user's request from the options below. "
         "Return ONLY compact JSON: {\"engine\": \"<choice>\", \"reason\": \"3-6 word reason\"}.\n\n"
@@ -2408,8 +2411,9 @@ def flux_models(family=None):
     vd = COMFY_DIR / "models" / "vae"
     flux_vae = next((n for n in ("flux2-vae.safetensors", "full_encoder_small_decoder.safetensors") if (vd / n).is_file()), None)
     krea_vae = next((n for n in ("qwen_image_vae.safetensors",) if (vd / n).is_file()), None)
+    zimg_vae = next((n for n in ("ae.safetensors",) if (vd / n).is_file()), None)
     wf_dir = COMFY_DIR / "user" / "default" / "workflows"
-    workflows = sorted(p.name for p in wf_dir.glob("*.json") if ("flux" in p.name.lower() or "krea" in p.name.lower())) if wf_dir.is_dir() else []
+    workflows = sorted(p.name for p in wf_dir.glob("*.json") if ("flux" in p.name.lower() or "krea" in p.name.lower() or "zimage" in p.name.lower() or "z_image" in p.name.lower())) if wf_dir.is_dir() else []
     lora_dir = COMFY_DIR / "models" / "loras"
     loras = sorted(p.name for p in lora_dir.glob("*.safetensors")) if lora_dir.is_dir() else []
     up_dir = COMFY_DIR / "models" / "upscale_models"
@@ -2418,7 +2422,7 @@ def flux_models(family=None):
     available = []
     chosen = None
     for label, unet, clip, def_steps, def_cfg, fam in FLUX_PRESETS:
-        need_vae = krea_vae if fam == "krea2" else flux_vae
+        need_vae = krea_vae if fam == "krea2" else (zimg_vae if fam == "zimage" else flux_vae)
         if (dm / unet).is_file() and (te / clip).is_file() and need_vae:
             available.append({"variant": label, "family": fam, "unet": unet, "clip": clip, "vae": need_vae, "default_steps": def_steps, "default_cfg": def_cfg})
             if chosen is None and (want_fam is None or fam == want_fam):
@@ -2434,14 +2438,14 @@ def flux_models(family=None):
         }
     missing = []
     if not any((dm / u).is_file() for _, u, _, _, _, f in FLUX_PRESETS if want_fam is None or f == want_fam):
-        missing.append("diffusion_models/krea2_turbo_bf16.safetensors" if want_fam == "krea2" else ("diffusion_models/flux3-image-klein-bf16.safetensors" if want_fam != "flux2" else "diffusion_models/flux-2-klein-9b.safetensors"))
+        missing.append("diffusion_models/z_image_turbo_bf16.safetensors" if want_fam == "zimage" else ("diffusion_models/krea2_turbo_bf16.safetensors" if want_fam == "krea2" else ("diffusion_models/flux3-image-klein-bf16.safetensors" if want_fam != "flux2" else "diffusion_models/flux-2-klein-9b.safetensors")))
     if not any((te / c).is_file() for _, _, c, _, _, f in FLUX_PRESETS if want_fam is None or f == want_fam):
-        missing.append("text_encoders/qwen3vl_4b_bf16.safetensors" if want_fam != "flux2" else "text_encoders/qwen_3_8b.safetensors")
-    if (want_fam == "krea2" and not krea_vae) or (want_fam != "krea2" and not flux_vae):
-        missing.append("vae/qwen_image_vae.safetensors" if want_fam == "krea2" else "vae/flux2-vae.safetensors")
+        missing.append("text_encoders/qwen_3_4b.safetensors" if want_fam == "zimage" else ("text_encoders/qwen3vl_4b_bf16.safetensors" if want_fam != "flux2" else "text_encoders/qwen_3_8b.safetensors"))
+    if (want_fam == "zimage" and not zimg_vae) or (want_fam == "krea2" and not krea_vae) or (want_fam not in ("krea2", "zimage") and not flux_vae):
+        missing.append("vae/ae.safetensors" if want_fam == "zimage" else ("vae/qwen_image_vae.safetensors" if want_fam == "krea2" else "vae/flux2-vae.safetensors"))
     return {
-        "ready": False, "variant": "", "family": want_fam or "", "unet": None, "clip": None, "vae": krea_vae if want_fam == "krea2" else flux_vae,
-        "default_steps": 8 if want_fam == "krea2" else (16 if want_fam != "flux2" else 4), "default_cfg": 1.0,
+        "ready": False, "variant": "", "family": want_fam or "", "unet": None, "clip": None, "vae": zimg_vae if want_fam == "zimage" else (krea_vae if want_fam == "krea2" else flux_vae),
+        "default_steps": 9 if want_fam == "zimage" else (8 if want_fam == "krea2" else (16 if want_fam != "flux2" else 4)), "default_cfg": 1.0,
         "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
         "available": available, "missing": missing, "remote": rem,
     }
@@ -2934,13 +2938,14 @@ def flux_generate(
         raise RuntimeError("Image models not ready. Missing: " + ", ".join(info["missing"]))
     is_flux3 = (info.get("family") == "flux3")
     is_krea2 = (info.get("family") == "krea2")
+    is_zimage = (info.get("family") == "zimage")
     cur_fam = info.get("family") or ("flux3" if is_flux3 else "flux2")
     fast_mode = ("turbo" if str(fast or "").lower() == "turbo" else ("fast" if fast else None))
     w = max(512, min(1536, int(round(int(width) / 16) * 16)))
     h = max(512, min(1536, int(round(int(height) / 16) * 16)))
     if steps is not None:
         st = max(1, min(60, int(steps)))
-    elif is_krea2:
+    elif is_krea2 or is_zimage:
         st = max(4, min(60, int(info["default_steps"])))
     elif is_flux3 and fast_mode == "turbo":
         st = 4
@@ -2959,12 +2964,12 @@ def flux_generate(
     _LAST_FLUX_FAMILY = cur_fam
     c = float(cfg if cfg is not None else info["default_cfg"])
     has_quoted_text = bool((expected_text or "").strip()) or ('"' in str(prompt)) or ('\u201c' in str(prompt))
-    # Auto-enable Best-of-4 + strict OCR only on FLUX.2; FLUX 3 and Krea 2 run single-pass unless user opts in
-    if (not is_flux3) and (not is_krea2) and has_quoted_text and int(best_of or 1) <= 1:
+    # Auto-enable Best-of-4 + strict OCR only on FLUX.2; FLUX 3, Krea 2, and Z-Image run single-pass unless user opts in
+    if (not is_flux3) and (not is_krea2) and (not is_zimage) and has_quoted_text and int(best_of or 1) <= 1:
         batch = 4
     else:
         batch = max(1, min(4, int(best_of or 1)))
-    effective_strict = bool(strict) or ((not is_flux3) and (not is_krea2) and has_quoted_text)
+    effective_strict = bool(strict) or ((not is_flux3) and (not is_krea2) and (not is_zimage) and has_quoted_text)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     refs = []
@@ -2973,11 +2978,11 @@ def flux_generate(
     for im in (images or []):
         if im:
             refs.append(im)
-    refs = refs[:10 if is_flux3 else (1 if is_krea2 else 4)]
-    use_filter = (batch > 1) or bool(strict) or bool((expected_text or "").strip()) or ((not is_flux3) and (not is_krea2) and has_quoted_text)
+    refs = refs[:10 if is_flux3 else (1 if (is_krea2 or is_zimage) else 4)]
+    use_filter = (batch > 1) or bool(strict) or bool((expected_text or "").strip()) or ((not is_flux3) and (not is_krea2) and (not is_zimage) and has_quoted_text)
 
-    # FLUX 3 Image Klein & Krea 2 Turbo: single-pass LLM Director + prompt upsampler unless --raw
-    do_upsample = ((is_flux3 or is_krea2) if upsample is None else bool(upsample))
+    # FLUX 3 Image Klein, Krea 2 Turbo & Z-Image Turbo: single-pass LLM Director + prompt upsampler unless --raw
+    do_upsample = ((is_flux3 or is_krea2 or is_zimage) if upsample is None else bool(upsample))
     effective_prompt = str(prompt)
     upsampled_prompt = None
     upsample_secs = 0.0
@@ -2990,7 +2995,7 @@ def flux_generate(
             flux_job_update(job_id, stage="upsampling", label="LLM Director optimizing prompt & settings…", pct=4)
         up_txt, up_s, up_mid, tw = upsample_flux3_prompt(
             prompt, width=w, height=h, refs=refs or None,
-            user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None or is_krea2),
+            user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None or is_krea2 or is_zimage),
             fast=(fast_mode if is_flux3 else None), chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
             research_brief=research_brief,
         )
@@ -3027,6 +3032,8 @@ def flux_generate(
         dn_parts.append(f"Fast Draft {st}st")
     elif is_krea2:
         dn_parts.append(f"Krea 2 · {st} steps")
+    elif is_zimage:
+        dn_parts.append(f"Z-Image Turbo · {st} steps")
     elif director_tweaks.get("steps"):
         dn_parts.append(f"{st} steps")
     if is_flux3 and abs(eff_alpha - 16.0) >= 0.25:
@@ -3111,6 +3118,47 @@ def flux_generate(
                     "seed": sd, "steps": st, "cfg": c, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0,
                 }}
                 wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+        elif is_zimage:
+            # Official Comfy-Org Z-Image Turbo graph (6B S3-DiT BF16, Qwen3-4B lumina2, ae.safetensors, AuraFlow shift=3.0, res_multistep/simple)
+            lora_dir = COMFY_DIR / "models" / "loras"
+            applied_loras = []
+            first_ref_load = None
+            wf = {
+                "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
+                "1s": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 3.0}},
+                "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": info["clip"], "type": "lumina2", "device": "default"}},
+                "3": {"class_type": "VAELoader", "inputs": {"vae_name": info["vae"]}},
+                "4": {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}},
+                "5": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}},
+            }
+            model_ref = ["1s", 0]
+            if (lora or "").strip():
+                for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
+                    parts = raw_l.rsplit(":", 1)
+                    lname = parts[0].strip()
+                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
+                        lname += ".safetensors"
+                    if (lora_dir / lname).is_file():
+                        lnode = f"lora_{lidx}"
+                        wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstrength}}
+                        model_ref = [lnode, 0]
+                        applied_loras.append(f"{lname}:{lstrength}")
+            if refs:
+                ref_name = _upload(refs[0], f"lmr_zimg_ref_{stamp}{Path(refs[0]).suffix or '.png'}")
+                first_ref_load = "ref_load_0"
+                wf["ref_load_0"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+                wf["ref_scale"] = {"class_type": "ImageScale", "inputs": {"image": ["ref_load_0", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
+                wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["ref_scale", 0], "vae": ["3", 0]}}
+                z_denoise = 0.72
+            else:
+                wf["6"] = {"class_type": "EmptySD3LatentImage", "inputs": {"width": w, "height": h, "batch_size": batch}}
+                z_denoise = 1.0
+            wf["11"] = {"class_type": "KSampler", "inputs": {
+                "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
+                "seed": sd, "steps": st, "cfg": c, "sampler_name": "res_multistep", "scheduler": "simple", "denoise": z_denoise,
+            }}
+            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
         elif is_flux3:
             # Official BFL FLUX 3 Image Klein ComfyUI graph (shift=log(alpha), euler/simple)
             flux3_shift = round(math.log(max(2.0, eff_alpha)), 5)

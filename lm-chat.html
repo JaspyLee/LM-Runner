@@ -3269,7 +3269,7 @@ async function regenerate() {
     const baseOpts = (lastAssistant && lastAssistant.fluxOpts)
       ? Object.assign({}, lastAssistant.fluxOpts)
       : parseImagineCommand(arg);
-    const hasExplicitFam = /(?:^|\s)--(?:auto|flux2|flux3|krea2?|5070ti|remote|illustrious|sdxl)\b/i.test(uText || baseOpts.raw || '');
+    const hasExplicitFam = /(?:^|\s)--(?:auto|flux2|flux3|krea2?|z-?image|5070ti|remote|illustrious|sdxl)\b/i.test(uText || baseOpts.raw || '');
     const effFam = hasExplicitFam ? baseOpts.model_family : (cmNow.family || baseOpts.model_family || 'auto');
     const famChanged = effFam !== baseOpts.model_family;
     const hadError = !!(lastAssistant && lastAssistant.error);
@@ -4711,7 +4711,7 @@ function syncModeStrip() {
     stages.push({ txt: theme.icon + ' ' + theme.short + ' L' + lv, click: () => $('resistBtn').click() });
   }
   if (c.imagineMode) {
-    const eng = c.family === 'remote_sdxl' ? '5070 Ti' : (c.family === 'krea2' ? 'Krea 2' : (c.family === 'flux3' ? 'FLUX 3' : (c.family === 'flux2' ? 'FLUX.2' : 'Auto GPU')));
+    const eng = c.family === 'remote_sdxl' ? '5070 Ti' : (c.family === 'krea2' ? 'Krea 2' : (c.family === 'zimage' ? 'Z-Image' : (c.family === 'flux3' ? 'FLUX 3' : (c.family === 'flux2' ? 'FLUX.2' : 'Auto GPU'))));
     stages.push({ txt: '🎨 Direct Imagine · ' + eng, click: () => $('comfyBtn').click() });
   } else if (cfg.agent) {
     stages.push({ txt: '🤖 Agent' + (cfg.safeAutoCode !== false ? ' · Safe Auto' : ''), click: () => $('agent').click() });
@@ -4738,6 +4738,7 @@ function syncComfyBtn() {
     : (c.family === 'auto' ? ('🤖 Auto GPU' + (qCnt ? (' · ' + qCnt) : ''))
     : (c.family === 'remote_sdxl' ? ('🚀 5070 Ti' + (qCnt ? (' · ' + qCnt) : ''))
     : (c.family === 'krea2' ? '🎨 Krea 2'
+    : (c.family === 'zimage' ? '⚡ Z-Image'
     : (c.speed === 'turbo' ? '🎨 Turbo'
     : (c.speed === 'fast' ? '🎨 Fast'
     : (c.family === 'flux2' ? '🎨 FLUX.2' : '🎨 ComfyUI'))))));
@@ -4868,6 +4869,7 @@ function renderComfyMenu() {
   const rem = _comfyAssets.remote || { online: false, enabled: true, url: 'https://jaspers-pc.tail56c836.ts.net', checkpoints: [], loras: [] };
   const isRem = c.family === 'remote_sdxl';
   const kreaReady = (_comfyAssets.available || []).some(a => a.family === 'krea2');
+  const zimgReady = (_comfyAssets.available || []).some(a => a.family === 'zimage');
   const statTxt = _comfyAssets.comfy_up
     ? ('● Local' + (_comfyAssets.dedicated_gb != null ? (' · ' + _comfyAssets.dedicated_gb + ' GB') : '') + (_comfyAssets.running ? (' · ' + _comfyAssets.running + ' active') : ''))
     : ('○ Local Standby');
@@ -5122,6 +5124,7 @@ function renderComfyMenu() {
     '<div class="cm-row"><div class="cm-lbl"><span>Model Engine</span><span>Active defaults</span></div><div class="cm-pills">' +
       pill('family', 'auto', '🤖 Auto (Director)') +
       pill('family', 'flux3', '✨ FLUX 3 Klein') +
+      pill('family', 'zimage', '⚡ Z-Image Turbo' + (zimgReady ? '' : ' (dl…)')) +
       pill('family', 'krea2', '🎨 Krea 2 Turbo' + (kreaReady ? '' : ' (dl…)')) +
       pill('family', 'flux2', '⚡ FLUX.2 9B') +
       pill('family', 'remote_sdxl', (rem.online ? '🟢 ' : '⚪ ') + '5070 Ti · Illustrious') +
@@ -5385,6 +5388,7 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--flux2\b/i.test(prompt)) { model_family = 'flux2'; prompt = prompt.replace(/(?:^|\s)--flux2\b/ig, ' '); }
   else if (/(?:^|\s)--flux3\b/i.test(prompt)) { model_family = 'flux3'; prompt = prompt.replace(/(?:^|\s)--flux3\b/ig, ' '); }
   else if (/(?:^|\s)--krea2?\b/i.test(prompt)) { model_family = 'krea2'; prompt = prompt.replace(/(?:^|\s)--krea2?\b/ig, ' '); }
+  else if (/(?:^|\s)--z-?image\b/i.test(prompt)) { model_family = 'zimage'; prompt = prompt.replace(/(?:^|\s)--z-?image\b/ig, ' '); }
   else if (/(?:^|\s)--(?:5070ti|remote|illustrious|sdxl)\b/i.test(prompt)) { model_family = 'remote_sdxl'; prompt = prompt.replace(/(?:^|\s)--(?:5070ti|remote|illustrious|sdxl)\b/ig, ' '); }
   const ckM = /(?:^|\s)--(?:ckpt|checkpoint)=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (ckM) { checkpoint = (ckM[1] || ckM[2] || ckM[3] || '').trim(); if (!model_family || model_family === 'flux3') model_family = 'remote_sdxl'; prompt = prompt.replace(ckM[0], ' '); }
   const vaeM = /(?:^|\s)--vae=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (vaeM) { vae = (vaeM[1] || vaeM[2] || vaeM[3] || '').trim(); prompt = prompt.replace(vaeM[0], ' '); }
@@ -5789,13 +5793,13 @@ function rerollImage(g, m, mode = 'full') {
 
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null, attachToMsg = null, targetChatOverride = null, researchBrief = '' } = {}) {
   const { prompt, negative_prompt = '', width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', controlnet = '', upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false, locked_layout = null } = opts;
-  const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'remote_sdxl' ? 1 : 10));
+  const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'zimage' || model_family === 'remote_sdxl' ? 1 : 10));
   const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
   const chatContext = buildFluxChatContext();
   for (const u of refs) pendingImgMeta.delete(u);
   const rawText = raw || ('/imagine ' + prompt);
   const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, checkpoint, vae, adetailer, controlnet, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
-  const labelModel = (model_family === 'auto' ? 'Auto Director' : (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein')))) + (model_family !== 'auto' && model_family !== 'krea2' && model_family !== 'remote_sdxl' ? (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : '')) : '');
+  const labelModel = (model_family === 'auto' ? 'Auto Director' : (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'zimage' ? 'Z-Image Turbo' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein'))))) + (model_family !== 'auto' && model_family !== 'krea2' && model_family !== 'zimage' && model_family !== 'remote_sdxl' ? (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : '')) : '');
   const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   _localFluxJobs.add(jobId);
   const targetChat = targetChatOverride || cur;
@@ -5807,7 +5811,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     label: researchBrief
       ? 'Handing visual brief to ComfyUI Director…'
       : ((model_family === 'remote_sdxl' && upsample !== false) ? 'LLM Director picking 5070 Ti checkpoint & LoRAs…' : ((model_family !== 'flux2' && upsample !== false) ? 'LLM Director optimizing prompt & settings…' : ('Starting ' + labelModel + '…'))),
-    step: 0, max_steps: steps || (model_family === 'remote_sdxl' ? 28 : (model_family === 'krea2' ? 8 : (fast === 'turbo' ? 4 : (fast === 'fast' ? 6 : (model_family === 'flux2' ? 4 : 16))))), pct: 0,
+    step: 0, max_steps: steps || (model_family === 'remote_sdxl' ? 28 : (model_family === 'zimage' ? 9 : (model_family === 'krea2' ? 8 : (fast === 'turbo' ? 4 : (fast === 'fast' ? 6 : (model_family === 'flux2' ? 4 : 16)))))), pct: 0,
     elapsed_s: 0, eta_s: null, has_preview: false, preview_seq: 0, _loadedSeq: 0,
     upsampled_prompt: null, director_note: null,
   };
@@ -5821,7 +5825,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     am = {
       role: 'assistant',
       text: '> ' + prompt,
-      modelName: (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2' : 'FLUX 3') + (fast ? (' · ' + (fast === 'turbo' ? 'Turbo' : 'Fast')) : ''))) + ' · ComfyUI',
+      modelName: (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'zimage' ? 'Z-Image Turbo' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2' : 'FLUX 3') + (fast ? (' · ' + (fast === 'turbo' ? 'Turbo' : 'Fast')) : '')))) + ' · ComfyUI',
       fluxOpts: savedOpts,
       savedAt: Date.now(),
       _fluxLive: liveObj,
@@ -9787,14 +9791,15 @@ function docImgHardwareState() {
   const remHasDetailer = remOnline && (rem.has_facedetailer !== false) && (remDets.length > 0 || !!rem.has_facedetailer);
   const avail = Array.isArray(_comfyAssets.available) ? _comfyAssets.available : [];
   const kreaReady = avail.some(a => a.family === 'krea2');
+  const zimgReady = avail.some(a => a.family === 'zimage');
   const localUp = !!_comfyAssets.comfy_up;
   const localMem = _comfyAssets.dedicated_gb != null ? `${_comfyAssets.dedicated_gb} GB` : '';
-  const localEngines = ['FLUX 3 Klein', ...(kreaReady ? ['Krea 2'] : [])];
+  const localEngines = ['FLUX 3 Klein', ...(zimgReady ? ['Z-Image Turbo'] : []), ...(kreaReady ? ['Krea 2'] : [])];
   const fam = c.family || 'auto';
-  const pinnedLocal = fam === 'flux3' || fam === 'krea2' || fam === 'flux2';
+  const pinnedLocal = fam === 'flux3' || fam === 'zimage' || fam === 'krea2' || fam === 'flux2';
   const usingRemote = remOnline && !pinnedLocal;
-  const targetFamily = usingRemote ? 'remote_sdxl' : (fam === 'krea2' && kreaReady ? 'krea2' : (fam === 'flux2' ? 'flux2' : 'flux3'));
-  const targetLabel = targetFamily === 'remote_sdxl' ? '5070 Ti' : (targetFamily === 'krea2' ? 'Local Krea 2' : (targetFamily === 'flux2' ? 'Local FLUX.2' : 'Local FLUX 3'));
+  const targetFamily = usingRemote ? 'remote_sdxl' : (fam === 'zimage' && zimgReady ? 'zimage' : (fam === 'krea2' && kreaReady ? 'krea2' : (fam === 'flux2' ? 'flux2' : 'flux3')));
+  const targetLabel = targetFamily === 'remote_sdxl' ? '5070 Ti' : (targetFamily === 'zimage' ? 'Local Z-Image' : (targetFamily === 'krea2' ? 'Local Krea 2' : (targetFamily === 'flux2' ? 'Local FLUX.2' : 'Local FLUX 3')));
   let pillCls = 'is-local', dotCls = 'local', pillText = 'Local GPU';
   if (!remProbed) {
     pillCls = 'is-local'; dotCls = 'off'; pillText = 'Probing…';
@@ -9805,7 +9810,7 @@ function docImgHardwareState() {
   } else {
     pillCls = 'is-local'; dotCls = 'local'; pillText = targetLabel;
   }
-  return { c, rem, remProbed, remOnline, remGpu, remVram, remDets, remHasDetailer, kreaReady, localUp, localMem, localEngines, fam, pinnedLocal, usingRemote, targetFamily, targetLabel, pillCls, dotCls, pillText };
+  return { c, rem, remProbed, remOnline, remGpu, remVram, remDets, remHasDetailer, kreaReady, zimgReady, localUp, localMem, localEngines, fam, pinnedLocal, usingRemote, targetFamily, targetLabel, pillCls, dotCls, pillText };
 }
 function syncDocImgHardwarePills() {
   const hw = docImgHardwareState();
@@ -9902,6 +9907,14 @@ function renderDocImgHwDrop(drop) {
     on: hw.fam === 'flux3',
     run: () => setFam('flux3'),
   }));
+  if (hw.zimgReady) {
+    drop.append(_mkDropBtn({
+      label: (hw.fam === 'zimage' ? '✓ ' : '') + '⚡ Local Z-Image Turbo',
+      sub: 'fast · 6B BF16',
+      on: hw.fam === 'zimage',
+      run: () => setFam('zimage'),
+    }));
+  }
   if (hw.kreaReady) {
     drop.append(_mkDropBtn({
       label: (hw.fam === 'krea2' ? '✓ ' : '') + '🎨 Local Krea 2 Turbo',
@@ -10006,6 +10019,14 @@ function renderDocImgCreateDrop(drop) {
     on: hw.targetFamily === 'flux3',
     run: () => iterateDocImage(it, 'flux3'),
   }));
+  if (hw.zimgReady) {
+    drop.append(_mkDropBtn({
+      label: '⚡ Fast Iterate (Z-Image)',
+      sub: hw.targetFamily === 'zimage' ? 'active · local' : '6B · fast',
+      on: hw.targetFamily === 'zimage',
+      run: () => iterateDocImage(it, 'zimage'),
+    }));
+  }
   if (hw.kreaReady) {
     drop.append(_mkDropBtn({
       label: '🎨 Style Iterate (Krea 2)',
@@ -10296,7 +10317,7 @@ async function iterateDocImage(it, targetFamily = null) {
   if (!it || ctrl) return;
   const hw = docImgHardwareState();
   const fam = targetFamily || hw.targetFamily;
-  const engLbl = fam === 'remote_sdxl' ? 'RTX 5070 Ti' : (fam === 'krea2' ? 'Local Krea 2' : (fam === 'flux2' ? 'Local FLUX.2' : 'Local FLUX 3'));
+  const engLbl = fam === 'remote_sdxl' ? 'RTX 5070 Ti' : (fam === 'zimage' ? 'Local Z-Image Turbo' : (fam === 'krea2' ? 'Local Krea 2' : (fam === 'flux2' ? 'Local FLUX.2' : 'Local FLUX 3')));
   const tweak = prompt(`img2img iteration on ${engLbl} for ${it.name} (describe changes, lighting, or style):`, 'enhance details, refine lighting and composition');
   if (tweak === null) return;
   const cleanPrompt = tweak.trim() || 'refine and iterate on this image with enhanced details';

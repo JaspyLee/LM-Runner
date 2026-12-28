@@ -4,7 +4,7 @@
     blender_run(folder, script)                    a guarded Blender Python script on files in that folder
     view_image(path)                               attach a picture so a vision model can look at it
 ComfyUI is started on demand (and needs the GPU memory of one SDXL model, ~14 GB)."""
-import asyncio, subprocess, threading, time
+import asyncio, os, subprocess, threading, time
 from pathlib import Path
 
 import blender_tools
@@ -17,6 +17,44 @@ _comfy = None
 _comfy_lock = threading.Lock()
 
 
+def _compute_rocm_reserve_vram_gb():
+    """On Windows AMD Strix Halo (8060S), ROCm hipMemGetInfo ignores Vulkan allocations
+    (such as Gufo's loaded LLM) and reports ~127 GB free even when 88+ GB is in use.
+    Measure actual Windows Dedicated GPU Usage and return the --reserve-vram GB value
+    so ComfyUI DynamicVRAM streams cleanly within real free VRAM with zero OOMs."""
+    try:
+        import ctypes
+        class _MEMSTAT(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+        ms = _MEMSTAT(); ms.dwLength = ctypes.sizeof(ms)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+        sys_ram_gb = ms.ullTotalPhys / (1024 ** 3)
+        # 128 GB unified Strix Halo splits into sys_ram_gb + dedicated GPU pool (e.g. 32+96 or 64+64)
+        total_unified_gb = 128.0 if sys_ram_gb < 120.0 else sys_ram_gb
+        ded_pool_gb = max(16.0, total_unified_gb - sys_ram_gb)
+        out = subprocess.run(
+            ["typeperf", r"\GPU Adapter Memory(*)\Dedicated Usage", "-sc", "1"],
+            capture_output=True, text=True, timeout=6, creationflags=0x08000000,
+        ).stdout
+        rows = [l for l in out.splitlines() if l.startswith('"') and "/" in l[:12]]
+        vals = [float(v.strip('"')) for v in rows[-1].split(",")[1:] if v.strip('"').replace(".", "", 1).isdigit()] if rows else []
+        ded_used_gb = (max(vals) / (1024 ** 3)) if vals else 0.0
+        if ded_used_gb >= 8.0:
+            actual_free_gb = max(4.5, ded_pool_gb - ded_used_gb - 2.0)
+            # ROCm exposes ~127 GB total (dedicated + shared); reserve everything above actual_free_gb
+            rocm_visible_gb = max(ded_pool_gb, total_unified_gb - 1.0)
+            return round(max(4.0, rocm_visible_gb - actual_free_gb), 1)
+    except Exception:
+        pass
+    return None
+
+
 def _ensure_comfy():
     global _comfy
     with _comfy_lock:
@@ -24,12 +62,21 @@ def _ensure_comfy():
             return
         if _comfy is None or _comfy.poll() is not None:
             lm_paths.LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            env = os.environ.copy()
+            # Radeon 8060S (gfx1151 / RDNA 3.5) ROCm 7.2+: AOTriton Flash/Efficient attention
+            # is ~10x faster than math fallback (16 ms vs 163 ms per DiT attention pass).
+            env.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
+            cmd = [str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
+                   "--use-pytorch-cross-attention", "--bf16-unet",
+                   "--enable-dynamic-vram", "--fast-disk",
+                   "--disable-auto-launch", "--preview-method", "auto",
+                   "--listen", "127.0.0.1", "--port", "8188"]
+            res_gb = _compute_rocm_reserve_vram_gb()
+            if res_gb is not None:
+                cmd.extend(["--reserve-vram", str(res_gb)])
             with open(lm_paths.LOGS_DIR / "comfyui.log", "ab") as log:
-                _comfy = subprocess.Popen([str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
-                                           "--enable-dynamic-vram", "--disable-auto-launch",
-                                           "--preview-method", "auto",
-                                           "--listen", "127.0.0.1", "--port", "8188"], cwd=str(COMFY_PY.parent.parent),
-                                          stdout=log, stderr=log, creationflags=0x08000000)
+                _comfy = subprocess.Popen(cmd, cwd=str(COMFY_PY.parent.parent),
+                                          env=env, stdout=log, stderr=log, creationflags=0x08000000)
         for _ in range(120):
             if comfy_tools.up():
                 return

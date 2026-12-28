@@ -1680,8 +1680,9 @@ class Handler(BaseHTTPRequestHandler):
                 init_var = (
                     "Auto Director" if model_family in ("auto", "auto_best")
                     else ("5070 Ti · Illustrious" if model_family in ("remote", "remote_sdxl", "illustrious", "5070ti")
-                          else ("Krea 2 Turbo" if model_family == "krea2"
-                                else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein")))
+                          else ("Z-Image Turbo" if model_family == "zimage"
+                                else ("Krea 2 Turbo" if model_family == "krea2"
+                                      else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"))))
                 )
                 comfy_tools.flux_job_init(job_id, variant=init_var, width=w, height=h, prompt=prompt, chat_id=chat_id)
                 skip_local_wake = model_family in ("auto", "auto_best") or (

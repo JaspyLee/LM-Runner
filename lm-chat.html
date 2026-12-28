@@ -397,6 +397,13 @@ body.noside #side { margin-left: -260px; }
 #comfyMenu .mb-str input.mb-lauto, #comfyMenu input.cm-lauto { width: 14px !important; height: 14px !important; margin: 0 !important; padding: 0 !important; accent-color: var(--accent); cursor: pointer; flex: none; }
 #comfyMenu input.mb-lstr.is-auto, #comfyMenu input#cmLoraStr.is-auto { text-align: center; font-size: 14px !important; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); cursor: default; }
 #comfyMenu .mb-queued { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; margin-top: 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); font-size: 11px; }
+#comfyMenu .mb-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 11px; color: var(--muted); }
+#comfyMenu .mb-pg-btns { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+#comfyMenu .mb-pg-btn { min-width: 26px; height: 24px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+#comfyMenu .mb-pg-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+#comfyMenu .mb-pg-btn.on { background: var(--accent); border-color: var(--accent); color: #051018; font-weight: 700; }
+#comfyMenu .mb-pg-btn:disabled { opacity: .4; cursor: default; }
+#comfyMenu .mb-pg-ell { padding: 0 3px; color: var(--muted); user-select: none; }
 #comfyMenu .mb-qchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); color: var(--text); font-size: 11px; max-width: 210px; }
 #comfyMenu .mb-qchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #comfyMenu .mb-qchip button { border: none; background: transparent; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 11px; }
@@ -4774,6 +4781,8 @@ let _mbView = 'grid';         // 'grid' | 'list'
 let _mbFilter = '';
 let _mbOnlyChecked = false;
 let _mbLastScrollKey = '';
+const MB_PAGE_SIZE = 100;
+let _mbPage = 1;
 function smLookupAsset(cat, id) {
   const byKey = (_smModelsMeta && _smModelsMeta.categories && _smModelsMeta.categories[cat]) || {};
   let s = String(id || '').trim().replace(/\\/g, '/');
@@ -5045,8 +5054,38 @@ function renderComfyMenu() {
       if (flq && !it.name.toLowerCase().includes(flq) && !(it.folder || '').toLowerCase().includes(flq) && !it.id.toLowerCase().includes(flq)) return false;
       return true;
     });
-    const shown = filtered.slice(0, 120);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / MB_PAGE_SIZE));
+    _mbPage = Math.max(1, Math.min(totalPages, _mbPage || 1));
+    const startIdx = (_mbPage - 1) * MB_PAGE_SIZE;
+    const shown = filtered.slice(startIdx, startIdx + MB_PAGE_SIZE);
     const checkedInTab = curSub.items.filter(it => isItemChecked(curSub.k, it.id)).length;
+    let pagerHtml = '';
+    if (totalPages > 1) {
+      const pageNums = [];
+      if (totalPages <= 7) {
+        for (let p = 1; p <= totalPages; p++) pageNums.push(p);
+      } else {
+        pageNums.push(1);
+        if (_mbPage > 3) pageNums.push('...');
+        const pFrom = Math.max(2, _mbPage - 1);
+        const pTo = Math.min(totalPages - 1, _mbPage + 1);
+        for (let p = pFrom; p <= pTo; p++) pageNums.push(p);
+        if (_mbPage < totalPages - 2) pageNums.push('...');
+        pageNums.push(totalPages);
+      }
+      pagerHtml =
+        '<div class="mb-pager" id="mbPager">' +
+          '<span>Showing ' + (startIdx + 1) + '–' + Math.min(filtered.length, startIdx + shown.length) + ' of ' + filtered.length + '</span>' +
+          '<div class="mb-pg-btns">' +
+            '<button type="button" class="mb-pg-btn" data-mbpg="prev"' + (_mbPage <= 1 ? ' disabled' : '') + '>‹ Prev</button>' +
+            pageNums.map(p => p === '...'
+              ? '<span class="mb-pg-ell">…</span>'
+              : ('<button type="button" class="mb-pg-btn' + (p === _mbPage ? ' on' : '') + '" data-mbpg="' + p + '">' + p + '</button>')
+            ).join('') +
+            '<button type="button" class="mb-pg-btn" data-mbpg="next"' + (_mbPage >= totalPages ? ' disabled' : '') + '>Next ›</button>' +
+          '</div>' +
+        '</div>';
+    }
 
     m.innerHTML = headHtml +
       '<div class="mb-subtabs">' +
@@ -5101,8 +5140,8 @@ function renderComfyMenu() {
             '<button type="button" class="mb-info-btn" data-stop="1" data-mbinfo="' + esc(it.id) + '" data-mbname="' + esc(it.name) + '" title="' + (hasMeta ? 'Inspect model metadata & trigger words' : 'Inspect model info') + '">ⓘ</button>' +
           '</div>';
         }).join('') : '<div style="padding:18px;text-align:center;color:var(--muted)">No matching ' + curSub.k + (rem.online ? '.' : ' (5070 Ti offline).') + '</div>') +
-        (filtered.length > shown.length ? '<div style="grid-column:1/-1;text-align:center;font-size:11px;color:var(--muted);padding:6px">Showing ' + shown.length + ' of ' + filtered.length + ' — type above to narrow down</div>' : '') +
       '</div>' +
+      pagerHtml +
       queuedBarHtml +
       '<div class="cm-foot">' +
         '<button type="button" id="mbClearAll" title="Uncheck all queued models (return to Director Auto)">↺ Clear Checked</button>' +
@@ -5110,7 +5149,7 @@ function renderComfyMenu() {
         '<a href="' + esc(rem.url || comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
       '</div>';
 
-    const scrollKey = `${_mbSubTab}|${_mbFilter}|${_mbOnlyChecked ? 1 : 0}|${_mbView}`;
+    const scrollKey = `${_mbSubTab}|${_mbFilter}|${_mbOnlyChecked ? 1 : 0}|${_mbView}|${_mbPage}`;
     const newMbList = m.querySelector('#mbList');
     if (newMbList && prevMbList && scrollKey === _mbLastScrollKey) {
       newMbList.scrollTop = prevMbScroll;
@@ -5121,18 +5160,28 @@ function renderComfyMenu() {
 
     m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
     m.querySelectorAll('.cm-tab[data-cmtab]').forEach(b => { b.onclick = () => { _cmTab = b.dataset.cmtab; renderComfyMenu(); }; });
-    m.querySelectorAll('.mb-sub[data-mbsub]').forEach(b => { b.onclick = () => { _mbSubTab = b.dataset.mbsub; _mbFilter = ''; _mbOnlyChecked = false; renderComfyMenu(); }; });
+    m.querySelectorAll('.mb-sub[data-mbsub]').forEach(b => { b.onclick = () => { _mbSubTab = b.dataset.mbsub; _mbFilter = ''; _mbOnlyChecked = false; _mbPage = 1; renderComfyMenu(); }; });
     const srch = m.querySelector('#mbSearch');
     if (srch) {
       srch.oninput = (e) => {
         _mbFilter = e.target.value || '';
+        _mbPage = 1;
         const pos = srch.selectionStart;
         renderComfyMenu();
         const s2 = $('comfyMenu') && $('comfyMenu').querySelector('#mbSearch');
         if (s2) { s2.focus(); try { s2.setSelectionRange(pos, pos); } catch {} }
       };
     }
-    m.querySelector('#mbOnlyChk').onclick = () => { _mbOnlyChecked = !_mbOnlyChecked; renderComfyMenu(); };
+    m.querySelector('#mbOnlyChk').onclick = () => { _mbOnlyChecked = !_mbOnlyChecked; _mbPage = 1; renderComfyMenu(); };
+    m.querySelectorAll('.mb-pg-btn[data-mbpg]').forEach(b => {
+      b.onclick = () => {
+        const v = b.dataset.mbpg;
+        if (v === 'prev') _mbPage = Math.max(1, _mbPage - 1);
+        else if (v === 'next') _mbPage = Math.min(totalPages, _mbPage + 1);
+        else _mbPage = Math.max(1, Math.min(totalPages, +v || 1));
+        renderComfyMenu();
+      };
+    });
     m.querySelector('#mbViewGrid').onclick = () => { _mbView = 'grid'; renderComfyMenu(); };
     m.querySelector('#mbViewList').onclick = () => { _mbView = 'list'; renderComfyMenu(); };
     m.querySelector('#mbBackStudio').onclick = () => { _cmTab = 'studio'; renderComfyMenu(); };

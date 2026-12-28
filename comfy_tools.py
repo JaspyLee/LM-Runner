@@ -2958,9 +2958,20 @@ def flux_generate(
             flux_job_init(job_id, variant=info["variant"], width=w, height=h, prompt=prompt)
         v_tag = info["variant"] + ((" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else "")) if is_flux3 else "")
         flux_job_update(job_id, variant=v_tag, width=w, height=h, max_steps=st, stage="loading", label=f"Preparing {v_tag}…")
-    # Free cached ComfyUI weights when switching between FLUX 3 / Krea 2 / FLUX 2 to prevent VRAM OOM alongside loaded LLMs
+    # Free cached ComfyUI weights when switching between FLUX 3 / Krea 2 / Z-Image / FLUX 2.
+    # If Windows virtual commit headroom is tight (<14 GB), recycle local ComfyUI cleanly so
+    # comfy-aimdo releases all prior hostbuf commit pages before loading the new model family.
     if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != cur_fam:
         _comfy_free()
+        try:
+            import creative_tools
+            _, _, commit_free_gb = creative_tools._windows_mem_gb()
+            if commit_free_gb < 14.0:
+                if job_id:
+                    flux_job_update(job_id, stage="loading", label=f"Flushing prior model memory for {info['variant']}…", pct=3)
+                creative_tools._restart_comfy()
+        except Exception:
+            pass
     _LAST_FLUX_FAMILY = cur_fam
     c = float(cfg if cfg is not None else info["default_cfg"])
     has_quoted_text = bool((expected_text or "").strip()) or ('"' in str(prompt)) or ('\u201c' in str(prompt))
@@ -3285,11 +3296,17 @@ def flux_generate(
         try:
             imgs, secs = _run(wf, timeout=600, job_id=job_id)
         except RuntimeError as e:
-            if "out of memory" in str(e).lower() or "oom" in str(e).lower():
+            el = str(e).lower()
+            is_mem_err = any(k in el for k in ("out of memory", "oom", "hostbuf_file_reader", "alloc_cpu", "memoryerror", "paging file"))
+            if is_mem_err:
                 if job_id:
-                    flux_job_update(job_id, stage="loading", label="Freeing VRAM & retrying render…", step=0, pct=5)
+                    flux_job_update(job_id, stage="loading", label="Recycling ComfyUI memory & retrying render…", step=0, pct=5)
                 _comfy_free()
-                time.sleep(1.5)
+                try:
+                    import creative_tools
+                    creative_tools._restart_comfy()
+                except Exception:
+                    time.sleep(1.5)
                 imgs, secs = _run(wf, timeout=600, job_id=job_id)
             else:
                 if job_id:
@@ -3352,6 +3369,19 @@ def flux_generate(
         meta["secs"] = round(total_secs, 2)
     if job_id:
         flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    # Keep fast models (e.g. Z-Image Turbo) hot in RAM when commit headroom is healthy,
+    # but if a heavy model (e.g. Krea 2 under a fixed 90 GB pagefile) leaves <5 GB Windows
+    # commit free, unload/stop idle ComfyUI immediately so Windows never hits 0x800705AF.
+    try:
+        import creative_tools
+        _, _, post_commit_gb = creative_tools._windows_mem_gb()
+        if post_commit_gb < 5.0:
+            _comfy_free()
+            _, _, post_commit_gb = creative_tools._windows_mem_gb()
+            if post_commit_gb < 5.0:
+                creative_tools._stop_comfy()
+    except Exception:
+        pass
     return out, total_secs, meta
 
 

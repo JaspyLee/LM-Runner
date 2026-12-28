@@ -17,27 +17,34 @@ _comfy = None
 _comfy_lock = threading.Lock()
 
 
+def _windows_mem_gb():
+    """Return (sys_ram_gb, phys_free_gb, commit_free_gb) via GlobalMemoryStatusEx (0 ms, no subprocess)."""
+    import ctypes
+    class _MEMSTAT(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+    ms = _MEMSTAT(); ms.dwLength = ctypes.sizeof(ms)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+    return (
+        ms.ullTotalPhys / (1024 ** 3),
+        ms.ullAvailPhys / (1024 ** 3),
+        ms.ullAvailPageFile / (1024 ** 3),
+    )
+
+
 def _compute_rocm_reserve_vram_gb():
     """On Windows AMD Strix Halo (8060S), ROCm hipMemGetInfo ignores Vulkan allocations
     (such as Gufo's loaded LLM) and reports ~127 GB free even when 87+ GB is in use.
     Measure actual Windows Dedicated GPU Usage, Free Physical RAM, and Free Commit so
-    ComfyUI packs unified LPDDR5X (both free dedicated GPU + free system RAM, keeping
-    >=4 GB free for Windows core and >=1.8 GB commit headroom) with zero OOMs."""
+    ComfyUI packs unified LPDDR5X safely while ALWAYS preserving >=5.5 GB Windows commit
+    headroom (preventing 0x800705AF / hostbuf_file_reader_read OOMs)."""
     try:
-        import ctypes
-        class _MEMSTAT(ctypes.Structure):
-            _fields_ = [
-                ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-            ]
-        ms = _MEMSTAT(); ms.dwLength = ctypes.sizeof(ms)
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
-        sys_ram_gb = ms.ullTotalPhys / (1024 ** 3)
-        phys_free_gb = ms.ullAvailPhys / (1024 ** 3)
-        commit_free_gb = ms.ullAvailPageFile / (1024 ** 3)
+        sys_ram_gb, phys_free_gb, commit_free_gb = _windows_mem_gb()
         # 128 GB unified Strix Halo splits into sys_ram_gb + dedicated GPU pool (e.g. 32+96 or 64+64)
         total_unified_gb = 128.0 if sys_ram_gb < 120.0 else sys_ram_gb
         ded_pool_gb = max(16.0, total_unified_gb - sys_ram_gb)
@@ -48,20 +55,58 @@ def _compute_rocm_reserve_vram_gb():
         rows = [l for l in out.splitlines() if l.startswith('"') and "/" in l[:12]]
         vals = [float(v.strip('"')) for v in rows[-1].split(",")[1:] if v.strip('"').replace(".", "", 1).isdigit()] if rows else []
         ded_used_gb = (max(vals) / (1024 ** 3)) if vals else 0.0
-        if ded_used_gb >= 8.0:
-            # Pack BOTH remaining dedicated GPU memory AND free physical system RAM
-            # (same 256 GB/s LPDDR5X silicon), keeping >=4 GB physical RAM for Windows core
-            # and staying safely inside Windows virtual commit headroom.
+        if ded_used_gb >= 8.0 or commit_free_gb < 24.0:
+            # Keep >=5 GB free physical RAM and >=5.5 GB free Windows commit so OS & aimdo hostbuf never starve
             ded_free_gb = max(0.0, ded_pool_gb - ded_used_gb - 1.5)
-            ram_packable_gb = max(0.0, phys_free_gb - 4.0)
+            ram_packable_gb = max(0.0, phys_free_gb - 5.0)
             phys_budget_gb = ded_free_gb + ram_packable_gb
-            commit_budget_gb = max(4.5, commit_free_gb - 2.0)
-            active_budget_gb = max(4.5, min(phys_budget_gb, commit_budget_gb))
+            commit_budget_gb = max(4.0, commit_free_gb - 5.5)
+            active_budget_gb = max(4.0, min(phys_budget_gb, commit_budget_gb))
             rocm_visible_gb = max(ded_pool_gb, total_unified_gb - 1.0)
             return round(max(4.0, rocm_visible_gb - active_budget_gb), 1)
     except Exception:
         pass
     return None
+
+
+def _stop_comfy():
+    """Terminate local ComfyUI on :8188 so Windows immediately reclaims all comfy-aimdo + ROCm commit pages."""
+    global _comfy
+    with _comfy_lock:
+        if _comfy is not None and _comfy.poll() is None:
+            try:
+                _comfy.terminate()
+                _comfy.wait(timeout=5)
+            except Exception:
+                try:
+                    _comfy.kill()
+                except Exception:
+                    pass
+            _comfy = None
+        # Also stop any ComfyUI python.exe still listening on :8188 spawned by a prior bridge session
+        if comfy_tools.up():
+            try:
+                out = subprocess.run(
+                    ["netstat", "-ano", "-p", "TCP"],
+                    capture_output=True, text=True, timeout=5, creationflags=0x08000000,
+                ).stdout
+                pids = set()
+                for ln in out.splitlines():
+                    if "127.0.0.1:8188" in ln and "LISTENING" in ln:
+                        parts = ln.split()
+                        if parts and parts[-1].isdigit():
+                            pids.add(int(parts[-1]))
+                for pid in pids:
+                    subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=5, creationflags=0x08000000)
+                time.sleep(1.0)
+            except Exception:
+                pass
+
+
+def _restart_comfy():
+    """Cleanly recycle local ComfyUI to flush stale comfy-aimdo host buffers and recalculate --reserve-vram."""
+    _stop_comfy()
+    _ensure_comfy()
 
 
 def _ensure_comfy():
@@ -76,7 +121,7 @@ def _ensure_comfy():
             # is ~10x faster than math fallback (16 ms vs 163 ms per DiT attention pass).
             env.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
             cmd = [str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
-                   "--use-pytorch-cross-attention", "--bf16-unet",
+                   "--use-pytorch-cross-attention", "--bf16-unet", "--fp32-vae",
                    "--enable-dynamic-vram", "--fast-disk",
                    "--disable-auto-launch", "--preview-method", "auto",
                    "--listen", "127.0.0.1", "--port", "8188"]

@@ -16,7 +16,14 @@ Add-Type -AssemblyName System.Web.Extensions
 
 # Only one tray instance at a time.
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Local\GufoTrayIcon', [ref]$createdNew)
+$mutex = $null
+for ($attempt = 0; $attempt -lt 15; $attempt++) {
+    $mutex = New-Object System.Threading.Mutex($true, 'Local\GufoTrayIcon', [ref]$createdNew)
+    if ($createdNew) { break }
+    try { $mutex.Dispose() } catch { }
+    $mutex = $null
+    Start-Sleep -Milliseconds 150
+}
 if (-not $createdNew) {
     [System.Windows.Forms.MessageBox]::Show('LM-Runner is already running - look for the G icon near the clock.', 'LM-Runner') | Out-Null
     exit
@@ -562,6 +569,7 @@ $miAwakeAc.add_Click({
 [void]$miTools.DropDownItems.Add($miAwakeAc)
 [void]$menu.Items.Add('-')
 $miRestartBridge = $menu.Items.Add('Restart Search Bridge (:8089)')
+$miRestartTray = $menu.Items.Add('Restart Tray + Bridge (keeps LLM)')
 $miExit    = $menu.Items.Add('Exit LM-Runner')
 $tray.ContextMenuStrip = $menu
 
@@ -581,6 +589,29 @@ function Restart-Bridge {
     $tray.ShowBalloonTip(3000, 'LM-Runner', 'Search Bridge (:8089) restarted without touching the loaded LLM.', 'Info')
 }
 $miRestartBridge.add_Click({ Restart-Bridge })
+
+function Restart-Tray([bool]$alsoRestartBridge = $true) {
+    $timer.Stop()
+    if ($alsoRestartBridge) {
+        if ($script:bridge -and -not $script:bridge.HasExited) { try { $script:bridge.Kill() } catch { } }
+        try {
+            $pids8089 = netstat -ano -p TCP | Select-String '127\.0\.0\.1:8089.*LISTENING' | ForEach-Object { ($_ -split '\s+')[-1] } | Select-Object -Unique
+            foreach ($p in $pids8089) {
+                if ($p -match '^\d+$') { & "$env:SystemRoot\System32\taskkill.exe" /PID $p /T /F | Out-Null }
+            }
+        } catch { }
+        Start-Sleep -Milliseconds 250
+    }
+    $tray.Visible = $false
+    $tray.Dispose()
+    try { $mutex.ReleaseMutex() } catch { }
+    try { $mutex.Dispose() } catch { }
+    $relaunchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$root\qwen-tray.ps1`"", '-Port', $Port)
+    if ($StateFile) { $relaunchArgs += @('-StateFile', "`"$StateFile`"") }
+    Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList $relaunchArgs -WindowStyle Hidden | Out-Null
+    [System.Windows.Forms.Application]::Exit()
+}
+$miRestartTray.add_Click({ Restart-Tray $true })
 
 $miAgent.add_Click({ Open-Agent $false })
 $tray.add_DoubleClick({ Start-Process "$root\lm-chat.html" })
@@ -634,6 +665,8 @@ $timer.add_Tick({
         $want = ("" + (Get-Content $ctl -TotalCount 1 -ErrorAction SilentlyContinue)).Trim()
         Remove-Item $ctl -Force -ErrorAction SilentlyContinue
         if ($want -eq 'restart-bridge') { Restart-Bridge; return }
+        if ($want -eq 'restart-tray') { Restart-Tray $true; return }
+        if ($want -eq 'restart-tray-only') { Restart-Tray $false; return }
         if ($want -eq 'pair') { Start-Pair; return }
         if ($want -match '^halobox\|') {
             # LM Chat asked for a halo-box model: halobox|<file>|<mode>
@@ -832,9 +865,9 @@ if ($adoptedGufo) {
     }
 } elseif ($script:runner -eq 'pair') { Start-Pair }
 elseif ($script:runner -eq 'halobox') { Start-Halobox $script:hbModel $script:hbMode }
-elseif ($script:runner -eq 'lemonade') { if ($script:lmModel) { Start-LemonadeLoad $script:lmModel } }
+elseif ($script:runner -eq 'lemonade') { if ($script:lmModel -and (Get-LemonadeLoaded) -ne $script:lmModel) { Start-LemonadeLoad $script:lmModel } }
 elseif (Test-FitsVram (Get-GufoEstGb $script:model)) { Start-Server }
 else { Set-Tray 'stopped' (New-TrayIcon 'G' $amber) 'LM-Runner: 64 GB VRAM mode' '64 GB mode: selected Gufo model needs 96 GB (pick Qwen4 or another runner)' }
 $timer.Start()
 [System.Windows.Forms.Application]::Run()
-$mutex.ReleaseMutex()
+try { $mutex.ReleaseMutex() } catch { }

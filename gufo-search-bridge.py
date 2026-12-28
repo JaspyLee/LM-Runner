@@ -1767,7 +1767,9 @@ class Handler(BaseHTTPRequestHandler):
                 res = comfy_tools.sync_remote_sm_images(
                     force=bool(req.get("force")),
                     mirror_deletions=(req.get("mirror_deletions", True) is not False),
+                    push_local=(req.get("push_local", True) is not False),
                     max_download=int(req.get("max_download") or 80),
+                    max_upload=int(req.get("max_upload") or 40),
                 )
                 return self._send(200 if res.get("ok") else 502, res)
             except Exception as e:

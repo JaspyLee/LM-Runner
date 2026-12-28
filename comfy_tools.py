@@ -282,8 +282,10 @@ def _sm_norm_model_keys(cat, model_id):
 
 
 def remote_sm_models_index(force=False):
-    """Crawl Stability Matrix /sm-models/ on the remote 5070 Ti peer and map every model to its
-    preview thumbnail path and metadata sidecar files (.cm-info.json, .civitai.info, .json)."""
+    """Index Stability Matrix /sm-models/ on the remote 5070 Ti peer and map every model to its
+    preview thumbnail path and metadata sidecar files (.cm-info.json, .civitai.info, .json).
+    Uses the fast single-request GET /sm-api/models/manifest endpoint when available, falling back
+    to HTML directory crawling on older peers."""
     import urllib.parse
     from concurrent.futures import ThreadPoolExecutor
 
@@ -297,56 +299,89 @@ def remote_sm_models_index(force=False):
         if (not force) and _SM_MODELS_CACHE["data"] is not None and _SM_MODELS_CACHE["url"] == url and (now - _SM_MODELS_CACHE["ts"]) < 600:
             return _SM_MODELS_CACHE["data"]
 
-    categories = {}
-    def _scan_cat(cat, roots):
-        by_key = {}
-        for rt in roots:
-            root_norm = rt.rstrip("/") + "/"
-            for href, label in _sm_walk_files(url, rt, max_depth=4, timeout=8.0):
-                dec = urllib.parse.unquote(href)
-                if not dec.lower().startswith(root_norm.lower()):
-                    continue
-                rel = dec[len(root_norm):].lstrip("/")
-                parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
-                fname = rel.rsplit("/", 1)[-1]
-                low = fname.lower()
-                is_img = any(low.endswith(e) for e in _SM_IMG_EXTS)
-                is_meta = any(low.endswith(e) for e in _SM_META_EXTS)
-                if not (is_img or is_meta):
-                    continue
-                stem = _sm_stem_from_filename(fname)
-                k_full = (f"{parent}/{stem}" if parent else stem).lower()
-                k_stem = stem.lower()
-                for k in (k_full, k_stem):
-                    rec = by_key.setdefault(k, {"preview": "", "meta": []})
-                    if is_img:
-                        # Prefer .preview.* over generic .png/.jpg
-                        if (not rec["preview"]) or (".preview." in low and ".preview." not in rec["preview"].lower()):
-                            rec["preview"] = href
-                    if is_meta and href not in rec["meta"]:
-                        rec["meta"].append(href)
-        # Sort meta sidecars by richness: .cm-info.json -> .civitai.info -> .json
-        def _m_rank(p):
-            pl = p.lower()
-            if pl.endswith(".cm-info.json"):
-                return 0
-            if pl.endswith(".civitai.info"):
-                return 1
-            return 2
-        for rec in by_key.values():
-            rec["meta"].sort(key=_m_rank)
-        return cat, by_key
+    def _m_rank(p):
+        pl = p.lower()
+        if pl.endswith(".cm-info.json"):
+            return 0
+        if pl.endswith(".civitai.info"):
+            return 1
+        return 2
 
-    with ThreadPoolExecutor(max_workers=5) as ex:
-        futs = [ex.submit(_scan_cat, cat, roots) for cat, roots in _SM_CAT_ROOTS.items()]
-        for fut in futs:
-            try:
-                cat, by_key = fut.result()
-                categories[cat] = by_key
-            except Exception:
-                pass
+    def _add_entry(by_key, rel, href):
+        parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+        fname = rel.rsplit("/", 1)[-1]
+        low = fname.lower()
+        is_img = any(low.endswith(e) for e in _SM_IMG_EXTS)
+        is_meta = any(low.endswith(e) for e in _SM_META_EXTS)
+        if not (is_img or is_meta):
+            return
+        stem = _sm_stem_from_filename(fname)
+        k_full = (f"{parent}/{stem}" if parent else stem).lower()
+        k_stem = stem.lower()
+        for k in (k_full, k_stem):
+            rec = by_key.setdefault(k, {"preview": "", "meta": []})
+            if is_img:
+                if (not rec["preview"]) or (".preview." in low and ".preview." not in rec["preview"].lower()):
+                    rec["preview"] = href
+            if is_meta and href not in rec["meta"]:
+                rec["meta"].append(href)
 
-    out = {"ok": True, "url": url, "categories": categories}
+    categories = {cat: {} for cat in _SM_CAT_ROOTS}
+    used_manifest = False
+    try:
+        m_url = url + "/sm-api/models/manifest?ext=.json,.info,.png,.jpg,.jpeg,.webp"
+        req = urllib.request.Request(m_url, headers={"User-Agent": "LM-Runner/1.0"})
+        with urllib.request.urlopen(req, timeout=12.0) as r:
+            mdata = json.loads(r.read().decode("utf-8", errors="replace"))
+        if isinstance(mdata, dict) and isinstance(mdata.get("files"), list):
+            prefix_map = []
+            for cat, roots in _SM_CAT_ROOTS.items():
+                for rt in roots:
+                    p = rt.removeprefix("/sm-models/").strip("/") + "/"
+                    prefix_map.append((p.lower(), len(p), cat))
+            for item in mdata["files"]:
+                rel_all = str(item.get("path") or "").replace("\\", "/").lstrip("/")
+                if not rel_all or ".." in rel_all:
+                    continue
+                low_all = rel_all.lower()
+                for pref_low, pref_len, cat in prefix_map:
+                    if low_all.startswith(pref_low):
+                        sub_rel = rel_all[pref_len:].lstrip("/")
+                        href = "/sm-models/" + urllib.parse.quote(rel_all, safe="/")
+                        _add_entry(categories[cat], sub_rel, href)
+                        break
+            for by_key in categories.values():
+                for rec in by_key.values():
+                    rec["meta"].sort(key=_m_rank)
+            used_manifest = True
+    except Exception:
+        used_manifest = False
+
+    if not used_manifest:
+        def _scan_cat(cat, roots):
+            by_key = {}
+            for rt in roots:
+                root_norm = rt.rstrip("/") + "/"
+                for href, label in _sm_walk_files(url, rt, max_depth=4, timeout=8.0):
+                    dec = urllib.parse.unquote(href)
+                    if not dec.lower().startswith(root_norm.lower()):
+                        continue
+                    rel = dec[len(root_norm):].lstrip("/")
+                    _add_entry(by_key, rel, href)
+            for rec in by_key.values():
+                rec["meta"].sort(key=_m_rank)
+            return cat, by_key
+
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            futs = [ex.submit(_scan_cat, cat, roots) for cat, roots in _SM_CAT_ROOTS.items()]
+            for fut in futs:
+                try:
+                    cat, by_key = fut.result()
+                    categories[cat] = by_key
+                except Exception:
+                    pass
+
+    out = {"ok": True, "url": url, "manifest": used_manifest, "categories": categories}
     with _SM_MODELS_LOCK:
         _SM_MODELS_CACHE.update({"ts": now, "url": url, "data": out})
     return out
@@ -525,61 +560,188 @@ def _save_sm_sync_state(st):
         pass
 
 
-def notify_remote_sm_delete(local_rels):
-    """When synced 5070 Ti images are deleted from the local Documents/LM-Runner/Images folder:
-    1) Record them in sm_sync_state.json so future pull-syncs won't re-download them.
-    2) Propagate deletion to the 5070 Ti via POST /lm-sync/delete if the companion ComfyUI sync node is installed."""
+def _sm_prune_empty_local_dirs(path_obj, stop_root):
+    """Remove empty parent directories up to (not including) stop_root."""
+    try:
+        root = Path(stop_root).resolve()
+        cur = Path(path_obj).resolve().parent
+        while cur != root and root in cur.parents:
+            if any(cur.iterdir()):
+                break
+            cur.rmdir()
+            cur = cur.parent
+    except Exception:
+        pass
+
+
+def _sm_fetch_images_manifest(base_url, timeout=10.0):
+    """Fetch remote /sm-images/ listing via fast JSON manifest (/sm-api/images/manifest),
+    falling back to HTML autoindex walking if unavailable.
+    Returns (remote_imgs_dict, writable_bool) where remote_imgs_dict maps
+    href -> {'rel': str, 'size': int|None, 'mtime': float|None}."""
     import urllib.parse
+    img_exts = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    try:
+        m_url = base_url.rstrip("/") + "/sm-api/images/manifest?ext=.png,.jpg,.jpeg,.webp,.gif"
+        req = urllib.request.Request(m_url, headers={"User-Agent": "LM-Runner/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8", errors="replace"))
+        if isinstance(d, dict) and isinstance(d.get("files"), list):
+            out = {}
+            for item in d["files"]:
+                rel = str(item.get("path") or "").replace("\\", "/").lstrip("/")
+                if not rel or ".." in rel or not rel.lower().endswith(img_exts):
+                    continue
+                href = "/sm-images/" + urllib.parse.quote(rel, safe="/")
+                out[href] = {"rel": rel, "size": item.get("size"), "mtime": item.get("mtime")}
+            return out, bool(d.get("writable", True))
+    except Exception:
+        pass
+
+    remote_files = _sm_walk_files(base_url, "/sm-images/", max_depth=4, timeout=timeout)
+    out = {}
+    for href, label in remote_files:
+        if not label.lower().endswith(img_exts):
+            continue
+        dec = urllib.parse.unquote(href)
+        if not dec.lower().startswith("/sm-images/"):
+            continue
+        rel = dec[len("/sm-images/"):].lstrip("/")
+        if ".." in rel:
+            continue
+        out[href] = {"rel": rel, "size": None, "mtime": None}
+    return out, False
+
+
+def _sm_recycle_remote_path(base_url, rel_path, timeout=12.0):
+    """Move a remote /sm-images/{rel_path} file to the 5070 Ti Windows Recycle Bin
+    via DELETE /sm-images/{path}?prune_empty_dirs=1. Returns (ok, supported, detail)."""
+    import urllib.error, urllib.parse
+    rel = str(rel_path or "").replace("\\", "/").lstrip("/")
+    if not rel or ".." in rel:
+        return False, False, "invalid path"
+    del_url = base_url.rstrip("/") + "/sm-images/" + urllib.parse.quote(rel, safe="/") + "?prune_empty_dirs=1"
+    req = urllib.request.Request(del_url, method="DELETE", headers={"User-Agent": "LM-Runner/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read().decode("utf-8", errors="replace")
+            try:
+                j = json.loads(body) if body else {}
+            except Exception:
+                j = {}
+            return True, True, j
+    except urllib.error.HTTPError as he:
+        if he.code == 404:
+            # Already deleted on 5070 Ti — treat as confirmed synced deletion
+            return True, True, {"already_gone": True}
+        if he.code == 405:
+            return False, False, "HTTP 405"
+        return False, True, f"HTTP {he.code}"
+    except Exception as e:
+        return False, False, str(e)
+
+
+def _sm_upload_remote_file(base_url, rel_path, local_path, timeout=30.0):
+    """Upload a local image to the 5070 Ti via PUT /sm-images/{path} with X-Mtime preservation."""
+    import urllib.parse
+    rel = str(rel_path or "").replace("\\", "/").lstrip("/")
+    p = Path(local_path)
+    if not rel or ".." in rel or not p.is_file():
+        return False, "invalid source"
+    data = p.read_bytes()
+    st = p.stat()
+    put_url = base_url.rstrip("/") + "/sm-images/" + urllib.parse.quote(rel, safe="/")
+    headers = {
+        "User-Agent": "LM-Runner/1.0",
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(len(data)),
+        "X-Mtime": str(int(st.st_mtime)),
+    }
+    req = urllib.request.Request(put_url, data=data, headers=headers, method="PUT")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        code = getattr(r, "status", 200)
+        return code in (200, 201, 204), f"HTTP {code}"
+
+
+def notify_remote_sm_delete(local_rels):
+    """When synced 5070 Ti images are deleted from local Documents\\LM-Runner\\Images:
+    1) Prune empty local parent folders under Documents\\LM-Runner\\Images.
+    2) Immediately send DELETE /sm-images/{rel}?prune_empty_dirs=1 to move the file to the
+       5070 Ti Windows Recycle Bin (and prune empty remote parent dirs).
+    3) If the 5070 Ti is currently offline, queue the tombstone in sm_sync_state.json so the
+       next sync automatically Recycle-Bin-deletes it once the 5070 Ti comes back online."""
+    import urllib.parse
+    remote_pairs = []  # [(r_href, rel_path), ...]
     with _SM_SYNC_LOCK:
         st = _load_sm_sync_state()
         synced = st.get("synced") or {}
+        aliases = st.get("aliases") or {}
         deleted_set = set(st.get("deleted_remote") or [])
-        remote_to_del = []
         for lr in (local_rels or []):
             norm = str(lr or "").replace("\\", "/").strip().lstrip("/")
             if norm.lower().startswith("flux/"):
                 norm = norm[5:]
-            # Match either by tracked synced map or by 5070ti/<subpath> prefix
+            # Clean empty local parent dirs (e.g. 5070ti/Text2Img/lmrunner)
+            _sm_prune_empty_local_dirs(lm_paths.IMAGES_DIR / norm, lm_paths.IMAGES_DIR)
             matched_href = None
             for r_href, loc_sub in list(synced.items()):
                 if loc_sub.lower() == norm.lower():
                     matched_href = r_href
                     del synced[r_href]
                     break
+            if not matched_href and norm.lower() in aliases:
+                matched_href = aliases.pop(norm.lower(), None)
             if not matched_href and norm.lower().startswith("5070ti/"):
                 sub = norm[7:]
                 matched_href = "/sm-images/" + urllib.parse.quote(sub, safe="/")
             if matched_href:
                 deleted_set.add(matched_href)
-                remote_to_del.append(urllib.parse.unquote(matched_href).removeprefix("/sm-images/"))
+                rel = urllib.parse.unquote(matched_href).removeprefix("/sm-images/").lstrip("/")
+                remote_pairs.append((matched_href, rel))
         st["synced"] = synced
+        st["aliases"] = aliases
         st["deleted_remote"] = sorted(deleted_set)
         _save_sm_sync_state(st)
 
     remote_deleted = []
     remote_supported = False
-    if remote_to_del:
+    if remote_pairs:
         cfg = remote_comfy_get_config()
         url = _norm_comfy_url(cfg.get("url") or "")
-        if url:
-            try:
-                payload = json.dumps({"paths": remote_to_del}).encode("utf-8")
-                req = urllib.request.Request(url + "/lm-sync/delete", payload, {"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=10.0) as r:
-                    rj = json.loads(r.read().decode("utf-8", errors="replace"))
+        if cfg.get("enabled", True) and url:
+            confirmed_hrefs = set()
+            for r_href, rel in remote_pairs:
+                ok, sup, _ = _sm_recycle_remote_path(url, rel, timeout=12.0)
+                if sup:
                     remote_supported = True
-                    remote_deleted = rj.get("deleted") or []
-            except Exception:
-                pass
-    return {"tracked": len(remote_to_del), "remote_supported": remote_supported, "remote_deleted": remote_deleted}
+                if ok:
+                    remote_deleted.append(rel)
+                    confirmed_hrefs.add(r_href)
+                elif not sup:
+                    # Stop trying if peer is unreachable or doesn't support DELETE
+                    break
+            if confirmed_hrefs:
+                with _SM_SYNC_LOCK:
+                    st2 = _load_sm_sync_state()
+                    ds = set(st2.get("deleted_remote") or []) - confirmed_hrefs
+                    st2["deleted_remote"] = sorted(ds)
+                    _save_sm_sync_state(st2)
+    return {
+        "tracked": len(remote_pairs),
+        "remote_supported": remote_supported,
+        "remote_deleted": remote_deleted,
+        "recycled": bool(remote_deleted),
+    }
 
 
-def sync_remote_sm_images(force=False, mirror_deletions=True, max_download=80):
-    """Sync remote Stability Matrix /sm-images/ <-> local Documents\\LM-Runner\\Images\\5070ti\\:
-    - Downloads new images from https://jaspers-pc.tail56c836.ts.net/sm-images/ into Documents\\LM-Runner\\Images\\5070ti\\
-    - Mirrors remote deletions locally (removes local 5070ti/ copies that were deleted on the 5070 Ti)
-    - Honors local deletions (never resurrects files you deleted locally unless force=True)
-    - Optionally pushes local-only Documents\\LM-Runner\\Images\\ files to the 5070 Ti if /lm-sync/upload is installed."""
+def sync_remote_sm_images(force=False, mirror_deletions=True, push_local=True, max_download=80, max_upload=40):
+    """Full two-way sync between remote Stability Matrix /sm-images/ and local Documents\\LM-Runner\\Images:
+    - Uses fast single-request GET /sm-api/images/manifest
+    - Flushes queued local deletions to 5070 Ti Recycle Bin (DELETE /sm-images/{path}?prune_empty_dirs=1)
+    - Mirrors remote deletions locally (removes local synced copies that vanished on 5070 Ti + prunes empty dirs)
+    - Downloads new 5070 Ti images into Documents\\LM-Runner\\Images\\5070ti\\ preserving timestamps
+    - Uploads local-only Documents\\LM-Runner\\Images\\ images to /sm-images/rog-flow/{rel} via PUT with X-Mtime
+      (deduplicating against already-present 5070 Ti files by size so remote outputs are never uploaded twice)."""
     import urllib.parse
     from concurrent.futures import ThreadPoolExecutor
 
@@ -594,26 +756,32 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, max_download=80):
         if force:
             st["deleted_remote"] = []
         synced = dict(st.get("synced") or {})
+        aliases = dict(st.get("aliases") or {})
         deleted_remote = set(st.get("deleted_remote") or [])
 
         try:
-            remote_files = _sm_walk_files(url, "/sm-images/", max_depth=4, timeout=8.0)
+            remote_imgs, remote_writable = _sm_fetch_images_manifest(url, timeout=10.0)
         except Exception as e:
             return {"ok": False, "error": f"Could not reach {url}/sm-images/: {e}"}
 
-        remote_imgs = {}
-        for href, label in remote_files:
-            if not label.lower().endswith(img_exts):
-                continue
-            dec = urllib.parse.unquote(href)
-            if not dec.lower().startswith("/sm-images/"):
-                continue
-            rel = dec[len("/sm-images/"):].lstrip("/")
-            if ".." in rel:
-                continue
-            remote_imgs[href] = rel
+        # 1. Flush any queued offline local deletions -> 5070 Ti Recycle Bin
+        remote_deleted = []
+        if deleted_remote and remote_writable:
+            for r_href in list(deleted_remote):
+                if r_href not in remote_imgs:
+                    deleted_remote.discard(r_href)
+                    continue
+                rel = remote_imgs[r_href]["rel"]
+                ok, sup, _ = _sm_recycle_remote_path(url, rel, timeout=12.0)
+                if ok:
+                    remote_deleted.append(rel)
+                    deleted_remote.discard(r_href)
+                    remote_imgs.pop(r_href, None)
+                    synced.pop(r_href, None)
+                elif not sup:
+                    break
 
-        # 1. Mirror remote deletions locally: if a previously synced file vanished from 5070 Ti, remove local copy
+        # 2. Mirror remote deletions locally: if a previously synced file vanished from 5070 Ti, remove local copy
         removed_local = []
         if mirror_deletions:
             for r_href, loc_sub in list(synced.items()):
@@ -622,27 +790,38 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, max_download=80):
                     try:
                         if lp.is_file():
                             lp.unlink()
+                            _sm_prune_empty_local_dirs(lp, lm_paths.IMAGES_DIR)
                             removed_local.append("flux/" + loc_sub.replace("\\", "/"))
                     except Exception:
                         pass
                     del synced[r_href]
 
-        # 2. Download new remote images into Documents\LM-Runner\Images\5070ti\<rel>
+        # 3. Download new remote images into Documents\LM-Runner\Images\5070ti\<rel>
         to_dl = []
-        for r_href, rel in remote_imgs.items():
+        for r_href, info in remote_imgs.items():
             if (not force) and (r_href in deleted_remote):
                 continue
+            existing_loc = synced.get(r_href)
+            if existing_loc and (lm_paths.IMAGES_DIR / existing_loc).is_file():
+                continue
+            rel = info["rel"]
+            # If this file lives under rog-flow/<local_rel> and already exists at Documents/Images/<local_rel>, link it instead of duplicating
+            if rel.lower().startswith("rog-flow/"):
+                cand_sub = rel[len("rog-flow/"):].lstrip("/")
+                if cand_sub and (lm_paths.IMAGES_DIR / cand_sub).is_file():
+                    synced[r_href] = cand_sub
+                    continue
             loc_sub = "5070ti/" + rel
             dst = lm_paths.IMAGES_DIR / loc_sub
             if not dst.is_file():
-                to_dl.append((r_href, loc_sub, dst))
+                to_dl.append((r_href, loc_sub, dst, info.get("mtime")))
             else:
                 synced[r_href] = loc_sub
 
         downloaded = []
         errors = []
         def _dl_one(item):
-            r_href, loc_sub, dst = item
+            r_href, loc_sub, dst, rmtime = item
             try:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 req = urllib.request.Request(url + r_href, headers={"User-Agent": "LM-Runner/1.0"})
@@ -651,6 +830,11 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, max_download=80):
                 tmp = dst.with_suffix(dst.suffix + ".part")
                 tmp.write_bytes(data)
                 tmp.replace(dst)
+                if rmtime:
+                    try:
+                        os.utime(dst, (float(rmtime), float(rmtime)))
+                    except Exception:
+                        pass
                 return r_href, loc_sub, None
             except Exception as e:
                 return r_href, loc_sub, str(e)
@@ -658,34 +842,64 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, max_download=80):
         with ThreadPoolExecutor(max_workers=6) as ex:
             for r_href, loc_sub, err in ex.map(_dl_one, to_dl[:max_download]):
                 if err:
-                    errors.append(f"{loc_sub}: {err}")
+                    errors.append(f"dl {loc_sub}: {err}")
                 else:
                     synced[r_href] = loc_sub
                     downloaded.append("flux/" + loc_sub)
 
-        # 3. Also attempt pushing any pending local deletions to 5070 Ti if /lm-sync/delete is available
-        remote_del_supported = False
-        remote_deleted = []
-        if deleted_remote:
-            rel_dels = [urllib.parse.unquote(h).removeprefix("/sm-images/") for h in deleted_remote if h in remote_imgs]
-            if rel_dels:
+        # 4. Two-way push: upload local-only Documents\LM-Runner\Images\ files to /sm-images/rog-flow/{rel}
+        uploaded = []
+        to_up = []
+        if push_local and remote_writable and lm_paths.IMAGES_DIR.is_dir():
+            synced_locals = {v.lower() for v in synced.values()}
+            remote_size_to_href = {}
+            for r_href, info in remote_imgs.items():
+                sz = info.get("size")
+                if sz:
+                    remote_size_to_href[int(sz)] = r_href
+            for lp in sorted(lm_paths.IMAGES_DIR.rglob("*"), key=lambda x: x.stat().st_mtime if x.is_file() else 0, reverse=True):
+                if not lp.is_file() or lp.suffix.lower() not in img_exts:
+                    continue
+                loc_rel = lp.relative_to(lm_paths.IMAGES_DIR).as_posix()
+                low_rel = loc_rel.lower()
+                if low_rel.startswith("5070ti/") or low_rel in synced_locals:
+                    continue
                 try:
-                    req = urllib.request.Request(
-                        url + "/lm-sync/delete",
-                        json.dumps({"paths": rel_dels}).encode("utf-8"),
-                        {"Content-Type": "application/json"},
-                    )
-                    with urllib.request.urlopen(req, timeout=10.0) as r:
-                        rj = json.loads(r.read().decode("utf-8", errors="replace"))
-                        remote_del_supported = True
-                        remote_deleted = rj.get("deleted") or []
-                        for h in list(deleted_remote):
-                            if urllib.parse.unquote(h).removeprefix("/sm-images/") in remote_deleted:
-                                deleted_remote.discard(h)
+                    sz = lp.stat().st_size
                 except Exception:
-                    pass
+                    continue
+                # Skip uploading if an identical-size file is already on the 5070 Ti (e.g. a remote generation saved locally)
+                if sz in remote_size_to_href:
+                    aliases[low_rel] = remote_size_to_href[sz]
+                    continue
+                rem_rel = "rog-flow/" + loc_rel
+                r_href = "/sm-images/" + urllib.parse.quote(rem_rel, safe="/")
+                if r_href in remote_imgs:
+                    synced[r_href] = loc_rel
+                    continue
+                if (not force) and (r_href in deleted_remote):
+                    continue
+                to_up.append((r_href, rem_rel, loc_rel, lp))
+
+            def _up_one(item):
+                r_href, rem_rel, loc_rel, lp = item
+                try:
+                    ok, msg = _sm_upload_remote_file(url, rem_rel, lp, timeout=30.0)
+                    return r_href, loc_rel, (None if ok else msg)
+                except Exception as e:
+                    return r_href, loc_rel, str(e)
+
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                for r_href, loc_rel, err in ex.map(_up_one, to_up[:max_upload]):
+                    if err:
+                        errors.append(f"up {loc_rel}: {err}")
+                    else:
+                        synced[r_href] = loc_rel
+                        remote_imgs[r_href] = {"rel": "rog-flow/" + loc_rel, "size": None, "mtime": None}
+                        uploaded.append("flux/" + loc_rel)
 
         st["synced"] = synced
+        st["aliases"] = aliases
         st["deleted_remote"] = sorted(deleted_remote)
         _save_sm_sync_state(st)
 
@@ -693,10 +907,11 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, max_download=80):
         "ok": True,
         "remote_total": len(remote_imgs),
         "downloaded": len(downloaded),
+        "uploaded": len(uploaded),
         "removed_local": len(removed_local),
         "remote_deleted": len(remote_deleted),
-        "remote_write_enabled": remote_del_supported,
-        "pending_more": max(0, len(to_dl) - max_download),
+        "remote_write_enabled": remote_writable,
+        "pending_more": max(0, len(to_dl) - max_download) + max(0, len(to_up) - max_upload),
         "errors": errors[:8],
     }
 

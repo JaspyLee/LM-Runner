@@ -10237,7 +10237,7 @@ async function deleteDocImages(rels) {
       if (j.remote_sync && j.remote_sync.tracked > 0) {
         const rs = j.remote_sync;
         $('docStatus').textContent = `Deleted ${deletedCount} image${deletedCount === 1 ? '' : 's'}` +
-          (rs.remote_supported ? ` · mirrored on 5070 Ti (${(rs.remote_deleted || []).length})` : ' · tracked so 5070 Ti sync will not re-download');
+          (rs.remote_supported ? ` · recycled on 5070 Ti (${(rs.remote_deleted || []).length})` : ' · queued for 5070 Ti Recycle Bin on next sync');
       } else {
         $('docStatus').textContent = `Deleted ${deletedCount} image${deletedCount === 1 ? '' : 's'}.`;
       }
@@ -10261,7 +10261,11 @@ async function syncRemoteSmImages(force = false) {
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
     _lastSmImgSync = Date.now();
-    $('docStatus').textContent = `5070 Ti sync: +${j.downloaded} new, -${j.removed_local} removed locally (${j.remote_total} remote)`;
+    const bits = [`+${j.downloaded || 0}↓`];
+    if (j.uploaded) bits.push(`+${j.uploaded}↑`);
+    if (j.removed_local) bits.push(`-${j.removed_local} local`);
+    if (j.remote_deleted) bits.push(`-${j.remote_deleted} recycled on 5070 Ti`);
+    $('docStatus').textContent = `5070 Ti sync: ${bits.join(', ')} (${j.remote_total} remote)`;
     await refreshDocImages();
   } catch (e) {
     $('docStatus').textContent = '5070 Ti sync: ' + (e.message || e);

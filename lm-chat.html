@@ -399,6 +399,26 @@ body.noside #side { margin-left: -260px; }
 #comfyMenu .mb-qchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #comfyMenu .mb-qchip button { border: none; background: transparent; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 11px; }
 #comfyMenu .mb-qchip button:hover { color: #f66; }
+#comfyMenu .mb-thumb { width: 100%; height: 92px; border-radius: 7px; overflow: hidden; background: #0c1018; position: relative; display: flex; align-items: center; justify-content: center; margin-bottom: 3px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); }
+#comfyMenu .mb-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#comfyMenu .mb-items.list .mb-thumb { width: 34px; height: 34px; margin-bottom: 0; flex: none; }
+#comfyMenu .mb-info-btn { position: absolute; top: 5px; right: 5px; z-index: 2; width: 22px; height: 22px; border-radius: 999px; border: 1px solid rgba(255,255,255,.22); background: rgba(10,14,22,.82); color: #e8eef8; font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; backdrop-filter: blur(4px); }
+#comfyMenu .mb-info-btn:hover { border-color: var(--accent); color: var(--accent); }
+#comfyMenu .mb-items.list .mb-info-btn { position: static; margin-left: auto; flex: none; background: var(--panel); color: var(--muted); border-color: var(--line); }
+#comfyMenu .mb-items.grid .mb-chk-ov { position: absolute; top: 5px; left: 5px; z-index: 2; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+#modelMetaDlg { width: min(92vw, 660px); max-height: 86vh; padding: 0; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--panel); color: var(--text); overflow: hidden; }
+#modelMetaDlg::backdrop { background: rgba(4, 7, 14, .75); backdrop-filter: blur(5px); }
+#modelMetaDlg .mm-head { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+#modelMetaDlg .mm-head b { font-size: 14px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#modelMetaDlg .mm-body { padding: 12px 14px; overflow-y: auto; max-height: calc(86vh - 54px); font-size: 12.5px; display: flex; flex-direction: column; gap: 10px; }
+#modelMetaDlg .mm-hero { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+#modelMetaDlg .mm-hero img { width: 168px; max-height: 220px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: #000; flex: none; }
+#modelMetaDlg .mm-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+#modelMetaDlg .mm-pill { padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); font-size: 11px; color: var(--muted); }
+#modelMetaDlg .mm-trig { padding: 3px 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--text); font-size: 11.5px; cursor: pointer; }
+#modelMetaDlg .mm-trig:hover { background: var(--accent); color: #051018; }
+#modelMetaDlg .mm-desc { white-space: pre-wrap; line-height: 1.5; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; max-height: 220px; overflow-y: auto; font-size: 12px; }
+#modelMetaDlg details pre { max-height: 200px; overflow: auto; font-size: 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 6px; }
 #comfyMenu .cm-head b { font-size: 13.5px; color: var(--text); }
 #comfyMenu .cm-stat { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); white-space: nowrap; }
 #comfyMenu .cm-stat.up { color: #3ee6a8; border-color: rgba(62, 230, 168, .4); }
@@ -1337,6 +1357,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
         <button type="button" id="docImgSort" title="Toggle sort order (Newest / Name)">🕒 Newest</button>
         <button type="button" id="docImgDensity" title="Cycle grid thumbnail size (S / M / L)">⊞ M</button>
         <button type="button" id="docImgSelectMode" title="Toggle multi-select mode for batch img2img or deletion">☑ Select</button>
+        <button type="button" id="docImgSync" title="Sync images with RTX 5070 Ti Stability Matrix /sm-images/ (mirrors deletions too)">🔄 5070 Ti</button>
         <button type="button" id="docImgRefresh" title="Refresh image list">↻</button>
       </div>
       <div id="docImgBatch" hidden>
@@ -1386,6 +1407,14 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
 </aside>
 <input type="file" id="file" multiple hidden>
 <input type="file" id="dir" webkitdirectory multiple hidden>
+<dialog id="modelMetaDlg" aria-label="Model metadata inspector">
+  <div class="mm-head">
+    <b id="mmTitle">Model Metadata</b>
+    <a id="mmCivit" target="_blank" rel="noopener" class="pill" hidden style="font-size:11.5px;padding:3px 9px;text-decoration:none">↗ CivitAI</a>
+    <button type="button" class="icon" id="mmClose" title="Close" aria-label="Close">✕</button>
+  </div>
+  <div class="mm-body" id="mmBody">Loading metadata…</div>
+</dialog>
 <dialog id="dlg">
   <div class="dlg-head"><h3>Settings</h3><button type="button" class="icon" id="dlgX" title="Close" aria-label="Close">✕</button></div>
   <div class="tabs" role="tablist">
@@ -4659,17 +4688,90 @@ function syncComfyBtn() {
   syncModeStrip();
 }
 let _comfyAssets = { loras: [], upscalers: [], available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0, remote: null };
+let _smModelsMeta = { ok: false, categories: {} };
 let _cmLoraFilter = '';
 let _cmTab = 'studio';        // 'studio' | 'browser'
-let _mbSubTab = 'loras';      // 'checkpoints' | 'loras' | 'adetailers' | 'vaes' | 'upscalers' | 'controlnets'
+let _mbSubTab = 'loras';      // 'checkpoints' | 'loras' | 'adetailers' | 'vaes' | 'upscalers'
 let _mbView = 'grid';         // 'grid' | 'list'
 let _mbFilter = '';
 let _mbOnlyChecked = false;
+function smLookupAsset(cat, id) {
+  const byKey = (_smModelsMeta && _smModelsMeta.categories && _smModelsMeta.categories[cat]) || {};
+  let s = String(id || '').trim().replace(/\\/g, '/');
+  if (cat === 'loras' && /^lora\//i.test(s)) s = s.slice(5);
+  s = s.replace(/^\/+/, '');
+  const parent = s.includes('/') ? s.slice(0, s.lastIndexOf('/')) : '';
+  const fname = s.includes('/') ? s.slice(s.lastIndexOf('/') + 1) : s;
+  const stem = fname.replace(/\.(safetensors|ckpt|pth|pt|bin)$/i, '');
+  if (parent) {
+    const k1 = (parent + '/' + stem).toLowerCase();
+    if (byKey[k1]) return byKey[k1];
+  }
+  const k2 = stem.toLowerCase();
+  return byKey[k2] || null;
+}
+async function openModelMetaModal(cat, id, fallbackName) {
+  const dlg = $('modelMetaDlg'); if (!dlg) return;
+  $('mmTitle').textContent = fallbackName || id;
+  $('mmCivit').hidden = true;
+  $('mmBody').innerHTML = '<div style="padding:16px;color:var(--muted)">Loading metadata from 5070 Ti <code>/sm-models/</code>…</div>';
+  if (!dlg.open) dlg.showModal();
+  $('mmClose').onclick = () => dlg.close();
+  try {
+    const r = await fetch(BRIDGE + '/flux/remote-model-info?cat=' + encodeURIComponent(cat) + '&id=' + encodeURIComponent(id), { cache: 'no-store' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    $('mmTitle').textContent = d.title || fallbackName || id;
+    if (d.civitai_url) { $('mmCivit').href = d.civitai_url; $('mmCivit').hidden = false; }
+    const pills = [
+      d.base_model ? ('Base: ' + d.base_model) : '',
+      d.version ? ('Ver: ' + d.version) : '',
+      d.preferred_weight != null ? ('Weight: ' + d.preferred_weight) : '',
+      ...(d.tags || []).slice(0, 8),
+    ].filter(Boolean);
+    const prevSrc = d.preview ? (BRIDGE + '/flux/sm-proxy?path=' + encodeURIComponent(d.preview)) : '';
+    const trigHtml = (d.trained_words && d.trained_words.length) ? (
+      '<div><div style="font-size:11px;text-transform:uppercase;color:var(--muted);margin-bottom:4px">Trigger Words (click to add to prompt)</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:5px">' +
+      d.trained_words.slice(0, 24).map(w => '<button type="button" class="mm-trig" data-tw="' + esc(w) + '">＋ ' + esc(w) + '</button>').join('') +
+      '</div></div>'
+    ) : '';
+    const hasSidecars = d.sidecars && d.sidecars.length > 0;
+    $('mmBody').innerHTML =
+      '<div class="mm-hero">' +
+        (prevSrc ? ('<img src="' + esc(prevSrc) + '" alt="' + esc(d.title || id) + '">') : '') +
+        '<div style="flex:1;min-width:200px">' +
+          '<div style="font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--muted);word-break:break-all">' + esc(id) + '</div>' +
+          (pills.length ? ('<div class="mm-pills">' + pills.map(p => '<span class="mm-pill">' + esc(p) + '</span>').join('') + '</div>') : '') +
+          (!hasSidecars ? '<div style="margin-top:8px;color:var(--muted)">No Stability Matrix / CivitAI JSON metadata sidecar found for this file in <code>/sm-models/</code>.</div>' : '') +
+        '</div>' +
+      '</div>' +
+      trigHtml +
+      (d.description ? ('<div><div style="font-size:11px;text-transform:uppercase;color:var(--muted);margin-bottom:4px">Description</div><div class="mm-desc">' + esc(d.description) + '</div></div>') : '') +
+      (d.notes ? ('<div><div style="font-size:11px;text-transform:uppercase;color:var(--muted);margin-bottom:4px">Notes</div><div class="mm-desc">' + esc(d.notes) + '</div></div>') : '') +
+      (hasSidecars ? ('<details><summary style="cursor:pointer;color:var(--muted);font-size:11.5px">Raw metadata JSON (' + d.sidecars.map(s => esc(s.split('/').pop())).join(', ') + ')</summary><pre>' + esc(JSON.stringify(d.raw || {}, null, 2).slice(0, 12000)) + '</pre></details>') : '');
+    $('mmBody').querySelectorAll('.mm-trig[data-tw]').forEach(btn => {
+      btn.onclick = () => {
+        const w = btn.dataset.tw;
+        const inp = $('input');
+        const curV = inp.value.trim();
+        inp.value = curV ? (curV + ', ' + w) : w;
+        grow();
+        btn.textContent = '✓ ' + w;
+      };
+    });
+  } catch (e) {
+    $('mmBody').innerHTML = '<div class="err">Failed to load metadata: ' + esc(e.message || String(e)) + '</div>';
+  }
+}
 async function loadComfyStudioInfo(forceRemote = false) {
   const reRenderIfOpen = () => { const m = $('comfyMenu'); if (m && !m.hidden) renderComfyMenu(); };
   const pRem = fetch(BRIDGE + '/flux/remote' + (forceRemote ? '?force=1' : ''), { cache: 'no-store' })
     .then(r => r.ok ? r.json() : null).catch(() => null)
     .then(rem => { if (rem) { _comfyAssets.remote = rem; reRenderIfOpen(); } });
+  const pMeta = fetch(BRIDGE + '/flux/remote-models-meta' + (forceRemote ? '?force=1' : ''), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(meta => { if (meta && meta.ok) { _smModelsMeta = meta; reRenderIfOpen(); } });
   const pSt = fetch(BRIDGE + '/flux/status', { cache: 'no-store' })
     .then(r => r.ok ? r.json() : null).catch(() => null)
     .then(st => {
@@ -4691,7 +4793,7 @@ async function loadComfyStudioInfo(forceRemote = false) {
       _comfyAssets.running = q.running || 0;
       reRenderIfOpen();
     });
-  await Promise.all([pRem, pSt, pQ]);
+  await Promise.all([pRem, pMeta, pSt, pQ]);
 }
 function renderComfyMenu() {
   const m = $('comfyMenu'); if (!m) return;
@@ -4780,10 +4882,6 @@ function renderComfyMenu() {
       id: u, name: u.replace(/\.(pth|safetensors|pt)$/i, ''),
       folder: (rem.upscalers || []).includes(u) ? '5070 Ti ESRGAN' : 'Local ESRGAN',
     }));
-    const allCns = (rem.controlnets || []).map(cn => ({
-      id: cn, name: cn.split(/[\\/]/).pop().replace(/\.(safetensors|pth|pt)$/i, ''),
-      folder: cn.includes('\\') ? cn.split('\\')[0] : 'ControlNet',
-    }));
 
     const subDefs = [
       { k: 'loras', lbl: '✨ LoRAs', items: allLoras, multi: true, icon: '✨' },
@@ -4791,7 +4889,6 @@ function renderComfyMenu() {
       { k: 'adetailers', lbl: '👤 ADetailers', items: allAds, multi: true, icon: '👤' },
       { k: 'vaes', lbl: '💎 VAEs', items: allVaes, multi: false, icon: '💎' },
       { k: 'upscalers', lbl: '🔍 Upscalers', items: allUps, multi: false, icon: '🔍' },
-      { k: 'controlnets', lbl: '🧭 ControlNets', items: allCns, multi: false, icon: '🧭' },
     ];
     const curSub = subDefs.find(s => s.k === _mbSubTab) || subDefs[0];
     const isItemChecked = (subK, id) => {
@@ -4800,7 +4897,6 @@ function renderComfyMenu() {
       if (subK === 'adetailers') return (c.selectedAdetailers || []).includes(id) || (c.adetailer === id);
       if (subK === 'vaes') return c.vae === id;
       if (subK === 'upscalers') return c.upscaler === id;
-      if (subK === 'controlnets') return c.controlnet === id;
       return false;
     };
     const flq = (_mbFilter || '').trim().toLowerCase();
@@ -4819,24 +4915,40 @@ function renderComfyMenu() {
       '<div class="mb-bar">' +
         '<input type="text" id="mbSearch" placeholder="Filter ' + curSub.k + ' (' + curSub.items.length + ')…" value="' + esc(_mbFilter) + '">' +
         '<button type="button" class="cm-pill' + (_mbOnlyChecked ? ' on' : '') + '" id="mbOnlyChk" title="Show only checked items">✓ Checked (' + checkedInTab + ')</button>' +
-        '<button type="button" class="cm-pill' + (_mbView === 'grid' ? ' on' : '') + '" id="mbViewGrid" title="Icon grid view">⊞</button>' +
+        '<button type="button" class="cm-pill' + (_mbView === 'grid' ? ' on' : '') + '" id="mbViewGrid" title="Thumbnail grid view">⊞</button>' +
         '<button type="button" class="cm-pill' + (_mbView === 'list' ? ' on' : '') + '" id="mbViewList" title="Compact list view">☰</button>' +
       '</div>' +
       '<div class="mb-items ' + _mbView + '" id="mbList">' +
         (shown.length ? shown.map(it => {
           const chk = isItemChecked(curSub.k, it.id);
           const ico = it.icon || curSub.icon;
+          const smHit = smLookupAsset(curSub.k, it.id);
+          const prevSrc = (smHit && smHit.preview) ? (BRIDGE + '/flux/sm-proxy?path=' + encodeURIComponent(smHit.preview)) : '';
+          const hasMeta = !!(smHit && ((smHit.meta && smHit.meta.length) || smHit.preview));
           const lObj = curSub.k === 'loras' && chk ? (c.selectedLoras || []).find(x => x.name === it.id) : null;
+          if (_mbView === 'grid') {
+            return '<div class="mb-card' + (chk ? ' sel' : '') + '" data-mbid="' + esc(it.id) + '" title="' + esc(it.id) + '">' +
+              '<div class="mb-thumb">' +
+                '<input type="checkbox" class="mb-chk-ov"' + (chk ? ' checked' : '') + ' aria-label="Select ' + esc(it.name) + '">' +
+                (prevSrc ? ('<img src="' + esc(prevSrc) + '" alt="' + esc(it.name) + '" loading="lazy">') : ('<span style="font-size:26px;opacity:.85">' + ico + '</span>')) +
+                '<button type="button" class="mb-info-btn" data-stop="1" data-mbinfo="' + esc(it.id) + '" data-mbname="' + esc(it.name) + '" title="' + (hasMeta ? 'Inspect model metadata & trigger words' : 'Inspect model info') + '">ⓘ</button>' +
+              '</div>' +
+              '<div style="min-width:0;flex:1">' +
+                '<div class="mb-name">' + esc(it.name) + '</div>' +
+                '<div class="mb-sublbl">' + esc(it.folder || '') + '</div>' +
+                (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="0.1" max="1.5" step="0.05" value="' + Number(lObj.strength || 0.85).toFixed(2) + '"></div>') : '') +
+              '</div>' +
+            '</div>';
+          }
           return '<div class="mb-card' + (chk ? ' sel' : '') + '" data-mbid="' + esc(it.id) + '" title="' + esc(it.id) + '">' +
-            '<div class="mb-top">' +
-              '<span class="mb-ico">' + ico + '</span>' +
-              '<input type="checkbox" class="mb-chk"' + (chk ? ' checked' : '') + ' aria-label="Select ' + esc(it.name) + '">' +
-            '</div>' +
+            '<input type="checkbox" class="mb-chk"' + (chk ? ' checked' : '') + ' aria-label="Select ' + esc(it.name) + '">' +
+            '<div class="mb-thumb">' + (prevSrc ? ('<img src="' + esc(prevSrc) + '" alt="" loading="lazy">') : ('<span>' + ico + '</span>')) + '</div>' +
             '<div style="min-width:0;flex:1">' +
               '<div class="mb-name">' + esc(it.name) + '</div>' +
               '<div class="mb-sublbl">' + esc(it.folder || '') + '</div>' +
-              (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="0.1" max="1.5" step="0.05" value="' + Number(lObj.strength || 0.85).toFixed(2) + '"></div>') : '') +
             '</div>' +
+            (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="0.1" max="1.5" step="0.05" value="' + Number(lObj.strength || 0.85).toFixed(2) + '"></div>') : '') +
+            '<button type="button" class="mb-info-btn" data-stop="1" data-mbinfo="' + esc(it.id) + '" data-mbname="' + esc(it.name) + '" title="' + (hasMeta ? 'Inspect model metadata & trigger words' : 'Inspect model info') + '">ⓘ</button>' +
           '</div>';
         }).join('') : '<div style="padding:18px;text-align:center;color:var(--muted)">No matching ' + curSub.k + (rem.online ? '.' : ' (5070 Ti offline).') + '</div>') +
         (filtered.length > shown.length ? '<div style="grid-column:1/-1;text-align:center;font-size:11px;color:var(--muted);padding:6px">Showing ' + shown.length + ' of ' + filtered.length + ' — type above to narrow down</div>' : '') +
@@ -4878,6 +4990,12 @@ function renderComfyMenu() {
         e.stopPropagation();
         const item = (c.selectedLoras || []).find(x => x.name === inp.dataset.lname);
         if (item) { item.strength = Math.max(0.1, Math.min(1.5, +inp.value || 0.85)); if (c.lora === item.name) c.loraStrength = item.strength; saveCfg(); renderComfyMenu(); }
+      };
+    });
+    m.querySelectorAll('.mb-info-btn[data-mbinfo]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openModelMetaModal(curSub.k, btn.dataset.mbinfo, btn.dataset.mbname || btn.dataset.mbinfo);
       };
     });
     m.querySelectorAll('.mb-card[data-mbid]').forEach(card => {
@@ -9608,12 +9726,41 @@ async function deleteDocImages(rels) {
       const j = await r.json();
       if (!r.ok && !(j.deleted && j.deleted.length)) throw new Error((j.errors && j.errors[0]) || j.error || ('HTTP ' + r.status));
       deletedCount += (j.deleted || []).length;
+      if (j.remote_sync && j.remote_sync.tracked > 0) {
+        const rs = j.remote_sync;
+        $('docStatus').textContent = `Deleted ${deletedCount} image${deletedCount === 1 ? '' : 's'}` +
+          (rs.remote_supported ? ` · mirrored on 5070 Ti (${(rs.remote_deleted || []).length})` : ' · tracked so 5070 Ti sync will not re-download');
+      } else {
+        $('docStatus').textContent = `Deleted ${deletedCount} image${deletedCount === 1 ? '' : 's'}.`;
+      }
     } catch (e) { $('docStatus').textContent = 'Delete failed: ' + (e.message || e); return; }
   }
   for (const r of list) docImgSelected.delete(r);
   syncDocImgBatchBar();
-  $('docStatus').textContent = `Deleted ${deletedCount} image${deletedCount === 1 ? '' : 's'}.`;
   await refreshDocImages();
+}
+let _lastSmImgSync = 0;
+async function syncRemoteSmImages(force = false) {
+  const btn = $('docImgSync');
+  const orig = btn ? btn.textContent : '🔄 5070 Ti';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Syncing…'; }
+  $('docStatus').textContent = 'Syncing images with 5070 Ti /sm-images/…';
+  try {
+    const r = await fetch(BRIDGE + '/flux/sm-sync', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: !!force, mirror_deletions: true }),
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    _lastSmImgSync = Date.now();
+    const msg = `5070 Ti sync: +${j.downloaded} new, -${j.removed_local} removed locally (${j.remote_total} remote)`;
+    $('docStatus').textContent = msg;
+    await refreshDocImages();
+  } catch (e) {
+    $('docStatus').textContent = '5070 Ti sync: ' + (e.message || e);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
 }
 async function attachDocImageItem(it, mode = 'chat') {
   if (!it) return;
@@ -9984,6 +10131,7 @@ function setDocView(v) {
     applyDocImgDensity();
     setDocImgMode(docImgMode);
     refreshDocImages();
+    if (Date.now() - _lastSmImgSync > 60000 && _comfyAssets.remote && _comfyAssets.remote.online) syncRemoteSmImages(false);
   } else if (eff !== 'edit') {
     $('docPrev').innerHTML = md($('docEd').value || '*Empty document*');
   }
@@ -10214,6 +10362,7 @@ $('docImgDensity').onclick = () => {
   applyDocImgDensity();
 };
 $('docImgRefresh').onclick = () => refreshDocImages();
+if ($('docImgSync')) $('docImgSync').onclick = (e) => syncRemoteSmImages(e.shiftKey);
 $('docImgPrev').onclick = () => { const list = docImgFiltered(); if (!list.length) return; docImgIdx = (docImgIdx - 1 + list.length) % list.length; docImgZoom = 0; renderDocImgViewer(); };
 $('docImgNext').onclick = () => { const list = docImgFiltered(); if (!list.length) return; docImgIdx = (docImgIdx + 1) % list.length; docImgZoom = 0; renderDocImgViewer(); };
 $('docImgZoomIn').onclick = () => { docImgZoom = Math.min(4, (docImgZoom <= 0 ? 1 : docImgZoom) * 1.25); applyDocImgZoom(); };

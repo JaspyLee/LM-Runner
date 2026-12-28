@@ -1158,6 +1158,44 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, comfy_tools.remote_comfy_status(force=force))
             except Exception as e:
                 return self._send(500, {"ok": False, "online": False, "error": str(e)})
+        if parsed_req.path == "/flux/remote-models-meta":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                force = str((qs.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                return self._send(200, comfy_tools.remote_sm_models_index(force=force))
+            except Exception as e:
+                return self._send(500, {"ok": False, "categories": {}, "error": str(e)})
+        if parsed_req.path == "/flux/remote-model-info":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                cat = (qs.get("cat") or [""])[0].strip().lower()
+                mid = (qs.get("id") or [""])[0].strip()
+                if not cat or not mid:
+                    return self._send(400, {"ok": False, "error": "Provide cat and id"})
+                return self._send(200, comfy_tools.remote_sm_model_info(cat, mid))
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
+        if parsed_req.path == "/flux/sm-proxy":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                rel_p = (qs.get("path") or [""])[0].strip()
+                data, ctype = comfy_tools.proxy_remote_sm_asset(rel_p)
+                self.send_response(200)
+                origin = self.headers.get("Origin")
+                if origin and remote_web.origin_ok(self.headers):
+                    self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+                return
+            except ValueError as ve:
+                return self._send(403, {"error": str(ve)})
+            except Exception as e:
+                return self._send(404, {"error": str(e)})
         if parsed_req.path == "/flux/progress":
             try:
                 import comfy_tools
@@ -1450,7 +1488,14 @@ class Handler(BaseHTTPRequestHandler):
                         deleted.append(raw_p)
                     except Exception as de:
                         errors.append(f"{raw_p}: {de}")
-                return self._send(200 if deleted or not errors else 400, {"ok": bool(deleted), "deleted": deleted, "errors": errors})
+                remote_sync = None
+                if deleted:
+                    try:
+                        import comfy_tools
+                        remote_sync = comfy_tools.notify_remote_sm_delete(deleted)
+                    except Exception:
+                        pass
+                return self._send(200 if deleted or not errors else 400, {"ok": bool(deleted), "deleted": deleted, "errors": errors, "remote_sync": remote_sync})
             except Exception as e:
                 return self._send(400, {"ok": False, "error": str(e)})
         if self.path == "/workspace/file":
@@ -1714,6 +1759,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, comfy_tools.remote_comfy_status(force=True))
             except Exception as e:
                 return self._send(500, {"ok": False, "error": str(e)})
+        if self.path == "/flux/sm-sync":
+            try:
+                import comfy_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 10000 else b"{}")
+                res = comfy_tools.sync_remote_sm_images(
+                    force=bool(req.get("force")),
+                    mirror_deletions=(req.get("mirror_deletions", True) is not False),
+                    max_download=int(req.get("max_download") or 80),
+                )
+                return self._send(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/flux/free":
             try:
                 import time, comfy_tools

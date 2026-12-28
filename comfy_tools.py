@@ -187,6 +187,520 @@ def remote_comfy_status(force=False, timeout=2.5):
     return dict(res)
 
 
+# --- Stability Matrix (/sm-models/ & /sm-images/) Thumbnails, Metadata & Two-Way Sync ---
+_SM_MODELS_LOCK = threading.Lock()
+_SM_MODELS_CACHE = {"ts": 0.0, "url": "", "data": None}
+_SM_META_CACHE = {}  # (url, cat, id) -> (ts, dict)
+_SM_SYNC_LOCK = threading.Lock()
+SM_SYNC_STATE_FILE = lm_paths.JSON_DIR / "sm_sync_state.json"
+
+_SM_IMG_EXTS = (".preview.jpeg", ".preview.jpg", ".preview.png", ".preview.webp", ".jpeg", ".jpg", ".png", ".webp")
+_SM_META_EXTS = (".cm-info.json", ".civitai.info", ".json")
+_SM_CAT_ROOTS = {
+    "checkpoints": ["/sm-models/StableDiffusion/"],
+    "loras": ["/sm-models/Lora/"],
+    "adetailers": ["/sm-models/Ultralytics/", "/sm-models/AfterDetailer/"],
+    "vaes": ["/sm-models/VAE/"],
+    "upscalers": ["/sm-models/ESRGAN/", "/sm-models/RealESRGAN/"],
+}
+
+
+def _sm_list_dir(base_url, rel_url_path, timeout=8.0):
+    """Parse an aiohttp autoindex directory listing into [(href, label, is_dir), ...]."""
+    import re
+    import urllib.parse
+    full = base_url.rstrip("/") + "/" + rel_url_path.lstrip("/")
+    if not full.endswith("/"):
+        full += "/"
+    req = urllib.request.Request(full, headers={"User-Agent": "LM-Runner/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        html = r.read().decode("utf-8", errors="replace")
+    out = []
+    for href, label in re.findall(r'<a href="([^"]+)">([^<]+)</a>', html):
+        if label in ("../", "./") or href.startswith("?") or href.startswith("http"):
+            continue
+        is_dir = label.endswith("/")
+        out.append((href, label.rstrip("/"), is_dir))
+    return out
+
+
+def _sm_walk_files(base_url, start_path, max_depth=4, timeout=8.0):
+    """Recursively list files under an aiohttp autoindex directory using bounded concurrency."""
+    from concurrent.futures import ThreadPoolExecutor
+    files = []
+    queue = [(start_path, 0)]
+    seen_dirs = set()
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        while queue:
+            batch = []
+            while queue and len(batch) < 12:
+                p, depth = queue.pop(0)
+                if p in seen_dirs or depth > max_depth:
+                    continue
+                seen_dirs.add(p)
+                batch.append((p, depth))
+            if not batch:
+                break
+            futs = [(p, depth, ex.submit(_sm_list_dir, base_url, p, timeout)) for p, depth in batch]
+            for p, depth, fut in futs:
+                try:
+                    rows = fut.result()
+                except Exception:
+                    continue
+                for href, label, is_dir in rows:
+                    if is_dir:
+                        if depth + 1 <= max_depth:
+                            queue.append((href, depth + 1))
+                    else:
+                        files.append((href, label))
+    return files
+
+
+def _sm_stem_from_filename(name):
+    low = name.lower()
+    for suf in (".cm-info.json", ".civitai.info", ".preview.jpeg", ".preview.jpg", ".preview.png", ".preview.webp", ".safetensors", ".ckpt", ".pth", ".pt", ".json", ".html", ".jpeg", ".jpg", ".png", ".webp"):
+        if low.endswith(suf):
+            return name[: -len(suf)]
+    return Path(name).stem
+
+
+def _sm_norm_model_keys(cat, model_id):
+    """Build ordered lookup keys (exact subfolder+stem, then stem-only) for matching a ComfyUI model id."""
+    import urllib.parse
+    s = str(model_id or "").strip().replace("\\", "/")
+    if cat == "loras" and s.lower().startswith("lora/"):
+        s = s[5:]
+    s = s.lstrip("/")
+    parent = s.rsplit("/", 1)[0] if "/" in s else ""
+    fname = s.rsplit("/", 1)[-1]
+    stem = _sm_stem_from_filename(fname)
+    keys = []
+    if parent:
+        keys.append(f"{parent}/{stem}".lower())
+    keys.append(stem.lower())
+    return keys
+
+
+def remote_sm_models_index(force=False):
+    """Crawl Stability Matrix /sm-models/ on the remote 5070 Ti peer and map every model to its
+    preview thumbnail path and metadata sidecar files (.cm-info.json, .civitai.info, .json)."""
+    import urllib.parse
+    from concurrent.futures import ThreadPoolExecutor
+
+    cfg = remote_comfy_get_config()
+    url = _norm_comfy_url(cfg.get("url") or "")
+    if not cfg.get("enabled", True) or not url:
+        return {"ok": False, "url": url, "categories": {}}
+
+    now = time.time()
+    with _SM_MODELS_LOCK:
+        if (not force) and _SM_MODELS_CACHE["data"] is not None and _SM_MODELS_CACHE["url"] == url and (now - _SM_MODELS_CACHE["ts"]) < 600:
+            return _SM_MODELS_CACHE["data"]
+
+    categories = {}
+    def _scan_cat(cat, roots):
+        by_key = {}
+        for rt in roots:
+            root_norm = rt.rstrip("/") + "/"
+            for href, label in _sm_walk_files(url, rt, max_depth=4, timeout=8.0):
+                dec = urllib.parse.unquote(href)
+                if not dec.lower().startswith(root_norm.lower()):
+                    continue
+                rel = dec[len(root_norm):].lstrip("/")
+                parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+                fname = rel.rsplit("/", 1)[-1]
+                low = fname.lower()
+                is_img = any(low.endswith(e) for e in _SM_IMG_EXTS)
+                is_meta = any(low.endswith(e) for e in _SM_META_EXTS)
+                if not (is_img or is_meta):
+                    continue
+                stem = _sm_stem_from_filename(fname)
+                k_full = (f"{parent}/{stem}" if parent else stem).lower()
+                k_stem = stem.lower()
+                for k in (k_full, k_stem):
+                    rec = by_key.setdefault(k, {"preview": "", "meta": []})
+                    if is_img:
+                        # Prefer .preview.* over generic .png/.jpg
+                        if (not rec["preview"]) or (".preview." in low and ".preview." not in rec["preview"].lower()):
+                            rec["preview"] = href
+                    if is_meta and href not in rec["meta"]:
+                        rec["meta"].append(href)
+        # Sort meta sidecars by richness: .cm-info.json -> .civitai.info -> .json
+        def _m_rank(p):
+            pl = p.lower()
+            if pl.endswith(".cm-info.json"):
+                return 0
+            if pl.endswith(".civitai.info"):
+                return 1
+            return 2
+        for rec in by_key.values():
+            rec["meta"].sort(key=_m_rank)
+        return cat, by_key
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        futs = [ex.submit(_scan_cat, cat, roots) for cat, roots in _SM_CAT_ROOTS.items()]
+        for fut in futs:
+            try:
+                cat, by_key = fut.result()
+                categories[cat] = by_key
+            except Exception:
+                pass
+
+    out = {"ok": True, "url": url, "categories": categories}
+    with _SM_MODELS_LOCK:
+        _SM_MODELS_CACHE.update({"ts": now, "url": url, "data": out})
+    return out
+
+
+def remote_sm_model_lookup(cat, model_id, idx=None):
+    """Return {'preview': href, 'meta': [hrefs...]} for a ComfyUI model id."""
+    idx = idx or remote_sm_models_index(force=False)
+    by_key = (idx.get("categories") or {}).get(cat) or {}
+    for k in _sm_norm_model_keys(cat, model_id):
+        if k in by_key:
+            return by_key[k]
+    return {"preview": "", "meta": []}
+
+
+def _strip_html(raw_html):
+    import re, html as _html
+    if not raw_html:
+        return ""
+    s = re.sub(r"<\s*br\s*/?>", "\n", str(raw_html), flags=re.I)
+    s = re.sub(r"</\s*(?:p|div|li|h[1-6]|tr)\s*>", "\n", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = _html.unescape(s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
+
+
+def remote_sm_model_info(cat, model_id):
+    """Fetch and normalize Stability Matrix / CivitAI / A1111 JSON metadata for one remote model."""
+    cfg = remote_comfy_get_config()
+    url = _norm_comfy_url(cfg.get("url") or "")
+    ck = (url, str(cat), str(model_id))
+    now = time.time()
+    cached = _SM_META_CACHE.get(ck)
+    if cached and (now - cached[0]) < 600:
+        return cached[1]
+
+    idx = remote_sm_models_index(force=False)
+    hit = remote_sm_model_lookup(cat, model_id, idx=idx)
+    preview = hit.get("preview") or ""
+    meta_hrefs = list(hit.get("meta") or [])
+
+    merged = {
+        "ok": True,
+        "cat": cat,
+        "id": model_id,
+        "title": Path(str(model_id)).stem,
+        "version": "",
+        "base_model": "",
+        "trained_words": [],
+        "preferred_weight": None,
+        "tags": [],
+        "description": "",
+        "notes": "",
+        "civitai_url": "",
+        "preview": preview,
+        "sidecars": meta_hrefs,
+        "raw": {},
+    }
+    words_seen = set()
+    tags_seen = set()
+    for href in meta_hrefs[:3]:
+        try:
+            req = urllib.request.Request(url + href, headers={"User-Agent": "LM-Runner/1.0"})
+            with urllib.request.urlopen(req, timeout=8.0) as r:
+                d = json.loads(r.read().decode("utf-8", errors="replace"))
+            if not isinstance(d, dict):
+                continue
+            merged["raw"][Path(href).name] = d
+            # Title & version
+            m_sub = d.get("model") if isinstance(d.get("model"), dict) else {}
+            t_cand = d.get("ModelName") or d.get("UserTitle") or m_sub.get("name") or ""
+            if t_cand and merged["title"] == Path(str(model_id)).stem:
+                merged["title"] = str(t_cand).strip()
+            v_cand = d.get("VersionName") or (d.get("name") if m_sub else "") or ""
+            if v_cand and not merged["version"]:
+                merged["version"] = str(v_cand).strip()
+            bm = d.get("BaseModel") or d.get("baseModel") or d.get("sd version") or ""
+            if bm and str(bm).lower() != "unknown" and not merged["base_model"]:
+                merged["base_model"] = str(bm).strip()
+            # Trigger words
+            tws = []
+            for key in ("TrainedWords", "trainedWords"):
+                val = d.get(key)
+                if isinstance(val, list):
+                    tws.extend(str(x) for x in val if x)
+                elif isinstance(val, str) and val.strip():
+                    tws.append(val)
+            if isinstance(d.get("activation text"), str) and d["activation text"].strip():
+                tws.append(d["activation text"])
+            for raw_w in tws:
+                for part in str(raw_w).split(","):
+                    w = part.strip()
+                    if w and w.lower() not in words_seen:
+                        words_seen.add(w.lower())
+                        merged["trained_words"].append(w)
+            # Preferred weight
+            pw = d.get("preferred weight")
+            if pw is None and isinstance(d.get("InferenceDefaults"), dict):
+                pw = d["InferenceDefaults"].get("Weight") or d["InferenceDefaults"].get("weight")
+            if pw not in (None, "", 0) and merged["preferred_weight"] is None:
+                try:
+                    merged["preferred_weight"] = float(pw)
+                except Exception:
+                    pass
+            # Tags
+            for tk in ("Tags", "tags"):
+                tv = d.get(tk)
+                if isinstance(tv, list):
+                    for tg in tv:
+                        ts = str(tg or "").strip()
+                        if ts and ts.lower() not in tags_seen:
+                            tags_seen.add(ts.lower())
+                            merged["tags"].append(ts)
+            # Description & notes
+            for dk in ("ModelDescription", "VersionDescription", "description"):
+                dv = d.get(dk)
+                if dv and not merged["description"]:
+                    clean_d = _strip_html(dv)
+                    if clean_d:
+                        merged["description"] = clean_d[:3200]
+            if not merged["description"] and m_sub.get("description"):
+                merged["description"] = _strip_html(m_sub["description"])[:3200]
+            if d.get("notes") and not merged["notes"]:
+                merged["notes"] = _strip_html(d["notes"])[:1200]
+            # CivitAI URL
+            mid = d.get("ModelId") or d.get("modelId") or d.get("CivitaiModelId")
+            vid = d.get("VersionId") or d.get("modelVersionId") or (d.get("id") if m_sub else None)
+            if mid and not merged["civitai_url"]:
+                merged["civitai_url"] = f"https://civitai.com/models/{mid}" + (f"?modelVersionId={vid}" if vid else "")
+        except Exception:
+            continue
+
+    _SM_META_CACHE[ck] = (now, merged)
+    return merged
+
+
+def proxy_remote_sm_asset(rel_path):
+    """Safely fetch an image/preview asset from the remote 5070 Ti /sm-models/ or /sm-images/."""
+    import urllib.parse
+    p = str(rel_path or "").strip()
+    dec = urllib.parse.unquote(p)
+    if ".." in dec or not (dec.startswith("/sm-models/") or dec.startswith("/sm-images/")):
+        raise ValueError("Only /sm-models/ and /sm-images/ paths are allowed.")
+    cfg = remote_comfy_get_config()
+    url = _norm_comfy_url(cfg.get("url") or "")
+    if not url:
+        raise RuntimeError("Remote 5070 Ti URL is not configured.")
+    req = urllib.request.Request(url + p, headers={"User-Agent": "LM-Runner/1.0"})
+    with urllib.request.urlopen(req, timeout=15.0) as r:
+        data = r.read(20 * 1024 * 1024)
+        ctype = r.headers.get("Content-Type") or "application/octet-stream"
+    return data, ctype
+
+
+def _load_sm_sync_state():
+    try:
+        if SM_SYNC_STATE_FILE.is_file():
+            d = json.loads(SM_SYNC_STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                d.setdefault("synced", {})
+                d.setdefault("deleted_remote", [])
+                return d
+    except Exception:
+        pass
+    return {"synced": {}, "deleted_remote": []}
+
+
+def _save_sm_sync_state(st):
+    try:
+        SM_SYNC_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = SM_SYNC_STATE_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
+        tmp.replace(SM_SYNC_STATE_FILE)
+    except Exception:
+        pass
+
+
+def notify_remote_sm_delete(local_rels):
+    """When synced 5070 Ti images are deleted from the local Documents/LM-Runner/Images folder:
+    1) Record them in sm_sync_state.json so future pull-syncs won't re-download them.
+    2) Propagate deletion to the 5070 Ti via POST /lm-sync/delete if the companion ComfyUI sync node is installed."""
+    import urllib.parse
+    with _SM_SYNC_LOCK:
+        st = _load_sm_sync_state()
+        synced = st.get("synced") or {}
+        deleted_set = set(st.get("deleted_remote") or [])
+        remote_to_del = []
+        for lr in (local_rels or []):
+            norm = str(lr or "").replace("\\", "/").strip().lstrip("/")
+            if norm.lower().startswith("flux/"):
+                norm = norm[5:]
+            # Match either by tracked synced map or by 5070ti/<subpath> prefix
+            matched_href = None
+            for r_href, loc_sub in list(synced.items()):
+                if loc_sub.lower() == norm.lower():
+                    matched_href = r_href
+                    del synced[r_href]
+                    break
+            if not matched_href and norm.lower().startswith("5070ti/"):
+                sub = norm[7:]
+                matched_href = "/sm-images/" + urllib.parse.quote(sub, safe="/")
+            if matched_href:
+                deleted_set.add(matched_href)
+                remote_to_del.append(urllib.parse.unquote(matched_href).removeprefix("/sm-images/"))
+        st["synced"] = synced
+        st["deleted_remote"] = sorted(deleted_set)
+        _save_sm_sync_state(st)
+
+    remote_deleted = []
+    remote_supported = False
+    if remote_to_del:
+        cfg = remote_comfy_get_config()
+        url = _norm_comfy_url(cfg.get("url") or "")
+        if url:
+            try:
+                payload = json.dumps({"paths": remote_to_del}).encode("utf-8")
+                req = urllib.request.Request(url + "/lm-sync/delete", payload, {"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=10.0) as r:
+                    rj = json.loads(r.read().decode("utf-8", errors="replace"))
+                    remote_supported = True
+                    remote_deleted = rj.get("deleted") or []
+            except Exception:
+                pass
+    return {"tracked": len(remote_to_del), "remote_supported": remote_supported, "remote_deleted": remote_deleted}
+
+
+def sync_remote_sm_images(force=False, mirror_deletions=True, max_download=80):
+    """Sync remote Stability Matrix /sm-images/ <-> local Documents\\LM-Runner\\Images\\5070ti\\:
+    - Downloads new images from https://jaspers-pc.tail56c836.ts.net/sm-images/ into Documents\\LM-Runner\\Images\\5070ti\\
+    - Mirrors remote deletions locally (removes local 5070ti/ copies that were deleted on the 5070 Ti)
+    - Honors local deletions (never resurrects files you deleted locally unless force=True)
+    - Optionally pushes local-only Documents\\LM-Runner\\Images\\ files to the 5070 Ti if /lm-sync/upload is installed."""
+    import urllib.parse
+    from concurrent.futures import ThreadPoolExecutor
+
+    cfg = remote_comfy_get_config()
+    url = _norm_comfy_url(cfg.get("url") or "")
+    if not cfg.get("enabled", True) or not url:
+        return {"ok": False, "error": "Remote 5070 Ti peer is disabled or unconfigured."}
+
+    img_exts = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    with _SM_SYNC_LOCK:
+        st = _load_sm_sync_state()
+        if force:
+            st["deleted_remote"] = []
+        synced = dict(st.get("synced") or {})
+        deleted_remote = set(st.get("deleted_remote") or [])
+
+        try:
+            remote_files = _sm_walk_files(url, "/sm-images/", max_depth=4, timeout=8.0)
+        except Exception as e:
+            return {"ok": False, "error": f"Could not reach {url}/sm-images/: {e}"}
+
+        remote_imgs = {}
+        for href, label in remote_files:
+            if not label.lower().endswith(img_exts):
+                continue
+            dec = urllib.parse.unquote(href)
+            if not dec.lower().startswith("/sm-images/"):
+                continue
+            rel = dec[len("/sm-images/"):].lstrip("/")
+            if ".." in rel:
+                continue
+            remote_imgs[href] = rel
+
+        # 1. Mirror remote deletions locally: if a previously synced file vanished from 5070 Ti, remove local copy
+        removed_local = []
+        if mirror_deletions:
+            for r_href, loc_sub in list(synced.items()):
+                if r_href not in remote_imgs:
+                    lp = lm_paths.IMAGES_DIR / loc_sub
+                    try:
+                        if lp.is_file():
+                            lp.unlink()
+                            removed_local.append("flux/" + loc_sub.replace("\\", "/"))
+                    except Exception:
+                        pass
+                    del synced[r_href]
+
+        # 2. Download new remote images into Documents\LM-Runner\Images\5070ti\<rel>
+        to_dl = []
+        for r_href, rel in remote_imgs.items():
+            if (not force) and (r_href in deleted_remote):
+                continue
+            loc_sub = "5070ti/" + rel
+            dst = lm_paths.IMAGES_DIR / loc_sub
+            if not dst.is_file():
+                to_dl.append((r_href, loc_sub, dst))
+            else:
+                synced[r_href] = loc_sub
+
+        downloaded = []
+        errors = []
+        def _dl_one(item):
+            r_href, loc_sub, dst = item
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                req = urllib.request.Request(url + r_href, headers={"User-Agent": "LM-Runner/1.0"})
+                with urllib.request.urlopen(req, timeout=20.0) as r:
+                    data = r.read(30 * 1024 * 1024)
+                tmp = dst.with_suffix(dst.suffix + ".part")
+                tmp.write_bytes(data)
+                tmp.replace(dst)
+                return r_href, loc_sub, None
+            except Exception as e:
+                return r_href, loc_sub, str(e)
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for r_href, loc_sub, err in ex.map(_dl_one, to_dl[:max_download]):
+                if err:
+                    errors.append(f"{loc_sub}: {err}")
+                else:
+                    synced[r_href] = loc_sub
+                    downloaded.append("flux/" + loc_sub)
+
+        # 3. Also attempt pushing any pending local deletions to 5070 Ti if /lm-sync/delete is available
+        remote_del_supported = False
+        remote_deleted = []
+        if deleted_remote:
+            rel_dels = [urllib.parse.unquote(h).removeprefix("/sm-images/") for h in deleted_remote if h in remote_imgs]
+            if rel_dels:
+                try:
+                    req = urllib.request.Request(
+                        url + "/lm-sync/delete",
+                        json.dumps({"paths": rel_dels}).encode("utf-8"),
+                        {"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=10.0) as r:
+                        rj = json.loads(r.read().decode("utf-8", errors="replace"))
+                        remote_del_supported = True
+                        remote_deleted = rj.get("deleted") or []
+                        for h in list(deleted_remote):
+                            if urllib.parse.unquote(h).removeprefix("/sm-images/") in remote_deleted:
+                                deleted_remote.discard(h)
+                except Exception:
+                    pass
+
+        st["synced"] = synced
+        st["deleted_remote"] = sorted(deleted_remote)
+        _save_sm_sync_state(st)
+
+    return {
+        "ok": True,
+        "remote_total": len(remote_imgs),
+        "downloaded": len(downloaded),
+        "removed_local": len(removed_local),
+        "remote_deleted": len(remote_deleted),
+        "remote_write_enabled": remote_del_supported,
+        "pending_more": max(0, len(to_dl) - max_download),
+        "errors": errors[:8],
+    }
+
+
 def _shortlist_remote_loras(prompt, loras, chat_context=None, limit=42):
     """Score remote LoRAs against the user's prompt & chat context so the LLM Director gets a compact, relevant catalog."""
     import re

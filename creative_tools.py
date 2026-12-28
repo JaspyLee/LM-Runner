@@ -19,9 +19,10 @@ _comfy_lock = threading.Lock()
 
 def _compute_rocm_reserve_vram_gb():
     """On Windows AMD Strix Halo (8060S), ROCm hipMemGetInfo ignores Vulkan allocations
-    (such as Gufo's loaded LLM) and reports ~127 GB free even when 88+ GB is in use.
-    Measure actual Windows Dedicated GPU Usage and return the --reserve-vram GB value
-    so ComfyUI DynamicVRAM streams cleanly within real free VRAM with zero OOMs."""
+    (such as Gufo's loaded LLM) and reports ~127 GB free even when 87+ GB is in use.
+    Measure actual Windows Dedicated GPU Usage, Free Physical RAM, and Free Commit so
+    ComfyUI packs unified LPDDR5X (both free dedicated GPU + free system RAM, keeping
+    >=4 GB free for Windows core and >=1.8 GB commit headroom) with zero OOMs."""
     try:
         import ctypes
         class _MEMSTAT(ctypes.Structure):
@@ -35,6 +36,8 @@ def _compute_rocm_reserve_vram_gb():
         ms = _MEMSTAT(); ms.dwLength = ctypes.sizeof(ms)
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
         sys_ram_gb = ms.ullTotalPhys / (1024 ** 3)
+        phys_free_gb = ms.ullAvailPhys / (1024 ** 3)
+        commit_free_gb = ms.ullAvailPageFile / (1024 ** 3)
         # 128 GB unified Strix Halo splits into sys_ram_gb + dedicated GPU pool (e.g. 32+96 or 64+64)
         total_unified_gb = 128.0 if sys_ram_gb < 120.0 else sys_ram_gb
         ded_pool_gb = max(16.0, total_unified_gb - sys_ram_gb)
@@ -46,10 +49,16 @@ def _compute_rocm_reserve_vram_gb():
         vals = [float(v.strip('"')) for v in rows[-1].split(",")[1:] if v.strip('"').replace(".", "", 1).isdigit()] if rows else []
         ded_used_gb = (max(vals) / (1024 ** 3)) if vals else 0.0
         if ded_used_gb >= 8.0:
-            actual_free_gb = max(4.5, ded_pool_gb - ded_used_gb - 2.0)
-            # ROCm exposes ~127 GB total (dedicated + shared); reserve everything above actual_free_gb
+            # Pack BOTH remaining dedicated GPU memory AND free physical system RAM
+            # (same 256 GB/s LPDDR5X silicon), keeping >=4 GB physical RAM for Windows core
+            # and staying safely inside Windows virtual commit headroom.
+            ded_free_gb = max(0.0, ded_pool_gb - ded_used_gb - 1.5)
+            ram_packable_gb = max(0.0, phys_free_gb - 4.0)
+            phys_budget_gb = ded_free_gb + ram_packable_gb
+            commit_budget_gb = max(4.5, commit_free_gb - 2.0)
+            active_budget_gb = max(4.5, min(phys_budget_gb, commit_budget_gb))
             rocm_visible_gb = max(ded_pool_gb, total_unified_gb - 1.0)
-            return round(max(4.0, rocm_visible_gb - actual_free_gb), 1)
+            return round(max(4.0, rocm_visible_gb - active_budget_gb), 1)
     except Exception:
         pass
     return None

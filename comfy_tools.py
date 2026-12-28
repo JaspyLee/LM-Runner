@@ -2153,7 +2153,7 @@ def _build_impact_regional_sampler(
     return ["reg_sampler", 0]
 
 
-def _parse_lora_strength(raw_val, default=0.85, lo=-10.0, hi=10.0):
+def _parse_lora_strength(raw_val, default=1.0, lo=-10.0, hi=10.0):
     try:
         v = float(str(raw_val).strip())
         if math.isnan(v) or math.isinf(v):
@@ -2163,18 +2163,31 @@ def _parse_lora_strength(raw_val, default=0.85, lo=-10.0, hi=10.0):
         return default
 
 
-def _split_lora_spec(raw_l, default=0.85, lo=-10.0, hi=10.0):
-    """Split '<name>:<strength>' cleanly supporting negative/leading-dot floats like '-0.75' or '-.5'."""
+_AUTO_LORA_TOKENS = {"auto", "director", "inf", "infinity", "∞", "?"}
+
+
+def _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0):
+    """Split '<name>:<strength|auto>' cleanly supporting negative/leading-dot floats and auto (∞) tokens.
+    Returns (name, strength_or_None, is_auto)."""
     s = str(raw_l or "").strip()
     lp, sep, ls = s.rpartition(":")
     if sep and lp.strip():
+        tok = ls.strip()
+        if tok.lower() in _AUTO_LORA_TOKENS:
+            return lp.strip(), None, True
         try:
-            v = float(ls.strip())
+            v = float(tok)
             if not (math.isnan(v) or math.isinf(v)):
-                return lp.strip(), round(max(lo, min(hi, v)), 3)
+                return lp.strip(), round(max(lo, min(hi, v)), 3), False
         except Exception:
             pass
-    return s, default
+    return s, default, False
+
+
+def _split_lora_spec(raw_l, default=1.0, lo=-10.0, hi=10.0):
+    """Split '<name>:<strength>' cleanly supporting negative/leading-dot floats like '-0.75' or '-.5'."""
+    lname, val, is_auto = _split_lora_spec_ex(raw_l, default=default, lo=lo, hi=hi)
+    return lname, (default if (is_auto or val is None) else val)
 
 
 def direct_remote_sdxl_prompt(
@@ -2285,7 +2298,29 @@ def direct_remote_sdxl_prompt(
         parts.append(f"LOCKED CHECKPOINT (keep exact): {user_ckpt}")
     else:
         parts.append("AVAILABLE CHECKPOINTS (for photorealistic scenes Realism\\cyberrealistic_v120.safetensors, Realism\\realismIllustriousBy_v55BF16.safetensors, Realism\\jibMixIllustrious_v40Ascension.safetensors, and Realism\\vividlense_v10_1880336.safetensors all work well; only pair Illustrious LoRAs with Illustrious checkpoints):\n" + "\n".join(checkpoints[:40]))
-    if user_lora:
+    lora_lookup = {l.replace("/", "\\").lower(): l for l in loras}
+    lora_stem_lookup = {Path(l).stem.lower(): l for l in loras}
+
+    user_lora_entries = []
+    for raw_l in [x.strip() for x in str(user_lora or "").split(",") if x.strip()][:4]:
+        ln, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
+        ln_norm = ln.replace("/", "\\")
+        lhit = lora_lookup.get(ln_norm.lower()) or lora_stem_lookup.get(Path(ln_norm).stem.lower()) or ln_norm
+        user_lora_entries.append((lhit, lstr, is_auto))
+    locked_lora_entries = [(h, s) for h, s, a in user_lora_entries if not a]
+    auto_lora_entries = [h for h, s, a in user_lora_entries if a]
+
+    if auto_lora_entries:
+        ul_lines = ["USER-SELECTED LORAS (MUST use these exact LoRAs):"]
+        for h, s in locked_lora_entries:
+            ul_lines.append(f"- LOCKED WEIGHT (do not change): {h}:{s:.2f}")
+        for h in auto_lora_entries:
+            ul_lines.append(
+                f"- DIRECTOR DECIDES WEIGHT (∞): {h} — you MUST return \"{h}:<weight>\" in the JSON loras array "
+                "choosing the optimal weight (-10.0..10.0) using the MODEL INSTRUCTION GUIDES and user request."
+            )
+        parts.append("\n".join(ul_lines))
+    elif user_lora:
         parts.append(f"LOCKED LORA (keep user's; return empty loras array): {user_lora}")
     elif short_loras:
         parts.append("AVAILABLE LORAS (shortlist relevant to request):\n" + "\n".join(short_loras))
@@ -2305,12 +2340,8 @@ def direct_remote_sdxl_prompt(
             cg = model_guide_tools.ensure_model_guide("checkpoints", user_ckpt, llm_base=llm_base)
             if cg and cg.get("ok") and cg.get("director_brief"):
                 guide_lines.append(f"- [CKPT] `{user_ckpt}`: {cg['director_brief']}")
-        if user_lora:
-            ll_map = {l.replace("/", "\\").lower(): l for l in loras}
-            ls_map = {Path(l).stem.lower(): l for l in loras}
-            for raw_l in [x.strip() for x in str(user_lora).split(",") if x.strip()][:4]:
-                ln, _ = _split_lora_spec(raw_l)
-                lhit = ll_map.get(ln.replace("/", "\\").lower()) or ls_map.get(Path(ln).stem.lower()) or ln
+        if user_lora_entries:
+            for lhit, _, _ in user_lora_entries:
                 lg = model_guide_tools.ensure_model_guide("loras", lhit, llm_base=llm_base)
                 if lg and lg.get("ok") and lg.get("director_brief"):
                     guide_lines.append(f"- [LoRA] `{lhit}`: {lg['director_brief']}")
@@ -2326,8 +2357,6 @@ def direct_remote_sdxl_prompt(
     user_msg = "\n\n".join(parts)
 
     ckpt_lookup = {c.lower(): c for c in checkpoints}
-    lora_lookup = {l.replace("/", "\\").lower(): l for l in loras}
-    lora_stem_lookup = {Path(l).stem.lower(): l for l in loras}
     vae_lookup = {v.lower(): v for v in vaes}
     up_lookup = {u.replace("/", "\\").lower(): u for u in upscalers}
     up_stem_lookup = {Path(u).stem.lower(): u for u in upscalers}
@@ -2372,7 +2401,23 @@ def direct_remote_sdxl_prompt(
                 ck_hit = ckpt_lookup.get(ck_raw.lower()) or next((c for c in checkpoints if Path(c).stem.lower() == Path(ck_raw).stem.lower()), None)
                 if ck_hit:
                     tw["checkpoint"] = ck_hit
-            if (not user_lora) and isinstance(obj.get("loras"), list):
+            if auto_lora_entries and isinstance(obj.get("loras"), list):
+                lora_weights = {}
+                for item in obj["loras"][:6]:
+                    s = str(item or "").strip()
+                    if not s:
+                        continue
+                    lname, lstr, item_auto = _split_lora_spec_ex(s, default=0.80, lo=-10.0, hi=10.0)
+                    if item_auto or lstr is None or abs(lstr) < 0.01:
+                        continue
+                    lname = lname.replace("/", "\\")
+                    hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
+                    if hit:
+                        lora_weights[hit.lower()] = lstr
+                        lora_weights[Path(hit).stem.lower()] = lstr
+                if lora_weights:
+                    tw["lora_weights"] = lora_weights
+            elif (not user_lora) and isinstance(obj.get("loras"), list):
                 picked_loras = []
                 for item in obj["loras"][:3]:
                     s = str(item or "").strip()
@@ -2678,14 +2723,36 @@ def flux_generate(
             # Resolve user-specified + Director-picked LoRAs against remote catalog
             lora_lookup = {x.replace("/", "\\").lower(): x for x in rem_loras}
             lora_stem_lookup = {Path(x).stem.lower(): x for x in rem_loras}
+            dir_weight_map = director_tweaks.get("lora_weights") or {}
             raw_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()] or dir_loras
             resolved_loras = []
+            auto_fallback_idx = set()
             for raw_l in raw_lora_specs[:4]:
-                lname, lstr = _split_lora_spec(raw_l, default=0.8, lo=-10.0, hi=10.0)
+                lname, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
                 lname = lname.replace("/", "\\")
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
                 if hit:
-                    resolved_loras.append((hit, lstr))
+                    if is_auto:
+                        dw = dir_weight_map.get(hit.lower())
+                        if dw is None:
+                            dw = dir_weight_map.get(Path(hit).stem.lower())
+                        if dw is not None:
+                            final_str = _parse_lora_strength(dw, default=1.0, lo=-10.0, hi=10.0)
+                        else:
+                            final_str = None
+                            try:
+                                import model_guide_tools
+                                lg = model_guide_tools.get_cached_guide("loras", hit)
+                                if lg and lg.get("weight_recommended") is not None:
+                                    final_str = _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0)
+                            except Exception:
+                                pass
+                            if final_str is None:
+                                final_str = 1.0
+                                auto_fallback_idx.add(len(resolved_loras))
+                        resolved_loras.append((hit, final_str))
+                    else:
+                        resolved_loras.append((hit, lstr))
 
             # First-use run-once CivitAI / metadata research for any newly-used checkpoint or LoRA
             try:
@@ -2703,6 +2770,12 @@ def flux_generate(
                         flux_job_update(job_id, stage="loading", pct=9, label=f"Researching CivitAI guide for {short_names} (first use)…")
                     with ThreadPoolExecutor(max_workers=3) as ex:
                         list(ex.map(lambda item: model_guide_tools.ensure_model_guide(item[0], item[1]), missing_guides))
+                # Fill any auto-weight LoRAs that fell back to 1.0 before first-use guide research completed
+                for idx in sorted(auto_fallback_idx):
+                    ln, _ = resolved_loras[idx]
+                    lg = model_guide_tools.get_cached_guide("loras", ln)
+                    if lg and lg.get("weight_recommended") is not None:
+                        resolved_loras[idx] = (ln, _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0))
                 # Append top 1-2 missing trigger words from verified LoRA guides onto effective_prompt
                 low_ep = str(effective_prompt or "").lower()
                 added_tw = []

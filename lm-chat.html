@@ -393,7 +393,9 @@ body.noside #side { margin-left: -260px; }
 #comfyMenu .mb-items.grid .mb-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
 #comfyMenu .mb-sublbl { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #comfyMenu .mb-str { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
-#comfyMenu .mb-str input { width: 60px !important; padding: 2px 4px !important; font-size: 11px !important; }
+#comfyMenu .mb-str input.mb-lstr { width: 58px !important; padding: 2px 4px !important; font-size: 11px !important; }
+#comfyMenu .mb-str input.mb-lauto, #comfyMenu input.cm-lauto { width: 14px !important; height: 14px !important; margin: 0 !important; padding: 0 !important; accent-color: var(--accent); cursor: pointer; flex: none; }
+#comfyMenu input.mb-lstr.is-auto, #comfyMenu input#cmLoraStr.is-auto { text-align: center; font-size: 14px !important; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); cursor: default; }
 #comfyMenu .mb-queued { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; margin-top: 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); font-size: 11px; }
 #comfyMenu .mb-qchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); color: var(--text); font-size: 11px; max-width: 210px; }
 #comfyMenu .mb-qchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4633,8 +4635,9 @@ function comfyDefaults() {
     adetailer: 'auto',  // 'auto' | 'face+hands' | 'all' | 'tile' | 'none' | comma-separated exact model paths
     selectedAdetailers: [], // multi-checked detector paths from Model Browser
     lora: '',
-    loraStrength: 0.85,
-    selectedLoras: [],  // [{ name, strength }] multi-checked LoRAs from Model Browser (up to 4)
+    loraStrength: 1.0,
+    loraAuto: false,    // true = ∞ (let Director decide LoRA weight)
+    selectedLoras: [],  // [{ name, strength, auto }] multi-checked LoRAs from Model Browser (up to 4)
     controlnet: '',     // optional checked ControlNet model from Model Browser
     upscaler: '',
   };
@@ -4644,7 +4647,7 @@ const COMFY_ASPECT_DIMS = {
   '16:9': [1344, 768], '9:16': [768, 1344], '3:2': [1248, 832], '2:3': [832, 1248],
   '4:3': [1152, 864], '3:4': [864, 1152], '21:9': [1440, 608],
 };
-function normLoraStr(v, fallback = 0.85) {
+function normLoraStr(v, fallback = 1.0) {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.round(Math.max(-10.0, Math.min(10.0, n)) * 100) / 100;
@@ -4655,22 +4658,26 @@ function comfyCfg() {
   for (const k of Object.keys(def)) if (cfg.comfy[k] === undefined) cfg.comfy[k] = def[k];
   if (!Array.isArray(cfg.comfy.selectedLoras)) cfg.comfy.selectedLoras = [];
   if (!Array.isArray(cfg.comfy.selectedAdetailers)) cfg.comfy.selectedAdetailers = [];
+  if (cfg.comfy.loraAuto === undefined) cfg.comfy.loraAuto = false;
+  if (!cfg.comfy.lora && !cfg.comfy.selectedLoras.length && Number(cfg.comfy.loraStrength) < 0) {
+    cfg.comfy.loraStrength = 1.0;
+  }
   if (!cfg.comfy.selectedLoras.length && cfg.comfy.lora) {
-    cfg.comfy.selectedLoras = [{ name: cfg.comfy.lora, strength: normLoraStr(cfg.comfy.loraStrength) }];
+    cfg.comfy.selectedLoras = [{ name: cfg.comfy.lora, strength: normLoraStr(cfg.comfy.loraStrength), auto: !!cfg.comfy.loraAuto }];
   }
   return cfg.comfy;
 }
 function comfyLoraSpec(c) {
   const list = Array.isArray(c.selectedLoras) && c.selectedLoras.length
     ? c.selectedLoras
-    : (c.lora ? [{ name: c.lora, strength: normLoraStr(c.loraStrength) }] : []);
-  return list.slice(0, 4).map(x => `${x.name}:${normLoraStr(x.strength).toFixed(2)}`).join(',');
+    : (c.lora ? [{ name: c.lora, strength: normLoraStr(c.loraStrength), auto: !!c.loraAuto }] : []);
+  return list.slice(0, 4).map(x => x.auto ? `${x.name}:auto` : `${x.name}:${normLoraStr(x.strength).toFixed(2)}`).join(',');
 }
 function comfyQueuedSummary(c) {
   const chips = [];
   if (c.checkpoint) chips.push({ kind: 'checkpoint', icon: '🎨', label: c.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''), remove: () => { c.checkpoint = ''; } });
   for (const l of (c.selectedLoras || [])) {
-    chips.push({ kind: 'lora', icon: '✨', label: l.name.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') + ' :' + normLoraStr(l.strength).toFixed(2), remove: () => { c.selectedLoras = c.selectedLoras.filter(x => x.name !== l.name); c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : ''; } });
+    chips.push({ kind: 'lora', icon: '✨', label: l.name.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') + (l.auto ? ' :∞' : (' :' + normLoraStr(l.strength).toFixed(2))), remove: () => { c.selectedLoras = c.selectedLoras.filter(x => x.name !== l.name); c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : ''; c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : false; } });
   }
   if ((c.selectedAdetailers || []).length) {
     for (const d of c.selectedAdetailers) {
@@ -4766,6 +4773,7 @@ let _mbSubTab = 'loras';      // 'checkpoints' | 'loras' | 'adetailers' | 'vaes'
 let _mbView = 'grid';         // 'grid' | 'list'
 let _mbFilter = '';
 let _mbOnlyChecked = false;
+let _mbLastScrollKey = '';
 function smLookupAsset(cat, id) {
   const byKey = (_smModelsMeta && _smModelsMeta.categories && _smModelsMeta.categories[cat]) || {};
   let s = String(id || '').trim().replace(/\\/g, '/');
@@ -4920,6 +4928,11 @@ async function loadComfyStudioInfo(forceRemote = false) {
 }
 function renderComfyMenu() {
   const m = $('comfyMenu'); if (!m) return;
+  const prevMbList = m.querySelector('#mbList');
+  const prevMbScroll = prevMbList ? prevMbList.scrollTop : 0;
+  const prevMenuScroll = m.scrollTop;
+  const prevCmTab = m.dataset.cmTab || '';
+  m.dataset.cmTab = _cmTab;
   const c = comfyCfg();
   const rem = _comfyAssets.remote || { online: false, enabled: true, url: 'https://jaspers-pc.tail56c836.ts.net', checkpoints: [], loras: [] };
   const isRem = c.family === 'remote_sdxl';
@@ -4938,6 +4951,9 @@ function renderComfyMenu() {
   if (c.lora && activeLoras.includes(c.lora) && !shownLoras.includes(c.lora)) shownLoras.unshift(c.lora);
   const loraOpts = '<option value="">' + (isRem ? '🤖 Auto (Director picks from ' + activeLoras.length + ')' : 'None') + '</option>' +
     shownLoras.map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l.replace(/^Lora\\/i, '')) + '</option>').join('');
+  const firstSel = (c.selectedLoras && c.selectedLoras.length) ? c.selectedLoras[0] : null;
+  const cmLoraIsAuto = firstSel ? !!firstSel.auto : !!c.loraAuto;
+  const cmLoraNum = normLoraStr(firstSel ? firstSel.strength : c.loraStrength);
   const ckptOpts = '<option value="">🤖 Auto (Director picks from ' + (rem.checkpoints || []).length + ')</option>' +
     (rem.checkpoints || []).map(k => '<option value="' + esc(k) + '"' + (c.checkpoint === k ? ' selected' : '') + '>' + esc(k) + '</option>').join('');
   const sdxlVaes = (rem.vaes || []).filter(v => !/flux|pixel_space|^ae\.safetensors$/i.test(v));
@@ -5050,6 +5066,16 @@ function renderComfyMenu() {
           const prevSrc = (smHit && smHit.preview) ? (BRIDGE + '/flux/sm-proxy?path=' + encodeURIComponent(smHit.preview)) : '';
           const hasMeta = !!(smHit && ((smHit.meta && smHit.meta.length) || smHit.preview));
           const lObj = curSub.k === 'loras' && chk ? (c.selectedLoras || []).find(x => x.name === it.id) : null;
+          const lAuto = !!(lObj && lObj.auto);
+          const lVal = normLoraStr(lObj ? lObj.strength : 1.0).toFixed(2);
+          const lCtrlHtml = lObj
+            ? ('<div class="mb-str" data-stop="1"><span>Str</span>' +
+                '<input type="checkbox" class="mb-lauto" data-lname="' + esc(it.id) + '" title="Let Director decide weight (∞)"' + (lAuto ? ' checked' : '') + '>' +
+                (lAuto
+                  ? ('<input type="text" class="mb-lstr is-auto" data-lname="' + esc(it.id) + '" value="∞" readonly title="Director decides weight (uncheck to set fixed value)">')
+                  : ('<input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-10" max="10" step="0.05" value="' + lVal + '" title="LoRA strength (-10.0 to +10.0)">')) +
+              '</div>')
+            : '';
           if (_mbView === 'grid') {
             return '<div class="mb-card' + (chk ? ' sel' : '') + '" data-mbid="' + esc(it.id) + '" title="' + esc(it.id) + '">' +
               '<div class="mb-thumb">' +
@@ -5060,7 +5086,7 @@ function renderComfyMenu() {
               '<div style="min-width:0;flex:1">' +
                 '<div class="mb-name">' + esc(it.name) + '</div>' +
                 '<div class="mb-sublbl">' + esc(it.folder || '') + '</div>' +
-                (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-10" max="10" step="0.05" value="' + normLoraStr(lObj.strength).toFixed(2) + '"></div>') : '') +
+                lCtrlHtml +
               '</div>' +
             '</div>';
           }
@@ -5071,7 +5097,7 @@ function renderComfyMenu() {
               '<div class="mb-name">' + esc(it.name) + '</div>' +
               '<div class="mb-sublbl">' + esc(it.folder || '') + '</div>' +
             '</div>' +
-            (lObj ? ('<div class="mb-str" data-stop="1"><span>Str</span><input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-10" max="10" step="0.05" value="' + normLoraStr(lObj.strength).toFixed(2) + '"></div>') : '') +
+            lCtrlHtml +
             '<button type="button" class="mb-info-btn" data-stop="1" data-mbinfo="' + esc(it.id) + '" data-mbname="' + esc(it.name) + '" title="' + (hasMeta ? 'Inspect model metadata & trigger words' : 'Inspect model info') + '">ⓘ</button>' +
           '</div>';
         }).join('') : '<div style="padding:18px;text-align:center;color:var(--muted)">No matching ' + curSub.k + (rem.online ? '.' : ' (5070 Ti offline).') + '</div>') +
@@ -5083,6 +5109,15 @@ function renderComfyMenu() {
         '<button type="button" id="mbBackStudio">🎛️ Back to Studio</button>' +
         '<a href="' + esc(rem.url || comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
       '</div>';
+
+    const scrollKey = `${_mbSubTab}|${_mbFilter}|${_mbOnlyChecked ? 1 : 0}|${_mbView}`;
+    const newMbList = m.querySelector('#mbList');
+    if (newMbList && prevMbList && scrollKey === _mbLastScrollKey) {
+      newMbList.scrollTop = prevMbScroll;
+      requestAnimationFrame(() => { if (newMbList.isConnected) newMbList.scrollTop = prevMbScroll; });
+    }
+    _mbLastScrollKey = scrollKey;
+    if (prevCmTab === _cmTab) m.scrollTop = prevMenuScroll;
 
     m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
     m.querySelectorAll('.cm-tab[data-cmtab]').forEach(b => { b.onclick = () => { _cmTab = b.dataset.cmtab; renderComfyMenu(); }; });
@@ -5108,12 +5143,31 @@ function renderComfyMenu() {
     m.querySelectorAll('[data-qrm]').forEach(b => {
       b.onclick = (e) => { e.stopPropagation(); const q = qChips[+b.dataset.qrm]; if (q) { q.remove(); saveCfg(); syncComfyBtn(); renderComfyMenu(); } };
     });
+    m.querySelectorAll('.mb-lauto').forEach(chk => {
+      chk.onclick = e => e.stopPropagation();
+      chk.onchange = e => {
+        e.stopPropagation();
+        const item = (c.selectedLoras || []).find(x => x.name === chk.dataset.lname);
+        if (item) {
+          item.auto = chk.checked;
+          if (!item.auto && !Number.isFinite(Number(item.strength))) item.strength = 1.0;
+          if (c.lora === item.name) c.loraAuto = item.auto;
+          saveCfg(); renderComfyMenu();
+        }
+      };
+    });
     m.querySelectorAll('.mb-lstr').forEach(inp => {
       inp.onclick = e => e.stopPropagation();
       inp.onchange = e => {
         e.stopPropagation();
         const item = (c.selectedLoras || []).find(x => x.name === inp.dataset.lname);
-        if (item) { item.strength = normLoraStr(inp.value); if (c.lora === item.name) c.loraStrength = item.strength; saveCfg(); renderComfyMenu(); }
+        if (item) {
+          if (item.auto || String(inp.value).trim() === '∞') return;
+          item.auto = false;
+          item.strength = normLoraStr(inp.value);
+          if (c.lora === item.name) { c.loraStrength = item.strength; c.loraAuto = false; }
+          saveCfg(); renderComfyMenu();
+        }
       };
     });
     m.querySelectorAll('.mb-info-btn[data-mbinfo]').forEach(btn => {
@@ -5131,9 +5185,10 @@ function renderComfyMenu() {
           if (idx >= 0) c.selectedLoras.splice(idx, 1);
           else {
             if (c.selectedLoras.length >= 4) c.selectedLoras.shift();
-            c.selectedLoras.push({ name: id, strength: normLoraStr(c.loraStrength) });
+            c.selectedLoras.push({ name: id, strength: 1.0, auto: false });
           }
           c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
+          c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : false;
         } else if (curSub.k === 'checkpoints') {
           c.checkpoint = (c.checkpoint === id) ? '' : id;
           if (c.checkpoint && c.family !== 'remote_sdxl' && c.family !== 'auto') c.family = 'remote_sdxl';
@@ -5234,10 +5289,14 @@ function renderComfyMenu() {
         '</select><select id="cmBest" style="width:74px" title="Best-of-N Consistency Filter">' +
           [1,2,3,4].map(n => '<option value="' + n + '"' + ((c.bestOf||1)===n?' selected':'') + '>' + n + '×</option>').join('') +
         '</select></div></div>' +
-      '<div><div class="cm-lbl"><span>LoRA' + (activeLoras.length > 20 ? (' (' + activeLoras.length + ')') : '') + '</span><span id="cmLoraStrVal">' + (c.lora ? ('str ' + normLoraStr(c.loraStrength)) : (isRem ? 'Director Auto' : 'None')) + '</span></div>' +
+      '<div><div class="cm-lbl"><span>LoRA' + (activeLoras.length > 20 ? (' (' + activeLoras.length + ')') : '') + '</span><span id="cmLoraStrVal">' + (c.lora ? (cmLoraIsAuto ? 'str ∞ (Director)' : ('str ' + cmLoraNum)) : (isRem ? 'Director Auto' : 'None')) + '</span></div>' +
         (activeLoras.length > 20 ? ('<input type="text" id="cmLoraSearch" placeholder="Filter LoRAs…" value="' + esc(_cmLoraFilter) + '" style="width:100%;margin-bottom:4px;font-size:11px;padding:3px 6px">') : '') +
-        '<div style="display:flex;gap:4px"><select id="cmLora">' + loraOpts + '</select>' +
-        '<input type="number" id="cmLoraStr" min="-10" max="10" step="0.05" value="' + normLoraStr(c.loraStrength) + '" style="width:70px" title="LoRA strength (-10.0 to +10.0; negative inverts/suppresses the LoRA; supports ±7 sliders)"></div></div>' +
+        '<div style="display:flex;gap:4px;align-items:center"><select id="cmLora">' + loraOpts + '</select>' +
+        '<input type="checkbox" id="cmLoraAuto" class="cm-lauto" title="Let Director decide LoRA weight (∞)"' + (cmLoraIsAuto ? ' checked' : '') + '>' +
+        (cmLoraIsAuto
+          ? '<input type="text" id="cmLoraStr" class="is-auto" value="∞" readonly style="width:66px" title="Director decides LoRA weight (uncheck to enter a fixed value)">'
+          : '<input type="number" id="cmLoraStr" min="-10" max="10" step="0.05" value="' + cmLoraNum + '" style="width:66px" title="LoRA strength (-10.0 to +10.0; negative inverts/suppresses the LoRA; supports ±7 sliders)">') +
+        '</div></div>' +
       '<div><div class="cm-lbl"><span>Upscaler Model</span><span>LLM Director</span></div>' +
         '<div style="display:flex;gap:4px"><select id="cmUp">' + upOpts + '</select>' +
         '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt/LoRA selection" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +
@@ -5248,6 +5307,7 @@ function renderComfyMenu() {
       '<button type="button" id="cmReset">↺ Reset</button>' +
       '<a href="' + esc(isRem && rem.url ? rem.url : comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ' + (isRem ? '5070 Ti UI' : 'ComfyUI UI') + '</a>' +
     '</div>';
+  if (prevCmTab === _cmTab) m.scrollTop = prevMenuScroll;
   m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
   m.querySelectorAll('.cm-tab[data-cmtab]').forEach(b => { b.onclick = () => { _cmTab = b.dataset.cmtab; renderComfyMenu(); }; });
   m.querySelectorAll('[data-qrm]').forEach(b => {
@@ -5311,12 +5371,26 @@ function renderComfyMenu() {
   m.querySelector('#cmBest').onchange = (e) => { c.bestOf = +e.target.value || 1; saveCfg(); renderComfyMenu(); };
   m.querySelector('#cmLora').onchange = (e) => {
     c.lora = e.target.value;
-    c.selectedLoras = c.lora ? [{ name: c.lora, strength: normLoraStr(c.loraStrength) }] : [];
+    c.selectedLoras = c.lora ? [{ name: c.lora, strength: c.loraAuto ? 1.0 : normLoraStr(c.loraStrength, 1.0), auto: !!c.loraAuto }] : [];
     saveCfg(); syncComfyBtn(); renderComfyMenu();
   };
+  m.querySelector('#cmLoraAuto').onchange = (e) => {
+    c.loraAuto = e.target.checked;
+    if (!c.loraAuto && !c.lora && Number(c.loraStrength) < 0) c.loraStrength = 1.0;
+    if (c.selectedLoras && c.selectedLoras.length >= 1) {
+      c.selectedLoras[0].auto = c.loraAuto;
+      if (!c.loraAuto) c.selectedLoras[0].strength = normLoraStr(c.selectedLoras[0].strength, 1.0);
+    }
+    saveCfg(); renderComfyMenu();
+  };
   m.querySelector('#cmLoraStr').onchange = (e) => {
+    if (c.loraAuto || String(e.target.value).trim() === '∞') return;
+    c.loraAuto = false;
     c.loraStrength = normLoraStr(e.target.value);
-    if (c.selectedLoras && c.selectedLoras.length === 1) c.selectedLoras[0].strength = c.loraStrength;
+    if (c.selectedLoras && c.selectedLoras.length >= 1) {
+      c.selectedLoras[0].strength = c.loraStrength;
+      c.selectedLoras[0].auto = false;
+    }
     saveCfg(); renderComfyMenu();
   };
   m.querySelector('#cmUp').onchange = (e) => { c.upscaler = e.target.value; saveCfg(); };

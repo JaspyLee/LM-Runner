@@ -3,7 +3,7 @@ results into the agent workspace. Only these workflows are exposed; the agent pi
     multiview(prompt, out_dir, seed, steps, image=None)  6 views of one object (MV-Adapter on SDXL): front, front-right,
                                                          right, back, left, front-left (azimuth 0, 45, 90, 180, 270, 315)
 Usable from the bridge (agent tools) and from the command line:  python comfy_tools.py "<prompt>" <out_dir>"""
-import json, shutil, struct, sys, threading, time, urllib.request, uuid
+import json, math, shutil, struct, sys, threading, time, urllib.request, uuid
 from pathlib import Path
 import lm_paths
 
@@ -2153,6 +2153,30 @@ def _build_impact_regional_sampler(
     return ["reg_sampler", 0]
 
 
+def _parse_lora_strength(raw_val, default=0.85, lo=-2.0, hi=2.0):
+    try:
+        v = float(str(raw_val).strip())
+        if math.isnan(v) or math.isinf(v):
+            return default
+        return round(max(lo, min(hi, v)), 3)
+    except Exception:
+        return default
+
+
+def _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0):
+    """Split '<name>:<strength>' cleanly supporting negative/leading-dot floats like '-0.75' or '-.5'."""
+    s = str(raw_l or "").strip()
+    lp, sep, ls = s.rpartition(":")
+    if sep and lp.strip():
+        try:
+            v = float(ls.strip())
+            if not (math.isnan(v) or math.isinf(v)):
+                return lp.strip(), round(max(lo, min(hi, v)), 3)
+        except Exception:
+            pass
+    return s, default
+
+
 def direct_remote_sdxl_prompt(
     prompt,
     checkpoints,
@@ -2219,7 +2243,7 @@ def direct_remote_sdxl_prompt(
         "1) `caption`: crisp Illustrious/SDXL positive prompt combining quality tags + concrete visual descriptors.\n"
         "2) `negative`: tailored negative prompt (always include hand anatomy guards like 'extra fingers, too many fingers, six fingers, fused fingers, mutated hands' whenever people/hands appear).\n"
         "3) `checkpoint`: exact filename from AVAILABLE CHECKPOINTS (Anime\\ for anime, 2.5D\\ for painterly/2.5D/3DCG, Realism\\ for photographic, Toon\\ for cartoon).\n"
-        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (0.45..0.95) ONLY when clearly helpful (for complex character poses/hands on Illustrious, `Lora\\Quality Modifiers\\illustriousXLv01_stabilizer_v1.198.safetensors:0.55` helps keep 5-finger anatomy clean!).\n"
+        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (range -2.0..2.0; normally 0.45..0.95 positive to add a style/concept, or negative like -0.35..-1.0 when inverting/suppressing a trait such as slider LoRAs, de-glossing, or when the user asks for negative LoRA weight) ONLY when clearly helpful (for complex character poses/hands on Illustrious, `Lora\\Quality Modifiers\\illustriousXLv01_stabilizer_v1.198.safetensors:0.55` helps keep 5-finger anatomy clean!).\n"
         "5) Full ComfyUI node controls:\n"
         "   - `sampler`: one of euler_ancestral (anime/expressive), dpmpp_2m_sde (detailed/realistic), dpmpp_2m (clean/fast), dpmpp_sde, euler, heun, uni_pc\n"
         "   - `scheduler`: one of normal, karras (best with dpmpp), sgm_uniform, simple, beta, exponential\n"
@@ -2329,11 +2353,10 @@ def direct_remote_sdxl_prompt(
                     s = str(item or "").strip()
                     if not s:
                         continue
-                    lp, _, ls = s.rpartition(":")
-                    if lp and ls.replace(".", "", 1).replace("-", "", 1).isdigit():
-                        lname, lstr = lp.strip().replace("/", "\\"), max(0.2, min(1.2, float(ls)))
-                    else:
-                        lname, lstr = s.replace("/", "\\"), 0.75
+                    lname, lstr = _split_lora_spec(s, default=0.75, lo=-2.0, hi=2.0)
+                    lname = lname.replace("/", "\\")
+                    if abs(lstr) < 1e-4:
+                        continue
                     hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
                     if hit and not any(x.startswith(hit + ":") for x in picked_loras):
                         picked_loras.append(f"{hit}:{lstr:.2f}")
@@ -2633,11 +2656,8 @@ def flux_generate(
             raw_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()] or dir_loras
             resolved_loras = []
             for raw_l in raw_lora_specs[:4]:
-                lp, _, ls = raw_l.rpartition(":")
-                if lp and ls.replace(".", "", 1).replace("-", "", 1).isdigit():
-                    lname, lstr = lp.strip().replace("/", "\\"), max(-2.0, min(2.0, float(ls)))
-                else:
-                    lname, lstr = raw_l.replace("/", "\\"), 0.8
+                lname, lstr = _split_lora_spec(raw_l, default=0.8, lo=-2.0, hi=2.0)
+                lname = lname.replace("/", "\\")
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
                 if hit:
                     resolved_loras.append((hit, lstr))
@@ -2738,7 +2758,7 @@ def flux_generate(
                 dn_parts.append(route_note)
             dn_parts.extend([gpu_lbl, ckpt_short])
             if resolved_loras:
-                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(Path(x[0]).stem[:24] for x in resolved_loras) + ")")
+                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(f"{Path(x[0]).stem[:22]}:{x[1]:g}" for x in resolved_loras) + ")")
             dn_parts.append(" ".join(tools_used))
             if director_tweaks.get("note"):
                 dn_parts.append(director_tweaks["note"])
@@ -3091,9 +3111,7 @@ def flux_generate(
                 applied_loras.append("krea2_style_reference.safetensors:1.0")
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    parts = raw_l.rsplit(":", 1)
-                    lname = parts[0].strip()
-                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3145,9 +3163,7 @@ def flux_generate(
             model_ref = ["1s", 0]
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    parts = raw_l.rsplit(":", 1)
-                    lname = parts[0].strip()
-                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3201,9 +3217,7 @@ def flux_generate(
             applied_loras = []
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    parts = raw_l.rsplit(":", 1)
-                    lname = parts[0].strip()
-                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3255,9 +3269,7 @@ def flux_generate(
             applied_loras = []
             if (lora or "").strip():
                 for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                    parts = raw_l.rsplit(":", 1)
-                    lname = parts[0].strip()
-                    lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                    lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
                     if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                         lname += ".safetensors"
                     if (lora_dir / lname).is_file():
@@ -3456,9 +3468,7 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
         lora_dir = COMFY_DIR / "models" / "loras"
         if (lora or "").strip():
             for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-                parts = raw_l.rsplit(":", 1)
-                lname = parts[0].strip()
-                lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+                lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
                 if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                     lname += ".safetensors"
                 if (lora_dir / lname).is_file():
@@ -3571,11 +3581,8 @@ def remote_adetailer(
     lora_lookup = {x.replace("/", "\\").lower(): x for x in rem_loras}
     lora_stem_lookup = {Path(x).stem.lower(): x for x in rem_loras}
     for lidx, raw_l in enumerate([x.strip() for x in str(lora or "").split(",") if x.strip()][:3]):
-        lp, _, ls = raw_l.rpartition(":")
-        if lp and ls.replace(".", "", 1).replace("-", "", 1).isdigit():
-            lname, lstr = lp.strip().replace("/", "\\"), max(-2.0, min(2.0, float(ls)))
-        else:
-            lname, lstr = raw_l.replace("/", "\\"), 0.75
+        lname, lstr = _split_lora_spec(raw_l, default=0.75, lo=-2.0, hi=2.0)
+        lname = lname.replace("/", "\\")
         hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
         if hit:
             ln = f"ad_lora_{lidx}"
@@ -4263,9 +4270,7 @@ def live2d_mascot_outfit(
     lora_dir = COMFY_DIR / "models" / "loras"
     if (lora or "").strip():
         for lidx, raw_l in enumerate(x.strip() for x in str(lora).split(",") if x.strip()):
-            parts = raw_l.rsplit(":", 1)
-            lname = parts[0].strip()
-            lstrength = float(parts[1]) if (len(parts) == 2 and parts[1].replace(".", "", 1).replace("-", "", 1).isdigit()) else 0.85
+            lname, lstrength = _split_lora_spec(raw_l, default=0.85, lo=-2.0, hi=2.0)
             if not lname.lower().endswith(".safetensors") and (lora_dir / (lname + ".safetensors")).is_file():
                 lname += ".safetensors"
             if (lora_dir / lname).is_file():

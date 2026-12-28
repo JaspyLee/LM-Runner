@@ -2297,6 +2297,31 @@ def direct_remote_sdxl_prompt(
     if upscalers and not user_upscaler:
         fast_ups = [u for u in upscalers if not any(slow in u.lower() for slow in ("dat", "swinir", "yandereneoxl", "8x"))]
         parts.append("AVAILABLE UPSCALERS:\n" + "\n".join((fast_ups or upscalers)[:12]))
+    # Run-once CivitAI & sidecar instruction guides (locked models auto-research once; shortlisted read from cache)
+    try:
+        import model_guide_tools
+        guide_lines = []
+        if user_ckpt:
+            cg = model_guide_tools.ensure_model_guide("checkpoints", user_ckpt, llm_base=llm_base)
+            if cg and cg.get("ok") and cg.get("director_brief"):
+                guide_lines.append(f"- [CKPT] `{user_ckpt}`: {cg['director_brief']}")
+        if user_lora:
+            ll_map = {l.replace("/", "\\").lower(): l for l in loras}
+            ls_map = {Path(l).stem.lower(): l for l in loras}
+            for raw_l in [x.strip() for x in str(user_lora).split(",") if x.strip()][:4]:
+                ln, _ = _split_lora_spec(raw_l)
+                lhit = ll_map.get(ln.replace("/", "\\").lower()) or ls_map.get(Path(ln).stem.lower()) or ln
+                lg = model_guide_tools.ensure_model_guide("loras", lhit, llm_base=llm_base)
+                if lg and lg.get("ok") and lg.get("director_brief"):
+                    guide_lines.append(f"- [LoRA] `{lhit}`: {lg['director_brief']}")
+        guide_lines.extend(model_guide_tools.get_cached_briefs("checkpoints", checkpoints[:30], max_items=6))
+        guide_lines.extend(model_guide_tools.get_cached_briefs("loras", short_loras, max_items=8))
+        if guide_lines:
+            # Deduplicate preserving order
+            dedup = list(dict.fromkeys(guide_lines))[:14]
+            parts.append("MODEL INSTRUCTION GUIDES (follow these verified CivitAI/metadata weights, trigger words, and best practices):\n" + "\n".join(dedup))
+    except Exception:
+        pass
     parts.append(f"USER REQUEST:\n{raw}\nReturn the JSON object.")
     user_msg = "\n\n".join(parts)
 
@@ -2661,6 +2686,40 @@ def flux_generate(
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
                 if hit:
                     resolved_loras.append((hit, lstr))
+
+            # First-use run-once CivitAI / metadata research for any newly-used checkpoint or LoRA
+            try:
+                import model_guide_tools
+                from concurrent.futures import ThreadPoolExecutor
+                missing_guides = []
+                if chosen_ckpt and not model_guide_tools.has_guide("checkpoints", chosen_ckpt):
+                    missing_guides.append(("checkpoints", chosen_ckpt))
+                for ln, _ in resolved_loras:
+                    if not model_guide_tools.has_guide("loras", ln):
+                        missing_guides.append(("loras", ln))
+                if missing_guides:
+                    short_names = ", ".join(Path(x[1]).stem[:22] for x in missing_guides[:3])
+                    if job_id:
+                        flux_job_update(job_id, stage="loading", pct=9, label=f"Researching CivitAI guide for {short_names} (first use)…")
+                    with ThreadPoolExecutor(max_workers=3) as ex:
+                        list(ex.map(lambda item: model_guide_tools.ensure_model_guide(item[0], item[1]), missing_guides))
+                # Append top 1-2 missing trigger words from verified LoRA guides onto effective_prompt
+                low_ep = str(effective_prompt or "").lower()
+                added_tw = []
+                for ln, lstr in resolved_loras:
+                    if abs(lstr) < 0.05:
+                        continue
+                    lg = model_guide_tools.get_cached_guide("loras", ln)
+                    if not lg:
+                        continue
+                    for tw in (lg.get("trigger_words") or [])[:2]:
+                        tws = str(tw or "").strip()
+                        if tws and len(tws) >= 2 and tws.lower() not in low_ep and tws.lower() not in [x.lower() for x in added_tw]:
+                            added_tw.append(tws)
+                if added_tw:
+                    effective_prompt = (effective_prompt.rstrip(", ") + ", " + ", ".join(added_tw[:6])).strip(", ")
+            except Exception:
+                pass
 
             # Resolve full ComfyUI pipeline controls (honoring locked_layout when re-rolling prompt-only or seed-only)
             sampler_name = (ll.get("sampler") if (ll and ll.get("sampler") in _SDXL_SAMPLERS) else None) or director_tweaks.get("sampler") or "euler_ancestral"

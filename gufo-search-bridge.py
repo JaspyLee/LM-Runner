@@ -246,6 +246,14 @@ spec_bt.loader.exec_module(browser_tools)
 TOOLS.update(browser_tools.TOOLS)
 ALLOWED_ARGS.update(browser_tools.ALLOWED)
 
+# Run-once CivitAI & sidecar metadata Director guide tool (civitai.com <-> civitai.red aware)
+spec_mg = importlib.util.spec_from_file_location("model_guide_tools", Path(__file__).with_name("model_guide_tools.py"))
+model_guide_tools = importlib.util.module_from_spec(spec_mg)
+sys.modules["model_guide_tools"] = model_guide_tools
+spec_mg.loader.exec_module(model_guide_tools)
+TOOLS.update(model_guide_tools.TOOLS)
+ALLOWED_ARGS.update(model_guide_tools.ALLOWED)
+
 # ---- Agent mode: file tools that work only inside one folder ----
 # The model can list, read and write files and download from the web, all inside WORKSPACE (never outside it: paths
 # are resolved and checked). Nothing is ever run or opened. Downloads go to WORKSPACE\downloads, http(s) only, not
@@ -1175,6 +1183,29 @@ class Handler(BaseHTTPRequestHandler):
                 if not cat or not mid:
                     return self._send(400, {"ok": False, "error": "Provide cat and id"})
                 return self._send(200, comfy_tools.remote_sm_model_info(cat, mid))
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": str(e)})
+        if parsed_req.path == "/flux/model-guides":
+            try:
+                import model_guide_tools
+                return self._send(200, model_guide_tools.list_guides())
+            except Exception as e:
+                return self._send(500, {"ok": False, "items": [], "error": str(e)})
+        if parsed_req.path == "/flux/model-guide":
+            try:
+                import model_guide_tools
+                qs = parse_qs(parsed_req.query)
+                cat = (qs.get("cat") or [""])[0].strip().lower()
+                mid = (qs.get("id") or [""])[0].strip()
+                refresh = str((qs.get("refresh") or ["0"])[0]).lower() in ("1", "true", "yes")
+                cached_only = str((qs.get("cached_only") or ["0"])[0]).lower() in ("1", "true", "yes")
+                if not cat or not mid:
+                    return self._send(400, {"ok": False, "error": "Provide cat and id"})
+                if cached_only:
+                    g = model_guide_tools.get_cached_guide(cat, mid)
+                    return self._send(200, {"ok": True, "exists": bool(g), "guide": g})
+                res = model_guide_tools.ensure_model_guide(cat, mid, force=refresh)
+                return self._send(200 if res.get("ok") else 500, res)
             except Exception as e:
                 return self._send(500, {"ok": False, "error": str(e)})
         if parsed_req.path == "/flux/sm-proxy":

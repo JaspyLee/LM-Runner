@@ -561,8 +561,26 @@ $miAwakeAc.add_Click({
 })
 [void]$miTools.DropDownItems.Add($miAwakeAc)
 [void]$menu.Items.Add('-')
+$miRestartBridge = $menu.Items.Add('Restart Search Bridge (:8089)')
 $miExit    = $menu.Items.Add('Exit LM-Runner')
 $tray.ContextMenuStrip = $menu
+
+function Restart-Bridge {
+    if ($script:bridge -and -not $script:bridge.HasExited) {
+        try { $script:bridge.Kill() } catch { }
+    }
+    try {
+        $pids8089 = netstat -ano -p TCP | Select-String '127\.0\.0\.1:8089.*LISTENING' | ForEach-Object { ($_ -split '\s+')[-1] } | Select-Object -Unique
+        foreach ($p in $pids8089) {
+            if ($p -match '^\d+$') { & "$env:SystemRoot\System32\taskkill.exe" /PID $p /T /F | Out-Null }
+        }
+    } catch { }
+    Start-Sleep -Milliseconds 350
+    $script:bridge = Start-Process -FilePath "$root\mcp-venv\Scripts\python.exe" -ArgumentList '-I', "`"$root\gufo-search-bridge.py`"" `
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logsDir\search-bridge.out.log" -RedirectStandardError "$logsDir\search-bridge.log"
+    $tray.ShowBalloonTip(3000, 'LM-Runner', 'Search Bridge (:8089) restarted without touching the loaded LLM.', 'Info')
+}
+$miRestartBridge.add_Click({ Restart-Bridge })
 
 $miAgent.add_Click({ Open-Agent $false })
 $tray.add_DoubleClick({ Start-Process "$root\lm-chat.html" })
@@ -615,6 +633,7 @@ $timer.add_Tick({
     if (Test-Path $ctl) {
         $want = ("" + (Get-Content $ctl -TotalCount 1 -ErrorAction SilentlyContinue)).Trim()
         Remove-Item $ctl -Force -ErrorAction SilentlyContinue
+        if ($want -eq 'restart-bridge') { Restart-Bridge; return }
         if ($want -eq 'pair') { Start-Pair; return }
         if ($want -match '^halobox\|') {
             # LM Chat asked for a halo-box model: halobox|<file>|<mode>

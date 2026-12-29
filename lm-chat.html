@@ -356,9 +356,9 @@ body.noside #side { margin-left: -260px; }
 .msg:hover .msg-del, .msg:focus-within .msg-del, .msg-del:focus-visible { opacity: .82; pointer-events: auto; }
 .msg-del:hover { opacity: 1 !important; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 14%, var(--panel)); }
 @media (hover: none) { .msg-del { opacity: .38; pointer-events: auto; } }
-#delMsgDlg { max-width: 420px; }
-#delMsgDlg .del-prev { margin: 10px 0 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12.5px; color: var(--muted); max-height: 110px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-#delMsgDlg .btns button.danger { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; }
+#delMsgDlg, #replaceGenDlg { max-width: 420px; }
+#delMsgDlg .del-prev, #replaceGenDlg .del-prev { margin: 10px 0 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 12.5px; color: var(--muted); max-height: 110px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+#delMsgDlg .btns button.danger, #replaceGenDlg .btns button.danger { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; }
 #delMsgDlg .btns button.danger-soft { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
 #delMsgDlg .btns button.danger-soft:hover { background: color-mix(in srgb, var(--danger) 20%, var(--bg)); }
 /* Dynamic ComfyUI Studio Popover (#comfyMenu) */
@@ -1468,7 +1468,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
             <button type="button" id="docImgEnhanceBtn" class="dimg-btn" aria-expanded="false" title="Upscale, refine, or run ADetailer based on available GPUs">⚡ Enhance <span class="dimg-caret">▾</span></button>
             <div id="docImgEnhanceDrop" class="dimg-drop" hidden></div>
           </div>
-          <button type="button" id="docImgIterateBtn" class="dimg-btn accent" title="Load this image's prompt, checkpoint, LoRAs, seed, and settings from PNG metadata to iterate">🔁 Iterate</button>
+          <button type="button" id="docImgIterateBtn" class="dimg-btn accent" title="Load this image's prompt, checkpoint, LoRAs, and settings with a new random seed">🔁 Iterate</button>
           <button type="button" id="docImgInfoBtn" aria-expanded="false" title="View PNG metadata, Vision description, and re-scan with Vision LLM">🏷️ Info</button>
           <a id="docImgDl" download title="Download full-resolution image">⬇</a>
           <a id="docImgRaw" target="_blank" rel="noopener" title="Open full image in new tab">↗</a>
@@ -1742,6 +1742,15 @@ OPENAI_API_KEY=lm-runner
     <button type="button" id="delMsgCancel">Cancel</button>
     <button type="button" class="danger-soft" id="delMsgPair" hidden>Delete with reply</button>
     <button type="button" class="danger" id="delMsgConfirm">Delete</button>
+  </div>
+</dialog>
+<dialog id="replaceGenDlg" aria-label="Replace prior generation">
+  <h3>Replace prior generation?</h3>
+  <p class="dim" id="replaceGenDesc">This will permanently delete the prior generation and replace it with a new one.</p>
+  <div class="del-prev" id="replaceGenPrev"></div>
+  <div class="btns">
+    <button type="button" id="replaceGenCancel">Cancel</button>
+    <button type="button" class="danger" id="replaceGenConfirm">Replace</button>
   </div>
 </dialog>
 <dialog id="imgLightbox" aria-label="Image viewer">
@@ -2136,7 +2145,10 @@ function msgEl(m, i, archived) {
       };
       meta.append(bt);
     }
-    if (last) { const re = document.createElement('button'); re.textContent = 'Regenerate'; re.onclick = regenerate; meta.append(re); }
+    if (last) {
+      const re = document.createElement('button'); re.textContent = 'Regenerate'; re.onclick = () => regenerate({ replace: false }); meta.append(re);
+      const rep = document.createElement('button'); rep.textContent = 'Replace'; rep.title = 'Permanently delete the prior generation and replace it with a new one'; rep.onclick = askReplaceLastGen; meta.append(rep);
+    }
     if (m.trace) {
       const ins = document.createElement('button'); ins.textContent = '🔍 Inspect'; ins.title = 'Open Harness X-Ray: prompt payload, rounds, tool calls, and KV cache stats';
       ins.onclick = () => openXray(m);
@@ -2624,11 +2636,22 @@ function paint(el, m, live) {
       };
       bar.append(meta, dl);
       if (g.rel && !g.psdRel && !g.charId && !g.outfitId) {
-        bar.append(mkCardMenu('✎ Use ▾', 'Edit this image in Imagine, /studio, ask the vision model, or tag PNG metadata', () => [
-          { label: (cfg.comfy && cfg.comfy.imagineMode) ? '🎨 Edit in Direct Imagine' : '✎ Edit Ref (/imagine)', sub: 'img2img', run: () => attachImgToComposer('imagine') },
-          { label: '🎭 Mask Edit (/studio)', sub: 'SAM 2', run: () => attachImgToComposer('studio') },
-          { label: '👁️ Ask Vision Model', sub: 'chat', run: () => attachImgToComposer('vision') },
-          { label: '🏷️ Vision Tag PNG', sub: 'metadata', run: async (trigBtn) => {
+        bar.append(mkCardMenu('✎ Use ▾', 'Edit this image in Imagine, /studio, ask the vision model, send prompt, or tag PNG metadata', () => {
+          const origP = g.upsampledPrompt || g.prompt || '';
+          const sendP = (txt) => {
+            if (!txt) return;
+            const inp = $('input');
+            inp.value = ((cfg.comfy && cfg.comfy.imagineMode) ? '' : '/imagine ') + txt;
+            grow(); inp.focus();
+          };
+          const items = [
+            { label: (cfg.comfy && cfg.comfy.imagineMode) ? '🎨 Edit in Direct Imagine' : '✎ Edit Ref (/imagine)', sub: 'img2img', run: () => attachImgToComposer('imagine') },
+            { label: '🎭 Mask Edit (/studio)', sub: 'SAM 2', run: () => attachImgToComposer('studio') },
+            { label: '👁️ Ask Vision Model', sub: 'chat', run: () => attachImgToComposer('vision') },
+          ];
+          if (origP) items.push({ label: '📝 Send Original Prompt', sub: 'composer', run: () => sendP(origP) });
+          if (g.visionCaption) items.push({ label: '👁️ Send Revised Vision Prompt', sub: 'composer', run: () => sendP(g.visionCaption) });
+          items.push({ label: '🏷️ Vision Tag PNG', sub: 'metadata', run: async (trigBtn) => {
             const origTxt = trigBtn.textContent; trigBtn.disabled = true; trigBtn.textContent = '⏳ Tagging…';
             try {
               const r = await fetch(BRIDGE + '/flux/vision-caption', {
@@ -2647,8 +2670,9 @@ function paint(el, m, live) {
               trigBtn.textContent = '⚠ Err';
               setTimeout(() => { trigBtn.textContent = origTxt; trigBtn.disabled = false; }, 2200);
             }
-          } },
-        ]));
+          } });
+          return items;
+        }));
       }
       if (g.upsampledPrompt || g.prompt) {
         const cpBtn = document.createElement('button'); cpBtn.type = 'button'; cpBtn.textContent = '📋 Prompt'; cpBtn.title = 'Copy the exact Director prompt used for this image';
@@ -3325,22 +3349,57 @@ async function send() {
   }
   await answer(null, { directImagine: directImaginePre });
 }
-async function regenerate() {
+function askReplaceLastGen() {
+  if (ctrl || !cur || !Array.isArray(cur.msgs) || !cur.msgs.length) return;
+  const lastBot = [...cur.msgs].reverse().find(x => x && x.role === 'assistant');
+  if (!lastBot) return;
+  const imgs = (lastBot.genImages || []).map(g => g && g.rel).filter(Boolean);
+  const rawPrev = imgs.length
+    ? ('Files to delete: ' + imgs.join(', ') + ((lastBot.text || '').trim() ? ('\n\n' + lastBot.text.trim()) : ''))
+    : ((lastBot.text || '').trim() || '(empty generation)');
+  $('replaceGenPrev').textContent = rawPrev.length > 260 ? (rawPrev.slice(0, 257) + '…') : rawPrev;
+  $('replaceGenDlg').showModal();
+}
+$('replaceGenCancel').onclick = () => $('replaceGenDlg').close();
+$('replaceGenConfirm').onclick = () => { $('replaceGenDlg').close(); regenerate({ replace: true }); };
+
+async function regenerate(opts = {}) {
   if (ctrl) return;
+  const isReplace = !!(opts && typeof opts === 'object' && opts.replace === true);
   let lastAssistant = null;
   while (cur.msgs.length && cur.msgs[cur.msgs.length - 1].role !== 'user') {
     const popped = cur.msgs.pop();
     if (!lastAssistant && popped && popped.role === 'assistant') lastAssistant = popped;
   }
   if (!cur.msgs.length) return;
-  // Archive the previous assistant response (plus any earlier archived takes) so the user can inspect, swap, or fork from it
+  if (isReplace && lastAssistant && Array.isArray(lastAssistant.genImages) && lastAssistant.genImages.length) {
+    const delPaths = [];
+    for (const g of lastAssistant.genImages) {
+      if (!g) continue;
+      for (const rel of [g.rel, g.gridRel, g.overlayRel]) {
+        if (rel && typeof rel === 'string' && !rel.startsWith('data:') && !delPaths.includes(rel)) delPaths.push(rel);
+      }
+    }
+    if (delPaths.length) {
+      try {
+        await fetch(BRIDGE + '/workspace/delete', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dir: activeProjectDir(), paths: delPaths }),
+        });
+        if (docView === 'images') refreshDocImages();
+      } catch { }
+    }
+  }
+  // Archive previous assistant response unless Replace permanently discards it
   const priorVersions = [];
   if (lastAssistant) {
     if (Array.isArray(lastAssistant.versions)) {
       for (const pv of lastAssistant.versions) priorVersions.push(pv);
     }
-    const snap = snapshotVersion(lastAssistant);
-    if (snap) priorVersions.push(snap);
+    if (!isReplace) {
+      const snap = snapshotVersion(lastAssistant);
+      if (snap) priorVersions.push(snap);
+    }
   }
   const archivedVersions = priorVersions.slice(-20);
   const lastUser = cur.msgs[cur.msgs.length - 1];
@@ -10944,7 +11003,7 @@ function renderDocImgGrid() {
     };
     const qacts = document.createElement('div'); qacts.className = 'dimg-qacts';
     if (it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || '')) {
-      const qIt = document.createElement('button'); qIt.type = 'button'; qIt.textContent = '🔁'; qIt.title = 'Iterate: load this image\'s prompt, checkpoint, LoRAs, seed & settings';
+      const qIt = document.createElement('button'); qIt.type = 'button'; qIt.textContent = '🔁'; qIt.title = 'Iterate: load prompt, checkpoint, LoRAs & settings with a new random seed';
       qIt.onclick = (e) => { e.stopPropagation(); iterateFromImageMeta(it, qIt); };
       qacts.append(qIt);
     }
@@ -11513,11 +11572,9 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
     c.loraAuto = resolvedLoras.length === 0;
 
     if (rawSeed != null && /^\d+$/.test(String(rawSeed).trim())) {
-      c.seed = String(rawSeed).trim();
       c.lastSeed = Number(rawSeed);
-    } else {
-      c.seed = '';
     }
+    c.seed = ''; // Always iterate with a new random seed
     if (rawSteps != null && Number.isFinite(Number(rawSteps)) && Number(rawSteps) >= 4) {
       c.steps = Math.max(4, Math.min(60, Math.round(Number(rawSteps))));
       c.speed = 'auto';
@@ -11571,7 +11628,7 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
     const summary = [
       matchedCkpt ? matchedCkpt.split(/[\\/]/).pop().replace(/\.(safetensors|ckpt)$/i, '') : (c.family || ''),
       resolvedLoras.length ? `${resolvedLoras.length} LoRA${resolvedLoras.length === 1 ? '' : 's'}` : '',
-      c.seed ? `seed ${c.seed}` : '',
+      'new random seed',
       c.steps ? `${c.steps}st` : '',
       rawVae ? rawVae.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : '',
       sizeFlag || (c.aspect && c.aspect !== 'auto' ? c.aspect : ''),
@@ -11623,36 +11680,51 @@ function renderDocImgMetaDrawer(it, d) {
     d.has_comfy_workflow ? '✓ Comfy workflow' : '',
     (d.raw_keys && d.raw_keys.length) ? ('Chunks: ' + d.raw_keys.join(', ')) : '',
   ].filter(Boolean);
+  const origPrimary = dirP || origP;
   drawer.innerHTML =
     '<div class="dim-head">' +
       '<b>🏷️ Image Metadata — ' + esc(it.name || '') + '</b>' +
-      '<button type="button" class="dim-btn" id="docImgDrawerIterate" title="Load prompt, checkpoint, LoRAs, seed & settings into Studio & composer">🔁 Iterate</button>' +
+      '<button type="button" class="dim-btn" id="docImgDrawerIterate" title="Load prompt, checkpoint, LoRAs & settings with a new random seed">🔁 Iterate</button>' +
       '<button type="button" class="dim-btn" id="docImgRescanVis" title="Scan image with active LLM vision layer and atomically rewrite/reorganize PNG Description metadata">👁️ ' + (visCap ? 'Re-scan Vision' : 'Scan with Vision') + '</button>' +
       '<button type="button" class="dim-btn" id="docImgMetaClose" title="Close metadata drawer">✕</button>' +
     '</div>' +
-    '<div><div class="dim-lbl"><span>👁️ Vision Description (PNG Description)</span>' +
-      (visCap ? '<span><button type="button" class="dim-btn" id="docImgCopyVis">📋 Copy</button> <button type="button" class="dim-btn" id="docImgUseVis">✨ Use as Prompt</button></span>' : '') +
+    '<div><div class="dim-lbl"><span>📝 Original Prompt</span>' +
+      (origPrimary ? '<span><button type="button" class="dim-btn" id="docImgCopyOrig">📋 Copy</button> <button type="button" class="dim-btn" id="docImgSendOrig">✨ Send to Prompt</button></span>' : '') +
+    '</div>' +
+    (origPrimary
+      ? '<div class="dim-box">' + esc(origPrimary) + '</div>'
+      : '<div class="dim-box" style="color:var(--muted)">No original prompt recorded in this image\'s metadata.</div>') +
+    '</div>' +
+    (origP && dirP && origP !== dirP
+      ? '<div><div class="dim-lbl"><span>User Request</span><span><button type="button" class="dim-btn" id="docImgSendUser">✨ Send to Prompt</button></span></div><div class="dim-box" style="color:var(--muted)">' + esc(origP) + '</div></div>'
+      : '') +
+    '<div><div class="dim-lbl"><span>👁️ Revised Prompt (Vision Tag — More Details)</span>' +
+      (visCap ? '<span><button type="button" class="dim-btn" id="docImgCopyVis">📋 Copy</button> <button type="button" class="dim-btn" id="docImgSendVis">✨ Send to Prompt</button></span>' : '') +
     '</div>' +
     (visCap
       ? '<div class="dim-box">' + esc(visCap) + '</div>'
       : '<div class="dim-box" style="color:var(--muted)">No vision caption stored in this PNG yet. Click <b>Scan with Vision</b> to inspect and tag it.</div>') +
     '</div>' +
     (pills.length ? '<div class="dim-grid">' + pills.map(p => '<span class="dim-pill">' + esc(p) + '</span>').join('') + '</div>' : '') +
-    (loras.length ? '<div style="font-size:11px;color:var(--muted)"><b>LoRAs:</b> ' + esc(loras.join(', ')) + '</div>' : '') +
-    (dirP ? '<div><div class="dim-lbl"><span>Director / Workflow Prompt</span><button type="button" class="dim-btn" id="docImgCopyDir">📋 Copy</button></div><div class="dim-box">' + esc(dirP) + '</div></div>' : '') +
-    (origP && origP !== dirP ? '<div><div class="dim-lbl"><span>Original User Prompt</span></div><div class="dim-box" style="color:var(--muted)">' + esc(origP) + '</div></div>' : '');
-  const closeB = drawer.querySelector('#docImgMetaClose');
-  if (closeB) closeB.onclick = () => { drawer.hidden = true; if ($('docImgInfoBtn')) { $('docImgInfoBtn').classList.remove('on'); $('docImgInfoBtn').setAttribute('aria-expanded', 'false'); } };
-  const copyV = drawer.querySelector('#docImgCopyVis');
-  if (copyV) copyV.onclick = () => flash(copyV, visCap);
-  const useV = drawer.querySelector('#docImgUseVis');
-  if (useV) useV.onclick = () => {
+    (loras.length ? '<div style="font-size:11px;color:var(--muted)"><b>LoRAs:</b> ' + esc(loras.join(', ')) + '</div>' : '');
+  const sendToPrompt = (txt) => {
+    if (!txt) return;
     const inp = $('input');
-    inp.value = ((cfg.comfy && cfg.comfy.imagineMode) ? '' : '/imagine ') + visCap;
+    inp.value = ((cfg.comfy && cfg.comfy.imagineMode) ? '' : '/imagine ') + txt;
     grow(); if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); } inp.focus();
   };
-  const copyD = drawer.querySelector('#docImgCopyDir');
-  if (copyD) copyD.onclick = () => flash(copyD, dirP);
+  const closeB = drawer.querySelector('#docImgMetaClose');
+  if (closeB) closeB.onclick = () => { drawer.hidden = true; if ($('docImgInfoBtn')) { $('docImgInfoBtn').classList.remove('on'); $('docImgInfoBtn').setAttribute('aria-expanded', 'false'); } };
+  const copyO = drawer.querySelector('#docImgCopyOrig');
+  if (copyO) copyO.onclick = () => flash(copyO, origPrimary);
+  const sendO = drawer.querySelector('#docImgSendOrig');
+  if (sendO) sendO.onclick = () => sendToPrompt(origPrimary);
+  const sendU = drawer.querySelector('#docImgSendUser');
+  if (sendU) sendU.onclick = () => sendToPrompt(origP);
+  const copyV = drawer.querySelector('#docImgCopyVis');
+  if (copyV) copyV.onclick = () => flash(copyV, visCap);
+  const sendV = drawer.querySelector('#docImgSendVis');
+  if (sendV) sendV.onclick = () => sendToPrompt(visCap);
   const iterB = drawer.querySelector('#docImgDrawerIterate');
   if (iterB) iterB.onclick = () => iterateFromImageMeta(it, iterB);
   const rescanB = drawer.querySelector('#docImgRescanVis');

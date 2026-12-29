@@ -730,7 +730,7 @@ def _llm_refine_batch(items: list[dict[str, Any]], folders: list[str], category:
         return {}
 
 
-def get_status(target: str = "remote") -> dict[str, Any]:
+def get_status(target: str = "local") -> dict[str, Any]:
     """Return discovered folders, unfiled counts, move endpoint support, and auto-scan state."""
     st = _load_state()
     if target == "local":
@@ -1095,8 +1095,11 @@ def run_classifier(
     }
 
 
-def maybe_trigger_auto_scan(debounce_secs: float = 45.0) -> None:
-    """Non-blocking debounced background scan for newly downloaded 5070 Ti models."""
+def maybe_trigger_auto_scan(debounce_secs: float = 45.0, target: str = "local") -> None:
+    """Non-blocking debounced background scan for newly downloaded local Z13 models.
+    (The remote 5070 Ti PC runs its own independent Rust Smart Sorter via sorter.rs.)"""
+    if target != "local":
+        return
     now = time.time()
     with _AUTO_SCAN_LOCK:
         if _AUTO_SCAN_STATE["running"] or (now - _AUTO_SCAN_STATE["last_ts"]) < debounce_secs:
@@ -1109,18 +1112,17 @@ def maybe_trigger_auto_scan(debounce_secs: float = 45.0) -> None:
             st = _load_state()
             if not st.get("auto_classify_new", True):
                 return
-            url, enabled = _remote_base_url()
-            if not enabled:
+            cat = discover_local_catalog()
+            folders = cat.get("folders") or {}
+            if not folders.get("loras") and not folders.get("checkpoints"):
                 return
-            move_ok = _probe_remote_move_supported(url)
             run_classifier(
                 mode="new",
                 scope="both",
-                dry_run=(not move_ok),
+                dry_run=False,
                 use_llm=True,
                 limit=20,
-                target="remote",
-                base_url=url,
+                target="local",
             )
         except Exception:
             pass

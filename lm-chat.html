@@ -5347,7 +5347,7 @@ async function openModelMetaModal(cat, id, fallbackName) {
     $('mmBody').innerHTML = '<div class="err">Failed to load metadata: ' + esc(e.message || String(e)) + '</div>';
   }
 }
-let _clState = { tab: 'folders', status: null, result: null, target: 'remote', scope: 'both', useLlm: true, busy: false, updScope: 'all', updLimit: 50, updForce: false, updFilter: 'all', updBusy: false, updResult: null };
+let _clState = { tab: 'folders', status: null, result: null, target: 'local', scope: 'both', useLlm: true, busy: false, updScope: 'all', updLimit: 50, updForce: false, updFilter: 'all', updBusy: false, updResult: null };
 let _civitUpdateMap = new Map(); // lowercase normalized model path/stem -> update item
 function _indexCivitUpdates(items) {
   _civitUpdateMap = new Map();
@@ -5506,8 +5506,10 @@ function renderClassifyModal() {
   const autoOn = st.auto_classify_new !== false;
   const warnHtml = st.ok === false
     ? '<div style="padding:8px 10px;border-radius:8px;border:1px solid rgba(244,63,94,.45);background:rgba(244,63,94,.1);font-size:12px">⚠ ' + esc(st.error || 'Target offline') + '</div>'
-    : (!moveOk && _clState.target === 'remote'
-      ? '<div style="padding:8px 10px;border-radius:8px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.1);font-size:11.5px">ℹ <b>Dry-run / preview ready:</b> 5070 Ti host does not expose <code>POST /sm-api/models/move</code> yet. You can audit &amp; preview classifications now, and add the move endpoint to the 5070 Ti <code>init.py</code> to enable one-click refiling.</div>'
+    : (_clState.target === 'remote'
+      ? (!moveOk
+        ? '<div style="padding:8px 10px;border-radius:8px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.1);font-size:11.5px">ℹ <b>Dry-run / preview ready:</b> 5070 Ti host does not expose <code>POST /sm-api/models/move</code> yet. You can audit &amp; preview classifications now, and add the move endpoint to the 5070 Ti <code>init.py</code> to enable one-click refiling.</div>'
+        : '<div style="padding:8px 10px;border-radius:8px;border:1px solid rgba(56,189,248,.38);background:rgba(56,189,248,.08);font-size:11.5px">ℹ <b>5070 Ti Smart Sorter active:</b> Your 5070 Ti PC handles its own automatic post-download filing (<code>auto_file_new_downloads</code>). Use this view for manual audits; automatic filing here is scoped to <b>Local Z13 ComfyUI</b>.</div>')
       : '');
   const foldersHtml = st.ok
     ? ('<div class="cl-folders">' +
@@ -5563,8 +5565,8 @@ function renderClassifyModal() {
   body.innerHTML = tabsHtml +
     '<div class="cl-bar">' +
       '<select id="clTarget" style="font-size:11.5px;padding:4px 7px">' +
-        '<option value="remote"' + (_clState.target === 'remote' ? ' selected' : '') + '>5070 Ti (Illustrious)</option>' +
         '<option value="local"' + (_clState.target === 'local' ? ' selected' : '') + '>Local Z13 ComfyUI</option>' +
+        '<option value="remote"' + (_clState.target === 'remote' ? ' selected' : '') + '>5070 Ti (Manual Audit)</option>' +
       '</select>' +
       '<select id="clScope" style="font-size:11.5px;padding:4px 7px">' +
         '<option value="both"' + (_clState.scope === 'both' ? ' selected' : '') + '>LoRAs + Checkpoints (' + (cntL + cntC) + ' unfiled)</option>' +
@@ -5574,7 +5576,7 @@ function renderClassifyModal() {
       '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer"><input type="checkbox" id="clUseLlm"' + (_clState.useLlm ? ' checked' : '') + '> LLM tie-break</label>' +
       '<button type="button" class="cm-pill on" id="clAuditBtn"' + (_clState.busy ? ' disabled' : '') + '>' + (_clState.busy ? '⏳ Scanning…' : '🔍 Audit Unfiled') + '</button>' +
       '<button type="button" class="cm-pill" id="clNewBtn"' + (_clState.busy ? ' disabled' : '') + '>🆕 Scan New Only</button>' +
-      '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;margin-left:auto;cursor:pointer" title="Automatically scan and refile newly downloaded 5070 Ti models into your subfolders"><input type="checkbox" id="clAutoChk"' + (autoOn ? ' checked' : '') + '> Auto-classify new</label>' +
+      '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;margin-left:auto;cursor:pointer" title="Automatically scan and refile newly downloaded local Z13 models (5070 Ti handles its own filing)"><input type="checkbox" id="clAutoChk"' + (autoOn ? ' checked' : '') + '> Auto-classify new (Local Z13)</label>' +
     '</div>' +
     warnHtml +
     foldersHtml +

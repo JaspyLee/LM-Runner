@@ -1155,7 +1155,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/flux/status":
             try:
                 import comfy_tools
-                return self._send(200, comfy_tools.flux_models())
+                st = comfy_tools.flux_models()
+                try:
+                    import model_classifier
+                    model_classifier.maybe_trigger_auto_scan(target="local")
+                except Exception:
+                    pass
+                return self._send(200, st)
             except Exception as e:
                 return self._send(500, {"ready": False, "error": str(e)})
         if parsed_req.path == "/flux/remote":
@@ -1164,12 +1170,6 @@ class Handler(BaseHTTPRequestHandler):
                 qs = parse_qs(parsed_req.query)
                 force = str((qs.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
                 rem_st = comfy_tools.remote_comfy_status(force=force)
-                if rem_st.get("online"):
-                    try:
-                        import model_classifier
-                        model_classifier.maybe_trigger_auto_scan()
-                    except Exception:
-                        pass
                 return self._send(200, rem_st)
             except Exception as e:
                 return self._send(500, {"ok": False, "online": False, "error": str(e)})
@@ -1177,7 +1177,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 import model_classifier
                 qs = parse_qs(parsed_req.query)
-                tgt = (qs.get("target") or ["remote"])[0].strip().lower() or "remote"
+                tgt = (qs.get("target") or ["local"])[0].strip().lower() or "local"
                 return self._send(200, model_classifier.get_status(target=tgt))
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
@@ -1858,7 +1858,7 @@ class Handler(BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(n) if 0 < n < 2_000_000 else b"{}")
                 action = str(req.get("action") or "audit").strip().lower()
-                tgt = str(req.get("target") or "remote").strip().lower() or "remote"
+                tgt = str(req.get("target") or "local").strip().lower() or "local"
                 if action == "set_auto":
                     return self._send(200, model_classifier.set_auto_classify(bool(req.get("auto_classify_new"))))
                 if action == "apply":

@@ -23,6 +23,22 @@ _FLUX_HIST_LOCK = threading.Lock()
 _REMOTE_LOCK = threading.Lock()
 _REMOTE_CACHE = {"ts": 0.0, "url": "", "data": None}
 _ACTIVE_JOB_BACKEND = {}  # job_id -> base_url for interrupt routing
+_LAST_LOCAL_RENDER_SIG = {"key": None, "thumb": None}
+
+
+def _img_thumb_sig(path):
+    """Return (mean_tuple, std_tuple, bytes_64x64_rgb) for stuck-framebuffer / NaN-frame detection."""
+    from PIL import Image, ImageStat
+    im = Image.open(path).convert("RGB")
+    st = ImageStat.Stat(im)
+    tb = im.resize((64, 64), Image.Resampling.BILINEAR).tobytes()
+    return tuple(st.mean), tuple(st.stddev), tb
+
+
+def _thumb_mad(b1, b2):
+    if not b1 or not b2 or len(b1) != len(b2):
+        return 255.0
+    return sum(abs(x - y) for x, y in zip(b1, b2)) / len(b1)
 
 
 def _norm_comfy_url(url):
@@ -3702,20 +3718,17 @@ def flux_generate(
             flux_job_init(job_id, variant=info["variant"], width=w, height=h, prompt=prompt)
         v_tag = info["variant"] + ((" · Turbo" if fast_mode == "turbo" else (" · Fast Draft" if fast_mode == "fast" else "")) if is_flux3 else "")
         flux_job_update(job_id, variant=v_tag, width=w, height=h, max_steps=st, stage="loading", label=f"Preparing {v_tag}…")
-    # Free cached ComfyUI weights when switching between FLUX 3 / Krea 2 / Z-Image / FLUX 2.
-    # If Windows virtual commit headroom is tight (<14 GB), recycle local ComfyUI cleanly so
-    # comfy-aimdo releases all prior hostbuf commit pages before loading the new model family.
+    # Always recycle local ComfyUI cleanly when switching between FLUX 3 / Krea 2 / Z-Image / FLUX 2.
+    # On Windows ROCm, POST /free inside comfy-aimdo DynamicVRAM under tight VRAM can leave stale
+    # framebuffer mappings causing every subsequent model to emit identical rainbow noise.
     if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != cur_fam:
-        _comfy_free()
         try:
             import creative_tools
-            _, _, commit_free_gb = creative_tools._windows_mem_gb()
-            if commit_free_gb < 14.0:
-                if job_id:
-                    flux_job_update(job_id, stage="loading", label=f"Flushing prior model memory for {info['variant']}…", pct=3)
-                creative_tools._restart_comfy()
+            if job_id:
+                flux_job_update(job_id, stage="loading", label=f"Recycling local ComfyUI for {info['variant']}…", pct=3)
+            creative_tools._restart_comfy()
         except Exception:
-            pass
+            _comfy_free()
     _LAST_FLUX_FAMILY = cur_fam
     c = float(cfg if cfg is not None else info["default_cfg"])
     has_quoted_text = bool((expected_text or "").strip()) or ('"' in str(prompt)) or ('\u201c' in str(prompt))
@@ -4056,6 +4069,36 @@ def flux_generate(
         grid_info = next((i for i in imgs if "_grid" in i["filename"]), None)
         best_src = COMFY_DIR / "output" / best_info.get("subfolder", "") / best_info["filename"]
         grid_src = (COMFY_DIR / "output" / grid_info.get("subfolder", "") / grid_info["filename"]) if grid_info else None
+        # Auto-detect blank/NaN or stuck ROCm DynamicVRAM framebuffer (identical pixels across distinct prompt/seed)
+        try:
+            mean_rgb, std_rgb, thumb = _img_thumb_sig(best_src)
+            cur_key = (effective_prompt, sd, cur_fam)
+            is_blank = (max(mean_rgb) < 3.0 and max(std_rgb) < 2.0)
+            is_stuck = (
+                _LAST_LOCAL_RENDER_SIG["thumb"] is not None
+                and _LAST_LOCAL_RENDER_SIG["key"] != cur_key
+                and _thumb_mad(thumb, _LAST_LOCAL_RENDER_SIG["thumb"]) < 1.0
+            )
+            if is_blank or is_stuck:
+                if job_id:
+                    flux_job_update(job_id, stage="loading", label="Detected stale/blank GPU buffer — recycling ComfyUI & retrying…", step=0, pct=5)
+                try:
+                    import creative_tools
+                    creative_tools._restart_comfy()
+                except Exception:
+                    time.sleep(2.0)
+                imgs_r, secs_r = _run(wf, timeout=600, job_id=job_id)
+                total_secs += secs_r
+                if imgs_r:
+                    best_info = next((i for i in imgs_r if "_best" in i["filename"]), imgs_r[0])
+                    grid_info = next((i for i in imgs_r if "_grid" in i["filename"]), None)
+                    best_src = COMFY_DIR / "output" / best_info.get("subfolder", "") / best_info["filename"]
+                    grid_src = (COMFY_DIR / "output" / grid_info.get("subfolder", "") / grid_info["filename"]) if grid_info else None
+                    _, _, thumb = _img_thumb_sig(best_src)
+            _LAST_LOCAL_RENDER_SIG["key"] = cur_key
+            _LAST_LOCAL_RENDER_SIG["thumb"] = thumb
+        except Exception:
+            pass
         rep_path = COMFY_DIR / "output" / f"{rep_prefix}_report.json"
         rep_data = json.loads(rep_path.read_text(encoding="utf-8")) if rep_path.is_file() else None
 
@@ -4107,15 +4150,13 @@ def flux_generate(
         flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
     # Keep fast models (e.g. Z-Image Turbo) hot in RAM when commit headroom is healthy,
     # but if a heavy model (e.g. Krea 2 under a fixed 90 GB pagefile) leaves <5 GB Windows
-    # commit free, unload/stop idle ComfyUI immediately so Windows never hits 0x800705AF.
+    # commit free, stop idle ComfyUI directly (avoiding POST /free ROCm VRAM corruption)
+    # so Windows never hits 0x800705AF.
     try:
         import creative_tools
         _, _, post_commit_gb = creative_tools._windows_mem_gb()
         if post_commit_gb < 5.0:
-            _comfy_free()
-            _, _, post_commit_gb = creative_tools._windows_mem_gb()
-            if post_commit_gb < 5.0:
-                creative_tools._stop_comfy()
+            creative_tools._stop_comfy()
     except Exception:
         pass
     return out, total_secs, meta

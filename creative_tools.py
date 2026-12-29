@@ -60,8 +60,9 @@ def _compute_rocm_reserve_vram_gb():
             ded_free_gb = max(0.0, ded_pool_gb - ded_used_gb - 1.5)
             ram_packable_gb = max(0.0, phys_free_gb - 5.0)
             phys_budget_gb = ded_free_gb + ram_packable_gb
-            commit_budget_gb = max(4.0, commit_free_gb - 5.5)
-            active_budget_gb = max(4.0, min(phys_budget_gb, commit_budget_gb))
+            commit_budget_gb = max(6.0, commit_free_gb - 5.5)
+            floor_gb = 12.0 if commit_free_gb >= 16.0 else 6.0
+            active_budget_gb = max(floor_gb, min(phys_budget_gb, commit_budget_gb))
             rocm_visible_gb = max(ded_pool_gb, total_unified_gb - 1.0)
             return round(max(4.0, rocm_visible_gb - active_budget_gb), 1)
     except Exception:
@@ -73,13 +74,16 @@ def _stop_comfy():
     """Terminate local ComfyUI on :8188 so Windows immediately reclaims all comfy-aimdo + ROCm commit pages."""
     global _comfy
     with _comfy_lock:
+        stopped_any = False
         if _comfy is not None and _comfy.poll() is None:
             try:
                 _comfy.terminate()
                 _comfy.wait(timeout=5)
+                stopped_any = True
             except Exception:
                 try:
                     _comfy.kill()
+                    stopped_any = True
                 except Exception:
                     pass
             _comfy = None
@@ -98,9 +102,12 @@ def _stop_comfy():
                             pids.add(int(parts[-1]))
                 for pid in pids:
                     subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=5, creationflags=0x08000000)
-                time.sleep(1.0)
+                    stopped_any = True
             except Exception:
                 pass
+        if stopped_any:
+            # Give Windows WDDM/ROCm time to reclaim VRAM & commit pages before recalculating --reserve-vram
+            time.sleep(2.0)
 
 
 def _restart_comfy():
@@ -121,7 +128,7 @@ def _ensure_comfy():
             # is ~10x faster than math fallback (16 ms vs 163 ms per DiT attention pass).
             env.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
             cmd = [str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
-                   "--use-pytorch-cross-attention", "--bf16-unet", "--fp32-vae",
+                   "--use-pytorch-cross-attention", "--bf16-unet",
                    "--enable-dynamic-vram", "--fast-disk",
                    "--disable-auto-launch", "--preview-method", "auto",
                    "--listen", "127.0.0.1", "--port", "8188"]

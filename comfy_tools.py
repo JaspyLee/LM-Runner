@@ -1171,9 +1171,15 @@ def _summarize_comfy_prompt_json(raw_prompt_json):
         "checkpoints": [],
         "loras": [],
         "vaes": [],
+        "adetailers": [],
+        "upscalers": [],
+        "controlnets": [],
         "seed": None,
         "steps": None,
         "cfg": None,
+        "clip_skip": None,
+        "alpha": None,
+        "family": None,
         "sampler_name": None,
         "scheduler": None,
     }
@@ -1223,6 +1229,24 @@ def _summarize_comfy_prompt_json(raw_prompt_json):
                 ck = inp.get("ckpt_name") or inp.get("unet_name")
                 if ck and str(ck) not in out["checkpoints"]:
                     out["checkpoints"].append(str(ck))
+            elif ct == "CLIPLoader" and inp.get("type") and out["family"] is None:
+                ctype = str(inp["type"]).strip().lower()
+                if ctype in ("flux3", "flux2", "krea2"):
+                    out["family"] = ctype
+                elif ctype == "lumina2":
+                    out["family"] = "zimage"
+            elif ct == "CLIPSetLastLayer" and inp.get("stop_at_clip_layer") is not None and out["clip_skip"] is None:
+                try:
+                    out["clip_skip"] = int(inp["stop_at_clip_layer"])
+                except Exception:
+                    pass
+            elif ct == "ModelSamplingFlux" and inp.get("max_shift") is not None and out["alpha"] is None:
+                try:
+                    ms = float(inp["max_shift"])
+                    if ms > 1.5:
+                        out["alpha"] = round(math.exp(ms), 1)
+                except Exception:
+                    pass
             elif ct in ("LoraLoader", "LoraLoaderModelOnly"):
                 ln = inp.get("lora_name")
                 if ln:
@@ -1234,6 +1258,18 @@ def _summarize_comfy_prompt_json(raw_prompt_json):
                 vn = str(inp.get("vae_name"))
                 if vn not in out["vaes"]:
                     out["vaes"].append(vn)
+            elif ct == "UltralyticsDetectorProvider" and inp.get("model_name"):
+                dn = str(inp.get("model_name"))
+                if dn not in out["adetailers"]:
+                    out["adetailers"].append(dn)
+            elif ct == "UpscaleModelLoader" and inp.get("model_name"):
+                un = str(inp.get("model_name"))
+                if un not in out["upscalers"]:
+                    out["upscalers"].append(un)
+            elif ct == "ControlNetLoader" and inp.get("control_net_name"):
+                cn = str(inp.get("control_net_name"))
+                if cn not in out["controlnets"]:
+                    out["controlnets"].append(cn)
         for nid, node in wf.items():
             if not isinstance(node, dict):
                 continue
@@ -1251,6 +1287,74 @@ def _summarize_comfy_prompt_json(raw_prompt_json):
                         out["positive_prompts"].append(txt)
     except Exception:
         pass
+    return out
+
+
+def _parse_a1111_parameters(param_txt):
+    """Parse A1111 / Forge / Stability Matrix `parameters` PNG text chunk into structured metadata."""
+    s = str(param_txt or "").strip()
+    if not s:
+        return None
+    out = {
+        "positive_prompt": "",
+        "clean_positive_prompt": "",
+        "negative_prompt": "",
+        "seed": None,
+        "steps": None,
+        "cfg": None,
+        "sampler_name": None,
+        "checkpoint": "",
+        "vae": "",
+        "loras": [],
+        "width": None,
+        "height": None,
+    }
+    try:
+        lines = s.splitlines()
+        settings_line = ""
+        if lines and re.search(r"\bSteps:\s*\d+", lines[-1]):
+            settings_line = lines.pop().strip()
+        body = "\n".join(lines).strip()
+        if "Negative prompt:" in body:
+            pos_part, neg_part = body.split("Negative prompt:", 1)
+            out["positive_prompt"] = pos_part.strip()
+            out["negative_prompt"] = neg_part.strip()
+        else:
+            out["positive_prompt"] = body
+        lora_re = re.compile(r"<lora:([^:>]+):([+-]?\d*\.?\d+)(?::[^>]+)?>", re.I)
+        for lm in lora_re.finditer(out["positive_prompt"]):
+            out["loras"].append(f"{lm.group(1).strip()}:{lm.group(2).strip()}")
+        clean_p = lora_re.sub("", out["positive_prompt"])
+        clean_p = re.sub(r",\s*,+", ", ", clean_p)
+        clean_p = re.sub(r"\s{2,}", " ", clean_p).strip(" ,")
+        out["clean_positive_prompt"] = clean_p
+        if settings_line:
+            kv = {}
+            for m in re.finditer(r"([A-Za-z0-9 _-]+):\s*([^,]+)(?:,|$)", settings_line):
+                kv[m.group(1).strip().lower()] = m.group(2).strip()
+            if kv.get("steps"):
+                try: out["steps"] = int(float(kv["steps"]))
+                except Exception: pass
+            if kv.get("cfg scale"):
+                try: out["cfg"] = float(kv["cfg scale"])
+                except Exception: pass
+            if kv.get("seed"):
+                try: out["seed"] = int(kv["seed"])
+                except Exception: pass
+            if kv.get("sampler"):
+                out["sampler_name"] = kv["sampler"]
+            if kv.get("model"):
+                out["checkpoint"] = kv["model"]
+            if kv.get("vae"):
+                out["vae"] = kv["vae"]
+            if kv.get("size"):
+                sm = re.match(r"(\d+)\s*x\s*(\d+)", kv["size"], re.I)
+                if sm:
+                    out["width"], out["height"] = int(sm.group(1)), int(sm.group(2))
+    except Exception:
+        return None
+    if not (out["positive_prompt"] or out["seed"] is not None or out["checkpoint"] or out["loras"]):
+        return None
     return out
 
 
@@ -1276,6 +1380,7 @@ def read_image_metadata(image_path):
             except Exception:
                 lm_meta = None
         comfy_summary = _summarize_comfy_prompt_json(str_info["prompt"]) if str_info.get("prompt") else None
+        a1111_summary = _parse_a1111_parameters(str_info.get("parameters") or "")
         vis_cap = str(str_info.get("lmrunner_vision_caption") or "").strip()
         desc = str(str_info.get("Description") or str_info.get("Comment") or "").strip()
         if not vis_cap and isinstance(lm_meta, dict) and lm_meta.get("vision_caption"):
@@ -1292,6 +1397,7 @@ def read_image_metadata(image_path):
             "parameters": str(str_info.get("parameters") or "").strip(),
             "lmrunner_meta": lm_meta,
             "comfy_summary": comfy_summary,
+            "a1111_summary": a1111_summary,
             "has_comfy_prompt": bool(str_info.get("prompt")),
             "has_comfy_workflow": bool(str_info.get("workflow")),
             "raw_keys": sorted(list(str_info.keys())),

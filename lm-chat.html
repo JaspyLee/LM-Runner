@@ -1468,6 +1468,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
             <button type="button" id="docImgEnhanceBtn" class="dimg-btn" aria-expanded="false" title="Upscale, refine, or run ADetailer based on available GPUs">⚡ Enhance <span class="dimg-caret">▾</span></button>
             <div id="docImgEnhanceDrop" class="dimg-drop" hidden></div>
           </div>
+          <button type="button" id="docImgIterateBtn" class="dimg-btn accent" title="Load this image's prompt, checkpoint, LoRAs, seed, and settings from PNG metadata to iterate">🔁 Iterate</button>
           <button type="button" id="docImgInfoBtn" aria-expanded="false" title="View PNG metadata, Vision description, and re-scan with Vision LLM">🏷️ Info</button>
           <a id="docImgDl" download title="Download full-resolution image">⬇</a>
           <a id="docImgRaw" target="_blank" rel="noopener" title="Open full image in new tab">↗</a>
@@ -5108,18 +5109,20 @@ function renderComfyMenu() {
   const activeCkpts = isRem ? (curRemFam.model_ids || []) : [];
   const flt = (_cmLoraFilter || '').trim().toLowerCase();
   const shownLoras = flt ? activeLoras.filter(l => l.toLowerCase().includes(flt)).slice(0, 120) : activeLoras.slice(0, 120);
-  if (c.lora && activeLoras.includes(c.lora) && !shownLoras.includes(c.lora)) shownLoras.unshift(c.lora);
+  if (c.lora && !shownLoras.includes(c.lora)) shownLoras.unshift(c.lora);
   const loraOpts = '<option value="">' + (isRem ? (activeLoras.length ? ('🤖 Auto (Director picks from ' + activeLoras.length + ' ' + curRemFam.label + ')') : ('None compatible with ' + curRemFam.label + ' (Illustrious LoRAs hidden)')) : 'None') + '</option>' +
     shownLoras.map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l.replace(/^Lora\\/i, '')) + '</option>').join('');
   const firstSel = (c.selectedLoras && c.selectedLoras.length) ? c.selectedLoras[0] : null;
   const cmLoraIsAuto = firstSel ? !!firstSel.auto : !!c.loraAuto;
   const cmLoraNum = normLoraStr(firstSel ? firstSel.strength : c.loraStrength);
+  const shownCkpts = (c.checkpoint && !activeCkpts.includes(c.checkpoint)) ? [c.checkpoint, ...activeCkpts] : activeCkpts;
   const ckptOpts = '<option value="">🤖 Auto (Director picks from ' + activeCkpts.length + ' ' + curRemFam.label + ')</option>' +
-    activeCkpts.map(k => '<option value="' + esc(k) + '"' + (c.checkpoint === k ? ' selected' : '') + '>' + esc(k) + '</option>').join('');
+    shownCkpts.map(k => '<option value="' + esc(k) + '"' + (c.checkpoint === k ? ' selected' : '') + '>' + esc(k) + '</option>').join('');
   const sdxlVaes = (rem.vaes || []).filter(v => !/flux|pixel_space|^ae\.safetensors$/i.test(v));
+  const shownVaes = (c.vae && c.vae !== 'auto' && c.vae !== 'baked' && !sdxlVaes.includes(c.vae)) ? [c.vae, ...sdxlVaes] : sdxlVaes;
   const vaeOpts = '<option value="auto"' + (!c.vae || c.vae === 'auto' ? ' selected' : '') + '>🤖 Auto (prefers SharpSpectrum XL)</option>' +
     '<option value="baked"' + (c.vae === 'baked' ? ' selected' : '') + '>Baked (checkpoint default)</option>' +
-    sdxlVaes.map(v => '<option value="' + esc(v) + '"' + (c.vae === v ? ' selected' : '') + '>' + (/sharpspectrum/i.test(v) ? '★ ' : '') + esc(v) + '</option>').join('');
+    shownVaes.map(v => '<option value="' + esc(v) + '"' + (c.vae === v ? ' selected' : '') + '>' + (/sharpspectrum/i.test(v) ? '★ ' : '') + esc(v) + '</option>').join('');
   const effRemote = (isRem && rem.online) || (c.family === 'auto' && rem.online);
   const isRemSdxl = (c.family === 'remote_sdxl' && rem.online) || (c.family === 'auto' && rem.online);
   const isRemDit = (c.family === 'remote_anima' || c.family === 'remote_krea2') && rem.online;
@@ -10940,6 +10943,11 @@ function renderDocImgGrid() {
       syncDocImgBatchBar();
     };
     const qacts = document.createElement('div'); qacts.className = 'dimg-qacts';
+    if (it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || '')) {
+      const qIt = document.createElement('button'); qIt.type = 'button'; qIt.textContent = '🔁'; qIt.title = 'Iterate: load this image\'s prompt, checkpoint, LoRAs, seed & settings';
+      qIt.onclick = (e) => { e.stopPropagation(); iterateFromImageMeta(it, qIt); };
+      qacts.append(qIt);
+    }
     const qDl = document.createElement('a'); qDl.href = docImgUrl(it, 0); qDl.download = it.name || 'image.png'; qDl.textContent = '⬇'; qDl.title = 'Download full-resolution image';
     qDl.onclick = (e) => e.stopPropagation();
     const qDel = document.createElement('button'); qDel.type = 'button'; qDel.className = 'danger'; qDel.textContent = '🗑'; qDel.title = 'Delete this image';
@@ -10990,6 +10998,8 @@ function renderDocImgViewer() {
     $('docImgMeta').textContent = '';
     $('docImgPrev').disabled = $('docImgNext').disabled = true;
     if ($('docImgEnhanceWrap')) $('docImgEnhanceWrap').hidden = true;
+    if ($('docImgIterateBtn')) $('docImgIterateBtn').disabled = true;
+    if ($('docImgInfoBtn')) $('docImgInfoBtn').disabled = true;
     if ($('docImgCreateBtn')) $('docImgCreateBtn').disabled = true;
     if ($('docImgDel')) $('docImgDel').disabled = true;
     strip.hidden = true;
@@ -11021,6 +11031,7 @@ function renderDocImgViewer() {
   $('docImgRaw').href = fullUrl;
   const canEnhance = !!it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || '');
   if ($('docImgEnhanceWrap')) $('docImgEnhanceWrap').hidden = !canEnhance;
+  if ($('docImgIterateBtn')) $('docImgIterateBtn').disabled = !canEnhance;
   if ($('docImgInfoBtn')) $('docImgInfoBtn').disabled = !canEnhance;
   if ($('docImgCreateBtn')) $('docImgCreateBtn').disabled = false;
   if ($('docImgDel')) $('docImgDel').disabled = false;
@@ -11387,6 +11398,194 @@ $('docImgZoomOut').onclick = () => { const z = (docImgZoom <= 0 ? 1 : docImgZoom
 $('docImgZoomFit').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
 $('docImgFull').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
 let _docImgMetaReqSeq = 0;
+function _metaMatchCatalog(raw, list) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (!Array.isArray(list) || !list.length) return s;
+  const norm = x => String(x || '').replace(/\//g, '\\').toLowerCase();
+  const stem = x => norm(x).split('\\').pop().replace(/\.(safetensors|ckpt|pth|pt|bin)$/i, '');
+  const sNorm = norm(s), sStem = stem(s);
+  return list.find(x => norm(x) === sNorm) || list.find(x => stem(x) === sStem) || s;
+}
+function _parseMetaLoraSpec(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const ci = s.lastIndexOf(':');
+  let name = s, str = 1.0;
+  if (ci > 0) {
+    const tail = s.slice(ci + 1).trim();
+    if (/^[+-]?\d*\.?\d+$/.test(tail)) {
+      name = s.slice(0, ci).trim();
+      str = normLoraStr(tail, 1.0);
+    }
+  }
+  if (!name || /krea2_style_reference/i.test(name)) return null;
+  return { name, strength: str };
+}
+async function iterateFromImageMeta(it, triggerBtn = null) {
+  const relPath = it && (it.ws_rel || it.rel);
+  if (!relPath || (it && it.dataUrl)) {
+    $('docStatus').textContent = 'No workspace metadata available for this image.';
+    return;
+  }
+  const origTxt = triggerBtn ? triggerBtn.textContent : '';
+  if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '⏳…'; }
+  try {
+    const r = await fetch(BRIDGE + '/flux/image-meta?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(relPath), { cache: 'no-store' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    if (_comfyAssets.remote === null) await loadComfyStudioInfo(false);
+
+    const cs = d.comfy_summary || {};
+    const lm = d.lmrunner_meta || {};
+    const a11 = d.a1111_summary || {};
+    const hist = d.history || {};
+    const rem = _comfyAssets.remote || {};
+    const remCkpts = rem.checkpoints || [];
+    const remLoras = rem.loras || [];
+    const remVaes = rem.vaes || [];
+    const remUps = rem.upscalers || [];
+    const remDets = rem.detectors || [];
+    const remCns = rem.controlnets || [];
+
+    const promptTxt = String(
+      (cs.positive_prompts && cs.positive_prompts[0]) ||
+      lm.director_prompt ||
+      a11.clean_positive_prompt ||
+      a11.positive_prompt ||
+      hist.director_prompt ||
+      d.vision_caption ||
+      d.description ||
+      lm.original_prompt ||
+      hist.user_prompt ||
+      ''
+    ).trim();
+
+    const rawSeed = cs.seed ?? lm.seed ?? a11.seed ?? hist.seed ?? null;
+    const rawSteps = cs.steps ?? a11.steps ?? hist.steps ?? null;
+    const rawCkpt = String((cs.checkpoints && cs.checkpoints[0]) || lm.model_info || a11.checkpoint || '').trim();
+    const rawVae = String((cs.vaes && cs.vaes[0]) || a11.vae || '').trim();
+    const rawLoraList = (cs.loras && cs.loras.length) ? cs.loras : ((lm.loras && lm.loras.length) ? lm.loras : (a11.loras || []));
+    const variantStr = String(lm.variant || hist.variant || '');
+
+    let fam = '';
+    if (/5070\s*ti|remote/i.test(variantStr)) {
+      fam = remoteFamilyForArch(classifyRemoteArch(rawCkpt || variantStr));
+    } else if (cs.family) {
+      fam = cs.family;
+    } else if (/z[-_]?image/i.test(rawCkpt + ' ' + variantStr)) {
+      fam = 'zimage';
+    } else if (/krea\s*[-_]?2/i.test(rawCkpt + ' ' + variantStr)) {
+      const remHasKrea = remCkpts.some(x => classifyRemoteArch(x) === 'krea2');
+      fam = (rem.online && remHasKrea && !/local/i.test(variantStr)) ? 'remote_krea2' : 'krea2';
+    } else if (/flux[-_]?2/i.test(rawCkpt + ' ' + variantStr)) {
+      fam = 'flux2';
+    } else if (/flux[-_]?3/i.test(rawCkpt + ' ' + variantStr)) {
+      fam = 'flux3';
+    } else if (rawCkpt && (remCkpts.some(x => x.toLowerCase() === rawCkpt.toLowerCase()) || /^(Anime|Illustrious|Realism|2\.5D|Toon)[\\/]/i.test(rawCkpt))) {
+      fam = remoteFamilyForArch(classifyRemoteArch(rawCkpt));
+    }
+
+    const c = comfyCfg();
+    if (fam) c.family = fam;
+    const isRem = isRemoteFamily(c.family);
+    const remFams = getRemoteFamilies(rem);
+    const curFamObj = isRem ? (remFams[c.family] || remFams.remote_sdxl) : null;
+    const ckptPool = isRem ? ((curFamObj && curFamObj.model_ids) || remCkpts) : [];
+    const loraPool = isRem ? ((curFamObj && curFamObj.loras) || remLoras) : (_comfyAssets.loras || []);
+
+    const matchedCkpt = rawCkpt ? _metaMatchCatalog(rawCkpt, ckptPool) : '';
+    if (isRem || rawCkpt) c.checkpoint = matchedCkpt || '';
+
+    const resolvedLoras = [];
+    for (const rl of rawLoraList) {
+      const parsed = _parseMetaLoraSpec(rl);
+      if (!parsed) continue;
+      const mName = _metaMatchCatalog(parsed.name, loraPool);
+      if (!resolvedLoras.some(x => x.name === mName)) {
+        resolvedLoras.push({ name: mName, strength: parsed.strength, auto: false });
+      }
+      if (resolvedLoras.length >= 4) break;
+    }
+    c.selectedLoras = resolvedLoras;
+    c.lora = resolvedLoras[0] ? resolvedLoras[0].name : '';
+    c.loraStrength = resolvedLoras[0] ? resolvedLoras[0].strength : 1.0;
+    c.loraAuto = resolvedLoras.length === 0;
+
+    if (rawSeed != null && /^\d+$/.test(String(rawSeed).trim())) {
+      c.seed = String(rawSeed).trim();
+      c.lastSeed = Number(rawSeed);
+    } else {
+      c.seed = '';
+    }
+    if (rawSteps != null && Number.isFinite(Number(rawSteps)) && Number(rawSteps) >= 4) {
+      c.steps = Math.max(4, Math.min(60, Math.round(Number(rawSteps))));
+      c.speed = 'auto';
+    }
+    if (rawVae) {
+      c.vae = _metaMatchCatalog(rawVae, remVaes);
+    } else if (c.family === 'remote_sdxl' && d.has_comfy_prompt) {
+      c.vae = 'baked';
+    }
+    if (cs.alpha != null && Number(cs.alpha) >= 6.5) {
+      c.alpha = Math.round(Math.max(6.5, Math.min(18.0, Number(cs.alpha))) * 10) / 10;
+    }
+    if (cs.adetailers && cs.adetailers.length) {
+      const detPool = isRem ? remDets : (_comfyAssets.detectors || []);
+      const mDets = cs.adetailers.map(x => _metaMatchCatalog(x, detPool)).filter(Boolean);
+      c.selectedAdetailers = [...new Set(mDets)];
+      c.adetailer = c.selectedAdetailers.join(',');
+    }
+    if (cs.upscalers && cs.upscalers.length) {
+      c.upscaler = _metaMatchCatalog(cs.upscalers[0], isRem ? remUps : (_comfyAssets.upscalers || []));
+    }
+    if (cs.controlnets && cs.controlnets.length) {
+      c.controlnet = _metaMatchCatalog(cs.controlnets[0], remCns);
+    }
+
+    const iw = Number(d.width || a11.width || 0);
+    const ih = Number(d.height || a11.height || 0);
+    let sizeFlag = '';
+    if (iw >= 512 && ih >= 512) {
+      const hitAsp = Object.entries(COMFY_ASPECT_DIMS).find(([, [aw, ah]]) => Math.abs(aw - iw) <= 16 && Math.abs(ah - ih) <= 16);
+      if (hitAsp) {
+        c.aspect = hitAsp[0];
+      } else {
+        c.aspect = 'auto';
+        sizeFlag = `--size=${iw}x${ih}`;
+      }
+    }
+
+    saveCfg();
+    syncComfyBtn();
+    const cmMenu = $('comfyMenu');
+    if (cmMenu && !cmMenu.hidden) renderComfyMenu();
+
+    const inp = $('input');
+    const prefix = c.imagineMode ? '' : '/imagine ';
+    inp.value = [prefix.trim(), sizeFlag, promptTxt].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ');
+    grow();
+    if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+    inp.focus();
+
+    const summary = [
+      matchedCkpt ? matchedCkpt.split(/[\\/]/).pop().replace(/\.(safetensors|ckpt)$/i, '') : (c.family || ''),
+      resolvedLoras.length ? `${resolvedLoras.length} LoRA${resolvedLoras.length === 1 ? '' : 's'}` : '',
+      c.seed ? `seed ${c.seed}` : '',
+      c.steps ? `${c.steps}st` : '',
+      rawVae ? rawVae.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : '',
+      sizeFlag || (c.aspect && c.aspect !== 'auto' ? c.aspect : ''),
+    ].filter(Boolean);
+    $('docStatus').textContent = `🔁 Loaded settings from ${it.name || relPath}` + (summary.length ? `: ${summary.join(' · ')}` : '') + ' — edit prompt or press Enter to iterate';
+    if (triggerBtn) {
+      triggerBtn.textContent = '✓ Loaded';
+      setTimeout(() => { triggerBtn.textContent = origTxt; triggerBtn.disabled = false; }, 1600);
+    }
+  } catch (e) {
+    $('docStatus').textContent = 'Iterate load failed: ' + (e.message || e);
+    if (triggerBtn) { triggerBtn.textContent = '⚠ Err'; setTimeout(() => { triggerBtn.textContent = origTxt; triggerBtn.disabled = false; }, 1800); }
+  }
+}
 async function loadDocImgMetaDrawer(it) {
   const drawer = $('docImgMetaDrawer');
   if (!drawer || !it || !it.ws_rel) return;
@@ -11427,6 +11626,7 @@ function renderDocImgMetaDrawer(it, d) {
   drawer.innerHTML =
     '<div class="dim-head">' +
       '<b>🏷️ Image Metadata — ' + esc(it.name || '') + '</b>' +
+      '<button type="button" class="dim-btn" id="docImgDrawerIterate" title="Load prompt, checkpoint, LoRAs, seed & settings into Studio & composer">🔁 Iterate</button>' +
       '<button type="button" class="dim-btn" id="docImgRescanVis" title="Scan image with active LLM vision layer and atomically rewrite/reorganize PNG Description metadata">👁️ ' + (visCap ? 'Re-scan Vision' : 'Scan with Vision') + '</button>' +
       '<button type="button" class="dim-btn" id="docImgMetaClose" title="Close metadata drawer">✕</button>' +
     '</div>' +
@@ -11453,6 +11653,8 @@ function renderDocImgMetaDrawer(it, d) {
   };
   const copyD = drawer.querySelector('#docImgCopyDir');
   if (copyD) copyD.onclick = () => flash(copyD, dirP);
+  const iterB = drawer.querySelector('#docImgDrawerIterate');
+  if (iterB) iterB.onclick = () => iterateFromImageMeta(it, iterB);
   const rescanB = drawer.querySelector('#docImgRescanVis');
   if (rescanB) rescanB.onclick = async () => {
     rescanB.disabled = true; rescanB.textContent = '⏳ Scanning…';
@@ -11477,6 +11679,10 @@ function renderDocImgMetaDrawer(it, d) {
     }
   };
 }
+if ($('docImgIterateBtn')) $('docImgIterateBtn').onclick = () => {
+  const list = docImgFiltered(), it = list[docImgIdx];
+  if (it) iterateFromImageMeta(it, $('docImgIterateBtn'));
+};
 if ($('docImgInfoBtn')) $('docImgInfoBtn').onclick = () => {
   const drawer = $('docImgMetaDrawer'), btn = $('docImgInfoBtn');
   const list = docImgFiltered(), it = list[docImgIdx];

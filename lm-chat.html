@@ -2065,6 +2065,7 @@ function renderAll(keepScroll = false) {
       const b = document.createElement('button'); b.textContent = t; b.onclick = () => { $('input').value = t.replace('…', ' '); $('input').focus(); grow(); };
       box.querySelector('.chips').append(b);
     }
+    syncSendBtn();
     return;
   }
   const start = liveStart();
@@ -2093,6 +2094,7 @@ function renderAll(keepScroll = false) {
   });
   if (keepScroll && prevTop != null && sc) { sc.scrollTop = prevTop; updateJumpBot(); }
   else toBottom(true);
+  syncSendBtn();
 }
 let _delMsgIdx = -1;
 function askDeleteMsg(idx) {
@@ -3356,7 +3358,10 @@ function apiMessages() {
       const imgMetaNote = (Array.isArray(m.imageMeta) && m.imageMeta.length)
         ? m.imageMeta.map(im => `[Attached generated image ${im.rel || ''}${im.director_note ? ' · ' + im.director_note : ''} | Original user prompt: "${im.prompt || ''}" | Director prompt used: ${im.director_prompt || ''}]`).join('\n')
         : '';
-      const text = [docs, imgMetaNote, m.text].filter(Boolean).join('\n\n');
+      const mText = (m.autoContinue && !(m.docs && m.docs.length) && !(m.images && m.images.length))
+        ? 'Continue seamlessly along the exact same line of thought and logic from where you left off, without repeating what you already wrote.'
+        : m.text;
+      const text = [docs, imgMetaNote, mText].filter(Boolean).join('\n\n');
       out.push({ role: 'user', content: (m.images && m.images.length) ? [...m.images.map(u => ({ type: 'image_url', image_url: { url: u } })), { type: 'text', text: text || 'Describe this image.' }] : (text || 'Summarise the attached documents.') });
     } else if (m.text || (m.genImages && m.genImages.length)) {
       let atxt = m.text || '';
@@ -3374,10 +3379,100 @@ function apiMessages() {
   }
   return out;
 }
+async function autoCompactIfNeeded() {
+  if (usedTokens() < ctxLen * 0.8) return;
+  const before = usedTokens(); cctrl = new AbortController(); setBusy(true);
+  $('hint').className = 'note'; $('hint').textContent = 'This chat is nearly full: compacting the older messages first…';
+  try { await compactChat(2, 'keep'); $('hint').textContent = 'Compacted automatically: about ' + fmtTok(before) + ' tokens down to about ' + fmtTok(usedTokens()) + '. "Undo compaction" brings the originals back.'; }
+  catch (e) { $('hint').textContent = e.name === 'AbortError' ? 'Compaction stopped; sending the full chat.' : 'Could not compact automatically (' + e.message + '); sending the full chat.'; }
+  cctrl = null; setBusy(false);
+}
 async function send() {
   const text = $('input').value.trim();
   if (ctrl || cctrl || !canSend()) return;
   closeCmdMenu();
+  if (!text && !pending.length && !pendingDocs.length) {
+    const ctx = detectContinueContext();
+    if (!ctx) return;
+    if (ctx.kind === 'studio') {
+      if (ctx.lastAssistant && ctx.lastAssistant.studioOpts) {
+        const so = ctx.lastAssistant.studioOpts;
+        const prevImages = (ctx.lastUser && Array.isArray(ctx.lastUser.images)) ? ctx.lastUser.images.slice(0, 4) : [];
+        await executeStudioTurn(
+          Object.assign({}, so, { images: prevImages, seed: null }),
+          { raw: ctx.uText || ('/studio ' + so.request), reuseUser: ctx.lastMsg.role === 'user' }
+        );
+        return;
+      }
+      if (/^\/studio(?:\s|$)/i.test(ctx.uText)) {
+        if (ctx.lastMsg.role === 'user') cur.msgs.pop();
+        await runSlashCommand(ctx.uText);
+        return;
+      }
+    }
+    if (ctx.kind === 'directImagine') {
+      const rawPrompt = (ctx.uText || (ctx.lastAssistant && ctx.lastAssistant.fluxOpts && ctx.lastAssistant.fluxOpts.prompt) || '').trim();
+      const prevImages = (ctx.lastUser && Array.isArray(ctx.lastUser.images)) ? ctx.lastUser.images.slice(0, 4) : [];
+      const hasDelib = !!(cfg.think || cfg.loopThink || cfg.web) && !/(?:^|\s)--raw\b/i.test(rawPrompt);
+      if (rawPrompt && cfg.comfy && cfg.comfy.imagineMode && hasDelib) {
+        if (!chats.includes(cur)) chats.unshift(cur);
+        cur.updatedAt = Date.now();
+        if (ctx.lastMsg.role !== 'user') cur.msgs.push({ role: 'user', text: rawPrompt, images: prevImages, docs: [] });
+        await autoCompactIfNeeded();
+        await answer(null, { directImagine: true });
+        return;
+      }
+    }
+    if (ctx.kind === 'image' || ctx.kind === 'directImagine') {
+      const arg = ctx.uText.replace(/^\/imagine\b/i, '').trim();
+      if (!(ctx.lastAssistant && ctx.lastAssistant.fluxOpts) && (!arg || arg === '--status' || arg === 'status')) {
+        if (ctx.uText) {
+          if (ctx.lastMsg.role === 'user') cur.msgs.pop();
+          await runSlashCommand(ctx.uText);
+        }
+        return;
+      }
+      const cmNow = comfyCfg();
+      const baseOpts = (ctx.lastAssistant && ctx.lastAssistant.fluxOpts)
+        ? Object.assign({}, ctx.lastAssistant.fluxOpts)
+        : parseImagineCommand(arg);
+      const rawSrc = ctx.uText || baseOpts.raw || '';
+      const hasExplicitFam = /(?:^|\s)--(?:auto|flux2|flux3|krea2?|z-?image|5070ti|remote|illustrious|sdxl|anima|remote-?krea2?)\b/i.test(rawSrc);
+      const effFam = hasExplicitFam ? baseOpts.model_family : (cmNow.family || baseOpts.model_family || 'auto');
+      const famChanged = effFam !== baseOpts.model_family;
+      const curLoraSpec = comfyLoraSpec(cmNow);
+      const curEmbSpec = comfyEmbeddingsSpec(cmNow);
+      const effSeed = (cmNow.seed && /^\d+$/.test(cmNow.seed)) ? +cmNow.seed : null;
+      const effNeg = (cmNow.negativePrompt || '').trim() || baseOpts.negative_prompt || '';
+      const effVae = (cmNow.vae && cmNow.vae !== 'auto') ? cmNow.vae : (baseOpts.vae || 'auto');
+      const effAd = (cmNow.selectedAdetailers && cmNow.selectedAdetailers.length) ? cmNow.selectedAdetailers.join(',') : (cmNow.adetailer || baseOpts.adetailer || 'auto');
+      const nextOpts = Object.assign({}, baseOpts, {
+        model_family: effFam,
+        checkpoint: famChanged ? (cmNow.checkpoint || '') : (cmNow.checkpoint || baseOpts.checkpoint || ''),
+        lora: famChanged ? curLoraSpec : (curLoraSpec || baseOpts.lora || ''),
+        embeddings: famChanged ? curEmbSpec : (curEmbSpec || baseOpts.embeddings || ''),
+        negative_prompt: effNeg,
+        vae: effVae,
+        adetailer: effAd,
+        upscaler: cmNow.upscaler || baseOpts.upscaler || '',
+        upsample: (cmNow.director === false ? false : (baseOpts.upsample ?? null)),
+        looped_director: (cmNow.loopedDirector !== false),
+        vision_tag: (cmNow.visionCaption !== false),
+        images: (ctx.lastUser && Array.isArray(ctx.lastUser.images) && ctx.lastUser.images.length) ? ctx.lastUser.images.slice(0, 4) : [],
+        seed: effSeed,
+      });
+      if (nextOpts.prompt) {
+        await executeFluxImagine(nextOpts, { raw: baseOpts.raw || ctx.uText || ('/imagine ' + nextOpts.prompt), reuseUser: ctx.lastMsg.role === 'user' });
+        return;
+      }
+    }
+    if (!chats.includes(cur)) chats.unshift(cur);
+    cur.updatedAt = Date.now();
+    if (ctx.lastMsg.role !== 'user') cur.msgs.push({ role: 'user', text: '↻ Continue', images: [], docs: [], autoContinue: true });
+    await autoCompactIfNeeded();
+    await answer();
+    return;
+  }
   if (text.startsWith('/') && !pendingDocs.length && (!pending.length || /^\/(imagine|studio|live2d)(?:\s|$)/i.test(text))) {
     const handled = await runSlashCommand(text);
     if (handled) return;
@@ -3416,13 +3511,7 @@ async function send() {
   mascotHear(text);
   for (const u of pending) pendingImgMeta.delete(u);
   pending = []; pendingDocs = []; $('input').value = ''; renderPending();
-  if (usedTokens() >= ctxLen * 0.8) {      // compact as needed: the chat is nearly full, so summarise its older part first
-    const before = usedTokens(); cctrl = new AbortController(); setBusy(true);
-    $('hint').className = 'note'; $('hint').textContent = 'This chat is nearly full: compacting the older messages first…';
-    try { await compactChat(2, 'keep'); $('hint').textContent = 'Compacted automatically: about ' + fmtTok(before) + ' tokens down to about ' + fmtTok(usedTokens()) + '. "Undo compaction" brings the originals back.'; }
-    catch (e) { $('hint').textContent = e.name === 'AbortError' ? 'Compaction stopped; sending the full chat.' : 'Could not compact automatically (' + e.message + '); sending the full chat.'; }
-    cctrl = null; setBusy(false);
-  }
+  await autoCompactIfNeeded();
   await answer(null, { directImagine: directImaginePre });
 }
 function askReplaceLastGen() {
@@ -4743,8 +4832,42 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
     }
   }
 }
-function setBusy(b) { const s = $('send'); s.textContent = b ? 'Stop' : 'Send'; s.classList.toggle('stop', b); s.disabled = !b && !canSend(); }
-const canSend = () => $('input').value.trim() !== '' || pending.length > 0 || pendingDocs.length > 0;
+function hasContinuableContext() {
+  return !!(cur && Array.isArray(cur.msgs) && cur.msgs.length > 0);
+}
+function detectContinueContext() {
+  if (!hasContinuableContext()) return null;
+  const lastMsg = cur.msgs[cur.msgs.length - 1];
+  const lastAssistant = [...cur.msgs].reverse().find(m => m && m.role === 'assistant') || null;
+  const lastUser = [...cur.msgs].reverse().find(m => m && m.role === 'user') || null;
+  const uText = ((lastUser && lastUser.text) || '').trim();
+  let kind = 'chat';
+  if ((lastAssistant && lastAssistant.studioOpts) || /^\/studio(?:\s|$)/i.test(uText)) kind = 'studio';
+  else if (lastAssistant && lastAssistant.directImagine && !/^\/imagine(?:\s|$)/i.test(uText)) kind = 'directImagine';
+  else if ((lastAssistant && lastAssistant.fluxOpts) || /^\/imagine(?:\s|$)/i.test(uText)) kind = 'image';
+  return { kind, lastMsg, lastAssistant, lastUser, uText };
+}
+function canSend() {
+  return $('input').value.trim() !== '' || pending.length > 0 || pendingDocs.length > 0 || hasContinuableContext();
+}
+function syncSendBtn() {
+  const s = $('send');
+  if (!s) return;
+  if (ctrl || cctrl) { s.disabled = false; s.title = 'Stop generation'; return; }
+  const locked = s.dataset.locked === '1';
+  s.disabled = locked || !canSend();
+  const isEmpty = $('input').value.trim() === '' && !pending.length && !pendingDocs.length;
+  if (!s.disabled && isEmpty) {
+    const ctx = detectContinueContext();
+    if (ctx && ctx.kind === 'image') s.title = 'Repeat last image generation setup with current Studio settings (new seed)';
+    else if (ctx && ctx.kind === 'directImagine') s.title = 'Continue Direct Imagine with the same prompt & current Studio settings';
+    else if (ctx && ctx.kind === 'studio') s.title = 'Continue last /studio generation setup (new seed)';
+    else s.title = 'Continue this conversation thread';
+  } else {
+    s.title = '';
+  }
+}
+function setBusy(b) { const s = $('send'); s.textContent = b ? 'Stop' : 'Send'; s.classList.toggle('stop', b); syncSendBtn(); }
 $('send').onclick = () => { if (ctrl) ctrl.abort(); else if (cctrl) cctrl.abort(); else send(); };
 
 // ---------- composer, / slash commands & @ mentions ----------
@@ -7009,7 +7132,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
   const chatContext = buildFluxChatContext();
   for (const u of refs) pendingImgMeta.delete(u);
   const rawText = raw || ('/imagine ' + prompt);
-  const savedOpts = { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, model_family, checkpoint, vae, adetailer, controlnet, upsample, fast, alpha, user_set_size, user_set_steps, raw: rawText };
+  const savedOpts = { prompt, negative_prompt, embeddings, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, controlnet, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps, locked_layout, raw: rawText };
   const labelModel = (model_family === 'auto' ? 'Auto Director' : (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'remote_anima' ? '5070 Ti · Anima' : (model_family === 'remote_krea2' ? '5070 Ti · Krea 2' : (model_family === 'zimage' ? 'Z-Image Turbo' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein'))))))) + (model_family !== 'auto' && model_family !== 'krea2' && model_family !== 'zimage' && !isRemoteFamily(model_family) ? (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : '')) : '');
   const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   _localFluxJobs.add(jobId);
@@ -7718,7 +7841,7 @@ async function refreshCtxBadge() {
   } catch { b.hidden = true; }
 }
 if ($('ctxBadge')) $('ctxBadge').onclick = () => { $('input').value = '/memory'; send(); };
-function grow() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 240) + 'px'; if (!ctrl) $('send').disabled = !canSend(); }
+function grow() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 240) + 'px'; syncSendBtn(); }
 $('input').addEventListener('input', () => {
   grow();
   if (activeLoopSteer) { closeCmdMenu(); syncLoopDockInputState(); }
@@ -9116,7 +9239,7 @@ function showBackend() {
   $('beSeg').hidden = cfg.engine !== 'lemonade';
   for (const b of $('beSeg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.be === cfg.lmBackend);
 }
-function lockUI(on) { switching = on; $('engineSel').disabled = on; $('chatModel').disabled = on; for (const b of document.querySelectorAll('#beSeg button, #vramSeg button')) b.disabled = on; if (!ctrl) $('send').disabled = on || !canSend(); }
+function lockUI(on) { switching = on; $('engineSel').disabled = on; $('chatModel').disabled = on; for (const b of document.querySelectorAll('#beSeg button, #vramSeg button')) b.disabled = on; const s = $('send'); if (s) s.dataset.locked = on ? '1' : ''; syncSendBtn(); }
 const bestHbMode = f => (hbModelInfo[f] && hbModelInfo[f].best_mode) || 'mtp';
 // Hands the GPU back from halo-box: the tray stops it on either control request; wait for its port to close.
 async function stopHalobox(action) {

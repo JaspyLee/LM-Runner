@@ -308,6 +308,7 @@ _SM_MODELS_LOCK = threading.Lock()
 _SM_MODELS_CACHE = {"ts": 0.0, "url": "", "data": None}
 _SM_META_CACHE = {}  # (url, cat, id) -> (ts, dict)
 _SM_SYNC_LOCK = threading.Lock()
+_SM_COMFY_OUTPUT_REL = "Text2Img"
 SM_SYNC_STATE_FILE = lm_paths.JSON_DIR / "sm_sync_state.json"
 
 _SM_IMG_EXTS = (".preview.jpeg", ".preview.jpg", ".preview.png", ".preview.webp", ".jpeg", ".jpg", ".png", ".webp")
@@ -695,6 +696,7 @@ def _sm_fetch_images_manifest(base_url, timeout=10.0):
     falling back to HTML autoindex walking if unavailable.
     Returns (remote_imgs_dict, writable_bool) where remote_imgs_dict maps
     href -> {'rel': str, 'size': int|None, 'mtime': float|None}."""
+    global _SM_COMFY_OUTPUT_REL
     import urllib.parse
     img_exts = (".png", ".jpg", ".jpeg", ".webp", ".gif")
     try:
@@ -703,6 +705,9 @@ def _sm_fetch_images_manifest(base_url, timeout=10.0):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             d = json.loads(r.read().decode("utf-8", errors="replace"))
         if isinstance(d, dict) and isinstance(d.get("files"), list):
+            cor = str(d.get("comfy_output_rel") or "").replace("\\", "/").strip("/")
+            if cor and ".." not in cor:
+                _SM_COMFY_OUTPUT_REL = cor
             out = {}
             for item in d["files"]:
                 rel = str(item.get("path") or "").replace("\\", "/").lstrip("/")
@@ -779,9 +784,94 @@ def _sm_upload_remote_file(base_url, rel_path, local_path, timeout=30.0):
         return code in (200, 201, 204), f"HTTP {code}"
 
 
+def _sm_remote_rel_for_comfy_output(img_info, output_rel=None):
+    """Map a ComfyUI output dict ({filename, subfolder}) to its /sm-images/{rel} path."""
+    if not isinstance(img_info, dict):
+        return ""
+    fn = str(img_info.get("filename") or "").replace("\\", "/").strip("/")
+    if not fn or ".." in fn:
+        return ""
+    sub = str(img_info.get("subfolder") or "").replace("\\", "/").strip("/")
+    if ".." in sub:
+        return ""
+    prefix = str(output_rel if output_rel is not None else _SM_COMFY_OUTPUT_REL).replace("\\", "/").strip("/")
+    if ".." in prefix:
+        prefix = "Text2Img"
+    rel = f"{sub}/{fn}" if sub else fn
+    if prefix:
+        if not (rel.lower() == prefix.lower() or rel.lower().startswith(prefix.lower() + "/")):
+            rel = f"{prefix}/{rel}"
+    return rel
+
+
+def _sm_fetch_tombstones(base_url, since=0, timeout=6.0):
+    """Fetch deleted-image tombstones from GET /sm-api/images/tombstones (returns [] if unsupported)."""
+    t_url = base_url.rstrip("/") + "/sm-api/images/tombstones"
+    if since and int(since) > 0:
+        t_url += f"?since={int(since)}"
+    try:
+        req = urllib.request.Request(t_url, headers={"User-Agent": "LM-Runner/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8", errors="replace"))
+        raw_list = d.get("tombstones") if isinstance(d, dict) else (d if isinstance(d, list) else [])
+        out = []
+        for item in (raw_list or []):
+            if isinstance(item, dict):
+                rel = str(item.get("path") or "").replace("\\", "/").lstrip("/")
+            else:
+                rel = str(item or "").replace("\\", "/").lstrip("/")
+            if rel and ".." not in rel:
+                out.append(rel)
+        return out
+    except Exception:
+        return []
+
+
+def _register_remote_output_link(local_out_path, img_info, base_url, push_updated_meta=True):
+    """Link a freshly saved local file to its single canonical /sm-images/{rel} copy on the 5070 Ti.
+    Optionally PUTs the post-processed local file (with Vision Tag / preserved lmrunner_meta) back
+    in-place onto the 5070 Ti so both sides hold identical bytes/metadata with zero duplicates."""
+    import urllib.parse
+    try:
+        lp = Path(local_out_path).resolve()
+        root = lm_paths.IMAGES_DIR.resolve()
+        if root not in lp.parents:
+            return None
+        loc_rel = lp.relative_to(root).as_posix()
+    except Exception:
+        return None
+    rem_rel = _sm_remote_rel_for_comfy_output(img_info)
+    if not rem_rel:
+        return None
+    r_href = "/sm-images/" + urllib.parse.quote(rem_rel, safe="/")
+    if push_updated_meta and lp.is_file() and base_url:
+        try:
+            _sm_upload_remote_file(base_url, rem_rel, lp, timeout=20.0)
+        except Exception:
+            pass
+    with _SM_SYNC_LOCK:
+        st = _load_sm_sync_state()
+        synced = dict(st.get("synced") or {})
+        aliases = dict(st.get("aliases") or {})
+        deleted_set = set(st.get("deleted_remote") or [])
+        # Link canonical 1:1 mapping and clear any stale aliases or tombstones for this path
+        synced[r_href] = loc_rel
+        low_loc = loc_rel.lower()
+        for ak, av in list(aliases.items()):
+            if ak == low_loc or av == r_href:
+                aliases.pop(ak, None)
+        deleted_set.discard(r_href)
+        st["synced"] = synced
+        st["aliases"] = aliases
+        st["deleted_remote"] = sorted(deleted_set)
+        _save_sm_sync_state(st)
+    return r_href
+
+
 def notify_remote_sm_delete(local_rels):
     """When synced 5070 Ti images are deleted from local Documents\\LM-Runner\\Images:
-    1) Prune empty local parent folders under Documents\\LM-Runner\\Images.
+    1) Prune empty local parent folders under Documents\\LM-Runner\\Images and remove any duplicate
+       local sibling copy mapped to the same remote /sm-images/{rel} href.
     2) Immediately send DELETE /sm-images/{rel}?prune_empty_dirs=1 to move the file to the
        5070 Ti Windows Recycle Bin (and prune empty remote parent dirs).
     3) If the 5070 Ti is currently offline, queue the tombstone in sm_sync_state.json so the
@@ -811,6 +901,26 @@ def notify_remote_sm_delete(local_rels):
                 sub = norm[7:]
                 matched_href = "/sm-images/" + urllib.parse.quote(sub, safe="/")
             if matched_href:
+                # Also remove any other local sibling copy / alias pointing to this same remote file
+                dup_locals = []
+                for r_h, loc_sub in list(synced.items()):
+                    if r_h == matched_href:
+                        dup_locals.append(loc_sub)
+                        del synced[r_h]
+                for ak, av in list(aliases.items()):
+                    if av == matched_href:
+                        dup_locals.append(ak)
+                        aliases.pop(ak, None)
+                for dl in dup_locals:
+                    if dl.lower() == norm.lower():
+                        continue
+                    try:
+                        dp = lm_paths.IMAGES_DIR / dl
+                        if dp.is_file():
+                            dp.unlink()
+                            _sm_prune_empty_local_dirs(dp, lm_paths.IMAGES_DIR)
+                    except Exception:
+                        pass
                 deleted_set.add(matched_href)
                 rel = urllib.parse.unquote(matched_href).removeprefix("/sm-images/").lstrip("/")
                 remote_pairs.append((matched_href, rel))
@@ -854,10 +964,11 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, push_local=True, m
     """Full two-way sync between remote Stability Matrix /sm-images/ and local Documents\\LM-Runner\\Images:
     - Uses fast single-request GET /sm-api/images/manifest
     - Flushes queued local deletions to 5070 Ti Recycle Bin (DELETE /sm-images/{path}?prune_empty_dirs=1)
-    - Mirrors remote deletions locally (removes local synced copies that vanished on 5070 Ti + prunes empty dirs)
+    - Applies remote tombstones from GET /sm-api/images/tombstones and mirrors vanished synced files
+    - Promotes existing aliased local files instead of downloading duplicate 5070ti/ copies
     - Downloads new 5070 Ti images into Documents\\LM-Runner\\Images\\5070ti\\ preserving timestamps
     - Uploads local-only Documents\\LM-Runner\\Images\\ images to /sm-images/rog-flow/{rel} via PUT with X-Mtime
-      (deduplicating against already-present 5070 Ti files by size so remote outputs are never uploaded twice)."""
+      (deduplicating against already-present 5070 Ti files by size/alias so remote outputs are never uploaded twice)."""
     import urllib.parse
     from concurrent.futures import ThreadPoolExecutor
 
@@ -897,20 +1008,63 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, push_local=True, m
                 elif not sup:
                     break
 
-        # 2. Mirror remote deletions locally: if a previously synced file vanished from 5070 Ti, remove local copy
         removed_local = []
+        removed_by_remote_set = set()
+        tombstones_applied = 0
+
+        def _unlink_local_rel(loc_sub):
+            norm = str(loc_sub or "").replace("\\", "/").lstrip("/")
+            if not norm:
+                return
+            removed_by_remote_set.add(norm.lower())
+            lp = lm_paths.IMAGES_DIR / norm
+            try:
+                if lp.is_file():
+                    lp.unlink()
+                    _sm_prune_empty_local_dirs(lp, lm_paths.IMAGES_DIR)
+                    removed_local.append("flux/" + norm)
+            except Exception:
+                pass
+
+        # 1b. Apply explicit remote tombstones from GET /sm-api/images/tombstones
+        if mirror_deletions:
+            for t_rel in _sm_fetch_tombstones(url, timeout=6.0):
+                t_href = "/sm-images/" + urllib.parse.quote(t_rel, safe="/")
+                if t_href in remote_imgs:
+                    continue
+                did_hit = False
+                if t_href in synced:
+                    _unlink_local_rel(synced.pop(t_href))
+                    did_hit = True
+                for ak, av in list(aliases.items()):
+                    if av == t_href:
+                        _unlink_local_rel(ak)
+                        aliases.pop(ak, None)
+                        did_hit = True
+                if t_rel.lower().startswith("rog-flow/"):
+                    cand_sub = t_rel[len("rog-flow/"):].lstrip("/")
+                    if cand_sub:
+                        _unlink_local_rel(cand_sub)
+                        did_hit = True
+                if did_hit:
+                    tombstones_applied += 1
+
+        # 2. Mirror remote deletions locally: if a previously synced file vanished from 5070 Ti, remove local copy + any alias duplicates
         if mirror_deletions:
             for r_href, loc_sub in list(synced.items()):
                 if r_href not in remote_imgs:
-                    lp = lm_paths.IMAGES_DIR / loc_sub
-                    try:
-                        if lp.is_file():
-                            lp.unlink()
-                            _sm_prune_empty_local_dirs(lp, lm_paths.IMAGES_DIR)
-                            removed_local.append("flux/" + loc_sub.replace("\\", "/"))
-                    except Exception:
-                        pass
+                    _unlink_local_rel(loc_sub)
+                    for ak, av in list(aliases.items()):
+                        if av == r_href:
+                            _unlink_local_rel(ak)
+                            aliases.pop(ak, None)
                     del synced[r_href]
+
+        # Build reverse alias lookup so Step 3 promotes existing local files instead of downloading duplicates
+        alias_by_href = {}
+        for ak, av in list(aliases.items()):
+            if av and (lm_paths.IMAGES_DIR / ak).is_file():
+                alias_by_href.setdefault(av, ak)
 
         # 3. Download new remote images into Documents\LM-Runner\Images\5070ti\<rel>
         to_dl = []
@@ -919,6 +1073,12 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, push_local=True, m
                 continue
             existing_loc = synced.get(r_href)
             if existing_loc and (lm_paths.IMAGES_DIR / existing_loc).is_file():
+                continue
+            # Promote existing aliased local copy instead of downloading a second copy into 5070ti/
+            alias_loc = alias_by_href.get(r_href)
+            if alias_loc and (lm_paths.IMAGES_DIR / alias_loc).is_file():
+                synced[r_href] = alias_loc
+                aliases.pop(alias_loc, None)
                 continue
             rel = info["rel"]
             # If this file lives under rog-flow/<local_rel> and already exists at Documents/Images/<local_rel>, link it instead of duplicating
@@ -968,6 +1128,7 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, push_local=True, m
         to_up = []
         if push_local and remote_writable and lm_paths.IMAGES_DIR.is_dir():
             synced_locals = {v.lower() for v in synced.values()}
+            alias_keys_low = {k.lower() for k in aliases.keys()}
             remote_size_to_href = {}
             for r_href, info in remote_imgs.items():
                 sz = info.get("size")
@@ -978,7 +1139,7 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, push_local=True, m
                     continue
                 loc_rel = lp.relative_to(lm_paths.IMAGES_DIR).as_posix()
                 low_rel = loc_rel.lower()
-                if low_rel.startswith("5070ti/") or low_rel in synced_locals:
+                if low_rel.startswith("5070ti/") or low_rel in synced_locals or low_rel in alias_keys_low or low_rel in removed_by_remote_set:
                     continue
                 try:
                     sz = lp.stat().st_size
@@ -1026,6 +1187,7 @@ def sync_remote_sm_images(force=False, mirror_deletions=True, push_local=True, m
         "uploaded": len(uploaded),
         "removed_local": len(removed_local),
         "remote_deleted": len(remote_deleted),
+        "tombstones_applied": tombstones_applied,
         "remote_write_enabled": remote_writable,
         "pending_more": max(0, len(to_dl) - max_download) + max(0, len(to_up) - max_upload),
         "errors": errors[:8],
@@ -4753,7 +4915,8 @@ def flux_generate(
             imgs, secs = _run(wf, timeout=360, job_id=job_id, stage_prefix="5070 Ti", base_url=base_url)
             if not imgs:
                 raise RuntimeError("Remote 5070 Ti workflow completed without producing an image")
-            _fetch_output_image(imgs[0], out, base_url=base_url)
+            final_img_info = imgs[0]
+            _fetch_output_image(final_img_info, out, base_url=base_url)
             # Guard against NaN black frames (CLIPSetLastLayer mismatch, FP16 VAE overflow, or unstable sampler/guidance combos):
             # retry once cleanly without CLIPSetLastLayer/hooks and with FP16-safe SDXL VAE
             try:
@@ -4784,7 +4947,11 @@ def flux_generate(
                         wf["11"]["inputs"]["seed"] = sd + 777
                     imgs2, secs2 = _run(wf, timeout=240, job_id=job_id, stage_prefix="5070 Ti (clean retry)", base_url=base_url)
                     if imgs2:
-                        _fetch_output_image(imgs2[0], out, base_url=base_url)
+                        old_rem_rel = _sm_remote_rel_for_comfy_output(final_img_info)
+                        if old_rem_rel:
+                            _sm_recycle_remote_path(base_url, old_rem_rel, timeout=10.0)
+                        final_img_info = imgs2[0]
+                        _fetch_output_image(final_img_info, out, base_url=base_url)
                         secs += secs2
             except Exception:
                 pass
@@ -4810,6 +4977,7 @@ def flux_generate(
                 "secs": round(total_secs, 2), "grid_path": None, "consistency": None,
             }
             _finalize_flux_output(out, meta, prompt, vision_tag=bool(vision_tag), job_id=job_id)
+            _register_remote_output_link(out, final_img_info, base_url, push_updated_meta=True)
             return out, total_secs, meta
         else:
             fallback_prefix = "5070 Ti offline → local FLUX 3"
@@ -5072,6 +5240,7 @@ def flux_generate(
                 "secs": round(total_secs, 2), "grid_path": None, "consistency": None,
             }
             _finalize_flux_output(out, meta, prompt, vision_tag=bool(vision_tag), job_id=job_id)
+            _register_remote_output_link(out, imgs[0], base_url, push_updated_meta=True)
             return out, total_secs, meta
         else:
             fallback_prefix = f"5070 Ti {dit_label} unavailable → local FLUX 3"
@@ -6000,6 +6169,7 @@ def remote_adetailer(
         "variant": f"5070 Ti · ADetailer ({'+'.join(applied)})",
     }
     _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "remote_adetailer", "mode": rad_meta["mode"], "checkpoint": chosen_ckpt})
+    _register_remote_output_link(out, imgs[0], base_url, push_updated_meta=True)
     if job_id:
         flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
     return out, secs, rad_meta
@@ -6132,6 +6302,7 @@ def remote_impact_upscale(
         "variant": f"5070 Ti · Impact {fac:g}×",
     }
     _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "impact_upscale", "scale": fac, "iterations": iters, "model": chosen_up or "latent", "hires": True, "width": ow, "height": oh})
+    _register_remote_output_link(out, imgs[0], base_url, push_updated_meta=True)
     if job_id:
         flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
     return out, secs, rimp_meta

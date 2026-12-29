@@ -443,6 +443,24 @@ body.noside #side { margin-left: -260px; }
 #modelMetaDlg .mm-trig:hover { background: var(--accent); color: #051018; }
 #modelMetaDlg .mm-desc { white-space: pre-wrap; line-height: 1.5; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; max-height: 220px; overflow-y: auto; font-size: 12px; }
 #modelMetaDlg details pre { max-height: 200px; overflow: auto; font-size: 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 6px; }
+#classifyDlg { width: min(95vw, 880px); max-height: 88vh; padding: 0; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--panel); color: var(--text); box-shadow: 0 24px 64px rgba(0,0,0,.55); }
+#classifyDlg::backdrop { background: rgba(4, 7, 14, .75); backdrop-filter: blur(5px); }
+#classifyDlg .cl-head { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+#classifyDlg .cl-head b { font-size: 14px; flex: 1; }
+#classifyDlg .cl-body { padding: 12px 14px; overflow-y: auto; max-height: calc(88vh - 54px); font-size: 12.5px; display: flex; flex-direction: column; gap: 10px; }
+#classifyDlg .cl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); }
+#classifyDlg .cl-folders { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--muted); }
+#classifyDlg .cl-fchip { padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 10.5px; }
+#classifyDlg .cl-tbl-wrap { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 46vh; background: var(--bg); }
+#classifyDlg table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+#classifyDlg th { position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; font-size: 11px; color: var(--muted); z-index: 1; }
+#classifyDlg td { border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); padding: 6px 8px; vertical-align: top; }
+#classifyDlg td select { width: 100%; max-width: 170px; font-size: 11px; padding: 2px 4px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+#classifyDlg .cl-conf { display: inline-block; padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 600; text-transform: uppercase; }
+#classifyDlg .cl-conf.high { background: rgba(62,230,168,.18); color: #3ee6a8; }
+#classifyDlg .cl-conf.medium { background: rgba(245,158,11,.18); color: #f59e0b; }
+#classifyDlg .cl-conf.low { background: rgba(244,63,94,.18); color: #fb7185; }
+#classifyDlg .cl-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
 #comfyMenu .cm-head b { font-size: 13.5px; color: var(--text); }
 #comfyMenu .cm-stat { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); white-space: nowrap; }
 #comfyMenu .cm-stat.up { color: #3ee6a8; border-color: rgba(62, 230, 168, .4); }
@@ -1515,6 +1533,13 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     <button type="button" class="icon" id="mmClose" title="Close" aria-label="Close">✕</button>
   </div>
   <div class="mm-body" id="mmBody">Loading metadata…</div>
+</dialog>
+<dialog id="classifyDlg" aria-label="Model Classifier & Refiler">
+  <div class="cl-head">
+    <b>🗂️ Model Classifier &amp; Auto-Refiler</b>
+    <button type="button" class="icon" id="clClose" title="Close" aria-label="Close">✕</button>
+  </div>
+  <div class="cl-body" id="clBody">Loading classifier status…</div>
 </dialog>
 <dialog id="dlg">
   <div class="dlg-head"><h3>Settings</h3><button type="button" class="icon" id="dlgX" title="Close" aria-label="Close">✕</button></div>
@@ -5174,6 +5199,187 @@ async function openModelMetaModal(cat, id, fallbackName) {
     $('mmBody').innerHTML = '<div class="err">Failed to load metadata: ' + esc(e.message || String(e)) + '</div>';
   }
 }
+let _clState = { status: null, result: null, target: 'remote', scope: 'both', useLlm: true, busy: false };
+async function openClassifyModal() {
+  const dlg = $('classifyDlg'); if (!dlg) return;
+  if ($('clClose')) $('clClose').onclick = () => dlg.close();
+  if (!dlg.open) dlg.showModal();
+  _clState.result = null;
+  $('clBody').innerHTML = '<div style="color:var(--muted)">Scanning folders and classifier status…</div>';
+  try {
+    const r = await fetch(BRIDGE + '/flux/classify-status?target=' + encodeURIComponent(_clState.target), { cache: 'no-store' });
+    _clState.status = await r.json();
+  } catch (e) {
+    _clState.status = { ok: false, error: String(e.message || e) };
+  }
+  renderClassifyModal();
+}
+function renderClassifyModal() {
+  const body = $('clBody'); if (!body) return;
+  const st = _clState.status || {};
+  const res = _clState.result;
+  const fL = (st.folders && st.folders.loras) || [];
+  const fC = (st.folders && st.folders.checkpoints) || [];
+  const cntL = (st.unfiled_counts && st.unfiled_counts.loras) || 0;
+  const cntC = (st.unfiled_counts && st.unfiled_counts.checkpoints) || 0;
+  const moveOk = !!st.move_supported;
+  const autoOn = st.auto_classify_new !== false;
+  const warnHtml = st.ok === false
+    ? '<div style="padding:8px 10px;border-radius:8px;border:1px solid rgba(244,63,94,.45);background:rgba(244,63,94,.1);font-size:12px">⚠ ' + esc(st.error || 'Target offline') + '</div>'
+    : (!moveOk && _clState.target === 'remote'
+      ? '<div style="padding:8px 10px;border-radius:8px;border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.1);font-size:11.5px">ℹ <b>Dry-run / preview ready:</b> 5070 Ti host does not expose <code>POST /sm-api/models/move</code> yet. You can audit &amp; preview classifications now, and add the move endpoint to the 5070 Ti <code>init.py</code> to enable one-click refiling.</div>'
+      : '');
+  const foldersHtml = st.ok
+    ? ('<div class="cl-folders">' +
+        '<span><b>LoRA subfolders (' + fL.length + '):</b></span>' +
+        (fL.length ? fL.map(f => '<span class="cl-fchip">' + esc(f) + '</span>').join('') : '<span>none</span>') +
+        '<span style="margin-left:8px"><b>Checkpoint subfolders (' + fC.length + '):</b></span>' +
+        (fC.length ? fC.map(f => '<span class="cl-fchip">' + esc(f) + '</span>').join('') : '<span>none</span>') +
+      '</div>')
+    : '';
+  let tblHtml = '';
+  if (res) {
+    const props = res.proposals || [];
+    if (!props.length) {
+      tblHtml = '<div style="padding:16px;text-align:center;color:var(--muted);border:1px solid var(--line);border-radius:10px;background:var(--bg)">' +
+        (res.initialized_baseline ? 'Baseline snapshot saved for newly downloaded models. Future downloads will be auto-detected!' : 'No unfiled models matched this scan.') +
+      '</div>';
+    } else {
+      tblHtml = '<div class="cl-tbl-wrap"><table><thead><tr>' +
+        '<th style="width:28px"><input type="checkbox" id="clChkAll" checked title="Select/deselect all"></th>' +
+        '<th>Model</th><th>Type</th><th>Meta</th><th>Target Subfolder</th><th>Conf</th><th>Reason</th>' +
+      '</tr></thead><tbody>' +
+        props.map((p, idx) => {
+          const opts = ((res.folders && res.folders[p.category]) || []).map(f =>
+            '<option value="' + esc(f) + '"' + (p.dest_folder === f ? ' selected' : '') + '>' + esc(f) + '</option>'
+          ).join('');
+          const tagsStr = (p.tags || []).slice(0, 3).join(', ');
+          const metaBadge = (p.nsfw ? '<span class="cl-conf low" style="margin-right:3px">NSFW</span>' : '<span class="cl-conf high" style="margin-right:3px">SFW</span>') +
+            (p.base_model ? ('<span style="color:var(--muted);font-size:10px">' + esc(p.base_model) + '</span>') : '') +
+            (tagsStr ? ('<div style="font-size:10px;color:var(--muted);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(tagsStr) + '">' + esc(tagsStr) + '</div>') : '');
+          return '<tr data-clidx="' + idx + '">' +
+            '<td><input type="checkbox" class="cl-row-chk" data-clidx="' + idx + '"' + (p.dest_folder ? ' checked' : ' disabled') + '></td>' +
+            '<td style="max-width:210px;word-break:break-word"><b>' + esc(p.model_name || p.name) + '</b><div style="font-size:10px;color:var(--muted)">' + esc(p.name) + '</div></td>' +
+            '<td style="white-space:nowrap">' + (p.category === 'loras' ? '✨ LoRA' : '🎨 Ckpt') + '</td>' +
+            '<td>' + metaBadge + '</td>' +
+            '<td><select class="cl-dest" data-clidx="' + idx + '">' + opts + '</select></td>' +
+            '<td><span class="cl-conf ' + esc(p.confidence) + '">' + esc(p.confidence) + '</span></td>' +
+            '<td style="font-size:11px;color:var(--muted);max-width:180px">' + esc(p.reason || '') + '</td>' +
+          '</tr>';
+        }).join('') +
+      '</tbody></table></div>';
+    }
+  }
+  const footHtml = res && (res.proposals || []).length
+    ? ('<div class="cl-foot">' +
+        '<span style="font-size:11.5px;color:var(--muted)">Showing ' + res.proposals.length + ' of ' + (res.total_unfiled ?? res.proposals.length) + ' unfiled (' + (res.secs || 0) + 's)' +
+          (res.moved && res.moved.length ? (' · <b style="color:#3ee6a8">Moved ' + res.moved.length + '</b>') : '') +
+        '</span>' +
+        '<div style="display:flex;gap:6px;align-items:center">' +
+          '<button type="button" class="cm-pill on" id="clApplyBtn"' + ((!moveOk && _clState.target === 'remote') ? ' disabled style="opacity:.45" title="Enable POST /sm-api/models/move on 5070 Ti first"' : '') + '>📁 Refile Selected</button>' +
+        '</div>' +
+      '</div>')
+    : '';
+  body.innerHTML =
+    '<div class="cl-bar">' +
+      '<select id="clTarget" style="font-size:11.5px;padding:4px 7px">' +
+        '<option value="remote"' + (_clState.target === 'remote' ? ' selected' : '') + '>5070 Ti (Illustrious)</option>' +
+        '<option value="local"' + (_clState.target === 'local' ? ' selected' : '') + '>Local Z13 ComfyUI</option>' +
+      '</select>' +
+      '<select id="clScope" style="font-size:11.5px;padding:4px 7px">' +
+        '<option value="both"' + (_clState.scope === 'both' ? ' selected' : '') + '>LoRAs + Checkpoints (' + (cntL + cntC) + ' unfiled)</option>' +
+        '<option value="loras"' + (_clState.scope === 'loras' ? ' selected' : '') + '>LoRAs only (' + cntL + ')</option>' +
+        '<option value="checkpoints"' + (_clState.scope === 'checkpoints' ? ' selected' : '') + '>Checkpoints only (' + cntC + ')</option>' +
+      '</select>' +
+      '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer"><input type="checkbox" id="clUseLlm"' + (_clState.useLlm ? ' checked' : '') + '> LLM tie-break</label>' +
+      '<button type="button" class="cm-pill on" id="clAuditBtn"' + (_clState.busy ? ' disabled' : '') + '>' + (_clState.busy ? '⏳ Scanning…' : '🔍 Audit Unfiled') + '</button>' +
+      '<button type="button" class="cm-pill" id="clNewBtn"' + (_clState.busy ? ' disabled' : '') + '>🆕 Scan New Only</button>' +
+      '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;margin-left:auto;cursor:pointer" title="Automatically scan and refile newly downloaded 5070 Ti models into your subfolders"><input type="checkbox" id="clAutoChk"' + (autoOn ? ' checked' : '') + '> Auto-classify new</label>' +
+    '</div>' +
+    warnHtml +
+    foldersHtml +
+    '<div id="clStatusMsg" style="font-size:11.5px;color:var(--muted)"></div>' +
+    tblHtml +
+    footHtml;
+  const tg = $('clTarget'); if (tg) tg.onchange = () => { _clState.target = tg.value; openClassifyModal(); };
+  const sc = $('clScope'); if (sc) sc.onchange = () => { _clState.scope = sc.value; };
+  const ul = $('clUseLlm'); if (ul) ul.onchange = () => { _clState.useLlm = ul.checked; };
+  const au = $('clAutoChk'); if (au) au.onchange = async () => {
+    try {
+      await fetch(BRIDGE + '/flux/classify-models', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_auto', auto_classify_new: au.checked }),
+      });
+      if (_clState.status) _clState.status.auto_classify_new = au.checked;
+    } catch {}
+  };
+  const ab = $('clAuditBtn'); if (ab) ab.onclick = () => runClassifyAudit('audit');
+  const nb = $('clNewBtn'); if (nb) nb.onclick = () => runClassifyAudit('new');
+  const ca = $('clChkAll'); if (ca) ca.onchange = () => { body.querySelectorAll('.cl-row-chk:not(:disabled)').forEach(x => { x.checked = ca.checked; }); };
+  body.querySelectorAll('.cl-dest').forEach(sel => {
+    sel.onchange = () => {
+      const idx = +sel.dataset.clidx;
+      const p = (_clState.result && _clState.result.proposals) ? _clState.result.proposals[idx] : null;
+      if (p) { p.dest_folder = sel.value; p.dest_dir = p.root + '/' + sel.value; }
+    };
+  });
+  const ap = $('clApplyBtn'); if (ap) ap.onclick = applyClassifyMoves;
+}
+async function runClassifyAudit(mode = 'audit') {
+  _clState.busy = true;
+  renderClassifyModal();
+  const sm = $('clStatusMsg'); if (sm) sm.textContent = 'Scanning sidecar metadata' + (_clState.useLlm ? ' & refining ambiguous items via LLM' : '') + '…';
+  try {
+    const r = await fetch(BRIDGE + '/flux/classify-models', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: mode, mode, target: _clState.target, scope: _clState.scope, dry_run: true, use_llm: _clState.useLlm }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    _clState.result = d;
+    if (_clState.status) _clState.status.move_supported = d.move_supported;
+  } catch (e) {
+    _clState.result = null;
+    if ($('clStatusMsg')) $('clStatusMsg').textContent = 'Audit failed: ' + (e.message || e);
+  } finally {
+    _clState.busy = false;
+    renderClassifyModal();
+  }
+}
+async function applyClassifyMoves() {
+  const res = _clState.result;
+  if (!res || !Array.isArray(res.proposals)) return;
+  const body = $('clBody');
+  const moves = [];
+  body.querySelectorAll('.cl-row-chk:checked').forEach(chk => {
+    const p = res.proposals[+chk.dataset.clidx];
+    if (p && p.src && p.dest_dir) moves.push({ src: p.src, dest_dir: p.dest_dir, category: p.category });
+  });
+  if (!moves.length) { if ($('clStatusMsg')) $('clStatusMsg').textContent = 'No rows selected.'; return; }
+  const ap = $('clApplyBtn'); if (ap) { ap.disabled = true; ap.textContent = '⏳ Moving ' + moves.length + '…'; }
+  try {
+    const r = await fetch(BRIDGE + '/flux/classify-models', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'apply', target: _clState.target, moves }),
+    });
+    const d = await r.json();
+    const movedSet = new Set((d.moved || []).map(x => x.src));
+    res.proposals = res.proposals.filter(p => !movedSet.has(p.src));
+    res.moved = (res.moved || []).concat(d.moved || []);
+    if (!d.move_supported && _clState.status) _clState.status.move_supported = false;
+    renderClassifyModal();
+    if ($('clStatusMsg')) {
+      $('clStatusMsg').textContent = 'Moved ' + (d.moved || []).length + ' model(s)' + ((d.errors && d.errors.length) ? (' · Errors: ' + d.errors.slice(0, 2).join('; ')) : ' cleanly!');
+    }
+    if ((d.moved || []).length) {
+      await loadComfyStudioInfo(true);
+      if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+    }
+  } catch (e) {
+    if (ap) { ap.disabled = false; ap.textContent = '📁 Refile Selected'; }
+    if ($('clStatusMsg')) $('clStatusMsg').textContent = 'Move failed: ' + (e.message || e);
+  }
+}
 async function loadComfyStudioInfo(forceRemote = false) {
   const reRenderIfOpen = () => {
     const m = $('comfyMenu'); if (m && !m.hidden) renderComfyMenu();
@@ -5489,6 +5695,7 @@ function renderComfyMenu() {
       pagerHtml +
       queuedBarHtml +
       '<div class="cm-foot">' +
+        '<button type="button" id="mbClassify" title="Scan newly downloaded LoRAs/checkpoints and audit/refile generic Illustrious folders into your subfolders">🗂️ Classify &amp; Refile</button>' +
         '<button type="button" id="mbClearAll" title="Uncheck all queued models (return to Director Auto)">↺ Clear Checked</button>' +
         '<button type="button" id="mbBackStudio">🎛️ Back to Studio</button>' +
         '<a href="' + esc(rem.url || comfyUiUrl()) + '" target="_blank" rel="noopener">↗ ComfyUI UI</a>' +
@@ -5539,6 +5746,7 @@ function renderComfyMenu() {
     m.querySelector('#mbViewGrid').onclick = () => { _mbView = 'grid'; renderComfyMenu(); };
     m.querySelector('#mbViewList').onclick = () => { _mbView = 'list'; renderComfyMenu(); };
     m.querySelector('#mbBackStudio').onclick = () => { _cmTab = 'studio'; renderComfyMenu(); };
+    if (m.querySelector('#mbClassify')) m.querySelector('#mbClassify').onclick = () => openClassifyModal();
     m.querySelector('#mbClearAll').onclick = () => {
       c.checkpoint = ''; c.selectedLoras = []; c.lora = ''; c.selectedAdetailers = []; c.adetailer = 'auto'; c.vae = 'auto'; c.upscaler = ''; c.controlnet = '';
       saveCfg(); syncComfyBtn(); renderComfyMenu();

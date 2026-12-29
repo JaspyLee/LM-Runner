@@ -1163,9 +1163,24 @@ class Handler(BaseHTTPRequestHandler):
                 import comfy_tools
                 qs = parse_qs(parsed_req.query)
                 force = str((qs.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
-                return self._send(200, comfy_tools.remote_comfy_status(force=force))
+                rem_st = comfy_tools.remote_comfy_status(force=force)
+                if rem_st.get("online"):
+                    try:
+                        import model_classifier
+                        model_classifier.maybe_trigger_auto_scan()
+                    except Exception:
+                        pass
+                return self._send(200, rem_st)
             except Exception as e:
                 return self._send(500, {"ok": False, "online": False, "error": str(e)})
+        if parsed_req.path == "/flux/classify-status":
+            try:
+                import model_classifier
+                qs = parse_qs(parsed_req.query)
+                tgt = (qs.get("target") or ["remote"])[0].strip().lower() or "remote"
+                return self._send(200, model_classifier.get_status(target=tgt))
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/remote-models-meta":
             try:
                 import comfy_tools
@@ -1826,6 +1841,29 @@ class Handler(BaseHTTPRequestHandler):
                     push_local=(req.get("push_local", True) is not False),
                     max_download=int(req.get("max_download") or 80),
                     max_upload=int(req.get("max_upload") or 40),
+                )
+                return self._send(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/classify-models":
+            try:
+                import model_classifier
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 2_000_000 else b"{}")
+                action = str(req.get("action") or "audit").strip().lower()
+                tgt = str(req.get("target") or "remote").strip().lower() or "remote"
+                if action == "set_auto":
+                    return self._send(200, model_classifier.set_auto_classify(bool(req.get("auto_classify_new"))))
+                if action == "apply":
+                    res = model_classifier.apply_moves(req.get("moves") or [], target=tgt)
+                    return self._send(200 if res.get("ok") else 502, res)
+                res = model_classifier.run_classifier(
+                    mode=("new" if action == "new" else str(req.get("mode") or "audit")),
+                    scope=str(req.get("scope") or "both"),
+                    dry_run=(req.get("dry_run", True) is not False),
+                    use_llm=(req.get("use_llm", True) is not False),
+                    limit=int(req.get("limit") or 0),
+                    target=tgt,
                 )
                 return self._send(200 if res.get("ok") else 502, res)
             except Exception as e:

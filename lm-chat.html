@@ -2586,14 +2586,20 @@ function paint(el, m, live) {
                 const b = document.createElement('button'); b.type = 'button';
                 b.innerHTML = '<span>' + esc(it.label) + '</span>' + (it.sub ? '<small>' + esc(it.sub) + '</small>' : '');
                 if (it.title) b.title = it.title;
-                b.onclick = (e2) => { e2.stopPropagation(); drop.hidden = true; it.run(trig); };
+                if (it.disabled) {
+                  b.disabled = true;
+                  b.style.opacity = '.48';
+                  b.style.cursor = 'default';
+                } else {
+                  b.onclick = (e2) => { e2.stopPropagation(); drop.hidden = true; it.run(trig); };
+                }
                 drop.append(b);
               }
             }
           };
           populate();
           drop.hidden = false;
-          if (btnTxt.includes('Detail') && !(_comfyAssets.remote && (_comfyAssets.remote.detectors || []).length)) {
+          if ((btnTxt.includes('Detail') && !(_comfyAssets.remote && (_comfyAssets.remote.detectors || []).length)) || (btnTxt.includes('Upscale') && !_comfyAssets.remote)) {
             await loadComfyStudioInfo(true);
             if (!drop.hidden) populate();
           }
@@ -2721,16 +2727,35 @@ function paint(el, m, live) {
           makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'ADetailer (' + j.mode + ') · ' + (j.checkpoint ? j.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : '5070 Ti'), width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('ADetailer (' + (shortLbl || mode) + ')'), fluxOpts: fo ? Object.assign({}, fo) : null }),
         });
         bar.append(
-          mkCardMenu('🔍 Upscale ▾', 'Upscale or refine this image', () => [
-            { label: '🔍 2× ESRGAN', sub: 'fast', run: b => doUpscale(b, 2, false) },
-            { label: '✨ Refine 2× (FLUX)', sub: 'hires', run: b => doUpscale(b, 2, true) },
-            { label: '🚀 Impact Iterative 2×', sub: '5070 Ti', run: b => doImpactUp(b, 2) },
-            { label: '🔍 4× ESRGAN', sub: '4K', run: b => doUpscale(b, 4, false) },
-          ]),
+          mkCardMenu('🔍 Upscale ▾', 'Machine-aware upscale & refine options', () => {
+            const rem = _comfyAssets.remote || {};
+            const remOnline = !!rem.online;
+            const isRemCard = isRemoteFamily(fo.model_family) || /5070/i.test(g.variant || '') || (isRemoteFamily(comfyCfg().family) && remOnline);
+            const remItems = [
+              { header: 'RTX 5070 Ti (Impact Pack)' },
+              { label: '🚀 Impact Iterative 2×', sub: '5070 Ti · detail', run: b => doImpactUp(b, 2) },
+              { label: '🚀 Impact Iterative 4×', sub: '5070 Ti · 4K', run: b => doImpactUp(b, 4) },
+            ];
+            const locItems = [
+              { header: 'Local Z13 (8060S)' },
+              { label: '🔍 2× Real-ESRGAN', sub: 'Z13 · fast', run: b => doUpscale(b, 2, false) },
+              { label: '✨ 2× FLUX 3 Hires Refine', sub: 'Z13 · hires', run: b => doUpscale(b, 2, true) },
+              { label: '🔍 4× Real-ESRGAN', sub: 'Z13 · 4K', run: b => doUpscale(b, 4, false) },
+            ];
+            if (remOnline) return isRemCard ? [...remItems, ...locItems] : [...locItems, ...remItems];
+            return [...locItems, { header: 'RTX 5070 Ti (Offline)' }, { label: '⚪ Impact Iterative 2× / 4×', sub: '5070 Ti offline · not on Z13', disabled: true }];
+          }),
           mkCardMenu('👤 Detail ▾', 'Run Impact ADetailer using any model in your 5070 Ti ultralytics folder', () => {
-            const dets = (_comfyAssets.remote && _comfyAssets.remote.detectors) || [];
+            const rem = _comfyAssets.remote || {};
+            const dets = rem.detectors || [];
+            if (!(rem.online && rem.has_facedetailer)) {
+              return [
+                { header: 'RTX 5070 Ti · Impact ADetailer' },
+                { label: '⚪ ADetailer unavailable', sub: rem.online ? 'no detectors installed' : '5070 Ti offline · not on Z13', disabled: true },
+              ];
+            }
             const items = [
-              { header: 'Presets' },
+              { header: 'RTX 5070 Ti · Impact ADetailer' },
               { label: '🙌 Face + Hands', sub: 'preset', run: b => doDetail(b, 'face+hands', 'face+hands') },
               { label: '✨ All Installed', sub: dets.length ? (dets.length + ' models') : 'all', run: b => doDetail(b, 'all', 'all') },
               { label: '🧩 Tile SEGS', sub: 'micro-detail', run: b => doDetail(b, 'tile', 'tile') },
@@ -5034,8 +5059,26 @@ function renderComfyMenu() {
   const vaeOpts = '<option value="auto"' + (!c.vae || c.vae === 'auto' ? ' selected' : '') + '>🤖 Auto (prefers SharpSpectrum XL)</option>' +
     '<option value="baked"' + (c.vae === 'baked' ? ' selected' : '') + '>Baked (checkpoint default)</option>' +
     sdxlVaes.map(v => '<option value="' + esc(v) + '"' + (c.vae === v ? ' selected' : '') + '>' + (/sharpspectrum/i.test(v) ? '★ ' : '') + esc(v) + '</option>').join('');
-  const upList = isRem && (rem.upscalers || []).length ? rem.upscalers : (_comfyAssets.upscalers || []);
-  const upOpts = '<option value="">Auto (best installed)</option>' + upList.map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
+  const effRemote = (isRem && rem.online) || (c.family === 'auto' && rem.online);
+  const isRemSdxl = (c.family === 'remote_sdxl' && rem.online) || (c.family === 'auto' && rem.online);
+  const isRemDit = (c.family === 'remote_anima' || c.family === 'remote_krea2') && rem.online;
+  const upList = effRemote ? (rem.upscalers || []) : (_comfyAssets.upscalers || []);
+  const upTargetLbl = effRemote ? '5070 Ti' : 'Z13';
+  const upOpts = '<option value="">Auto (best on ' + upTargetLbl + ')</option>' + upList.map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
+  if (isRemDit && c.postPass === 'refine') c.postPass = 'none';
+  const postOpts = isRemSdxl
+    ? ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
+       '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× ESRGAN (5070 Ti)</option>' +
+       '<option value="refine"' + (c.postPass === 'refine' ? ' selected' : '') + '>✨ 1.5× SDXL Hires Fix (5070 Ti)</option>' +
+       '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× ESRGAN (5070 Ti)</option>')
+    : (isRemDit
+      ? ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
+         '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× ESRGAN (5070 Ti)</option>' +
+         '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× ESRGAN (5070 Ti)</option>')
+      : ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
+         '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× Real-ESRGAN (Z13)</option>' +
+         '<option value="refine"' + (c.postPass === 'refine' ? ' selected' : '') + '>✨ 2× FLUX 3 Hires Refine (Z13)</option>' +
+         '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× Real-ESRGAN (Z13)</option>'));
   const remDets = rem.detectors || [];
   const bboxDets = remDets.filter(d => !/^segm\//i.test(d) && !/-seg\b/i.test(d));
   const segmDets = remDets.filter(d => /^segm\//i.test(d) || /-seg\b/i.test(d));
@@ -5458,12 +5501,9 @@ function renderComfyMenu() {
         '<div style="display:flex;gap:4px"><input type="text" id="cmSeed" placeholder="Random" value="' + esc(c.seed || '') + '">' +
         '<button type="button" class="cm-pill" id="cmLockLast" title="Use last generated seed">🔒</button>' +
         '<button type="button" class="cm-pill" id="cmRandSeed" title="Clear seed (random)">🎲</button></div></div>' +
-      '<div><div class="cm-lbl"><span>Post-Pass Upscale</span><span>Best-of-' + (c.bestOf || 1) + '</span></div>' +
+      '<div><div class="cm-lbl"><span>Post-Pass Upscale (' + upTargetLbl + ')</span><span>Best-of-' + (c.bestOf || 1) + '</span></div>' +
         '<div style="display:flex;gap:4px"><select id="cmPost">' +
-          '<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
-          '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× ESRGAN</option>' +
-          '<option value="refine"' + (c.postPass === 'refine' ? ' selected' : '') + '>✨ Refine 2× (FLUX)</option>' +
-          '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× ESRGAN</option>' +
+          postOpts +
         '</select><select id="cmBest" style="width:74px" title="Best-of-N Consistency Filter">' +
           [1,2,3,4].map(n => '<option value="' + n + '"' + ((c.bestOf||1)===n?' selected':'') + '>' + n + '×</option>').join('') +
         '</select></div></div>' +
@@ -5475,7 +5515,7 @@ function renderComfyMenu() {
           ? '<input type="text" id="cmLoraStr" class="is-auto" value="∞" readonly style="width:66px" title="Director decides LoRA weight (uncheck to enter a fixed value)">'
           : '<input type="number" id="cmLoraStr" min="-10" max="10" step="0.05" value="' + cmLoraNum + '" style="width:66px" title="LoRA strength (-10.0 to +10.0; negative inverts/suppresses the LoRA; supports ±7 sliders)">') +
         '</div></div>' +
-      '<div><div class="cm-lbl"><span>Upscaler Model</span><span>LLM Director</span></div>' +
+      '<div><div class="cm-lbl"><span id="cmUpLbl">' + upTargetLbl + ' Upscaler (' + upList.length + ')</span><span>LLM Director</span></div>' +
         '<div style="display:flex;gap:4px"><select id="cmUp">' + upOpts + '</select>' +
         '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt/LoRA selection" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +
     '</div>' +
@@ -5530,6 +5570,10 @@ function renderComfyMenu() {
         _cmLoraFilter = '';
         if (isRemoteFamily(c.family)) pruneIncompatibleRemote(c, rem);
         else c.lora = '';
+        const nextRem = (isRemoteFamily(c.family) && rem.online) || (c.family === 'auto' && rem.online);
+        const nextUps = nextRem ? (rem.upscalers || []) : (_comfyAssets.upscalers || []);
+        if (c.upscaler && !nextUps.includes(c.upscaler)) c.upscaler = '';
+        if ((c.family === 'remote_anima' || c.family === 'remote_krea2') && rem.online && c.postPass === 'refine') c.postPass = 'none';
       }
       saveCfg(); syncComfyBtn(); renderComfyMenu();
     };
@@ -10393,42 +10437,56 @@ function renderDocImgEnhanceDrop(drop) {
     const n = document.createElement('div'); n.className = 'dimg-drop-note'; n.textContent = 'Enhancement requires a workspace raster image.';
     drop.append(n); return;
   }
-  drop.append(_mkDropHdr('Upscale & Refine', hw.remOnline ? '5070 Ti + Local' : 'Local Only', hw.remOnline ? 'ok' : 'local'));
-  if (hw.remOnline) {
+  const addRemSection = () => {
+    drop.append(_mkDropHdr('RTX 5070 Ti (Impact Pack)', hw.remOnline ? 'Online' : 'Offline', hw.remOnline ? 'ok' : 'off'));
+    if (hw.remOnline) {
+      drop.append(_mkDropBtn({
+        label: '🚀 Impact Iterative 2×',
+        sub: '5070 Ti · detail',
+        disabled: _docImgEnhanceBusy,
+        run: () => runDocImgUpscale({ impact: true, scale: 2 }),
+      }));
+      drop.append(_mkDropBtn({
+        label: '🚀 Impact Iterative 4×',
+        sub: '5070 Ti · 4K',
+        disabled: _docImgEnhanceBusy,
+        run: () => runDocImgUpscale({ impact: true, scale: 4 }),
+      }));
+    } else {
+      drop.append(_mkDropBtn({
+        label: '⚪ Impact Iterative & ADetailer',
+        sub: '5070 Ti offline · not on Z13',
+        disabled: true,
+      }));
+    }
+  };
+  const addLocSection = () => {
+    drop.append(_mkDropHdr('Local Z13 (8060S)', hw.localUp ? 'Active' : 'Standby', 'local'));
     drop.append(_mkDropBtn({
-      label: '🚀 Impact Iterative 2×',
-      sub: '5070 Ti · fast',
+      label: '🔍 2× Real-ESRGAN',
+      sub: 'Z13 · fast',
       disabled: _docImgEnhanceBusy,
-      run: () => runDocImgUpscale({ impact: true, scale: 2 }),
+      run: () => runDocImgUpscale({ scale: 2, hires: false }),
     }));
-  }
-  drop.append(_mkDropBtn({
-    label: '🔍 2× Real-ESRGAN',
-    sub: 'Local GPU',
-    disabled: _docImgEnhanceBusy,
-    run: () => runDocImgUpscale({ scale: 2, hires: false }),
-  }));
-  drop.append(_mkDropBtn({
-    label: '✨ 2× FLUX Hires Refine',
-    sub: 'Local GPU',
-    disabled: _docImgEnhanceBusy,
-    run: () => runDocImgUpscale({ scale: 2, hires: true }),
-  }));
-  drop.append(_mkDropBtn({
-    label: '🔍 4× Real-ESRGAN',
-    sub: 'Local · 4K',
-    disabled: _docImgEnhanceBusy,
-    run: () => runDocImgUpscale({ scale: 4, hires: false }),
-  }));
-  if (!hw.remOnline) {
     drop.append(_mkDropBtn({
-      label: '⚪ Impact Iterative 2×',
-      sub: '5070 Ti offline',
-      disabled: true,
+      label: '✨ 2× FLUX 3 Hires Refine',
+      sub: 'Z13 · hires',
+      disabled: _docImgEnhanceBusy,
+      run: () => runDocImgUpscale({ scale: 2, hires: true }),
     }));
+    drop.append(_mkDropBtn({
+      label: '🔍 4× Real-ESRGAN',
+      sub: 'Z13 · 4K',
+      disabled: _docImgEnhanceBusy,
+      run: () => runDocImgUpscale({ scale: 4, hires: false }),
+    }));
+  };
+  if (hw.usingRemote) { addRemSection(); drop.append(_mkDropSep()); addLocSection(); }
+  else { addLocSection(); drop.append(_mkDropSep()); addRemSection(); }
+  if (hw.remOnline) {
+    drop.append(_mkDropSep());
+    drop.append(_mkDropHdr('ADetailer', hw.remHasDetailer ? `${hw.remDets.length || 'ready'} models` : 'No detectors', hw.remHasDetailer ? 'ok' : 'off'));
   }
-  drop.append(_mkDropSep());
-  drop.append(_mkDropHdr('ADetailer', hw.remHasDetailer ? `${hw.remDets.length || 'ready'} models` : '5070 Ti offline', hw.remHasDetailer ? 'ok' : 'off'));
   if (hw.remHasDetailer) {
     drop.append(_mkDropBtn({
       label: '🙌 Face + Hands',
@@ -10468,10 +10526,10 @@ function renderDocImgEnhanceDrop(drop) {
     addDetGroup('ultralytics / bbox', bboxes);
     addDetGroup('ultralytics / segm', segms);
     addDetGroup('Other Detectors', others);
-  } else {
+  } else if (hw.remOnline) {
     drop.append(_mkDropBtn({
       label: '⚪ ADetailer unavailable',
-      sub: hw.remOnline ? 'no detectors' : '5070 Ti offline',
+      sub: 'no detectors installed',
       disabled: true,
     }));
   }

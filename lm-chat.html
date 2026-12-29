@@ -396,6 +396,21 @@ body.noside #side { margin-left: -260px; }
 #comfyMenu .mb-str input.mb-lstr { width: 58px !important; padding: 2px 4px !important; font-size: 11px !important; }
 #comfyMenu .mb-str input.mb-lauto, #comfyMenu input.cm-lauto { width: 14px !important; height: 14px !important; margin: 0 !important; padding: 0 !important; accent-color: var(--accent); cursor: pointer; flex: none; }
 #comfyMenu input.mb-lstr.is-auto, #comfyMenu input#cmLoraStr.is-auto { text-align: center; font-size: 14px !important; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); cursor: default; }
+#comfyMenu .cm-alora-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+#comfyMenu .cm-alora-row { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); }
+#comfyMenu .cm-alora-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+#comfyMenu .cm-alora-name { font-size: 11.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
+#comfyMenu .cm-alora-ctrls { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+#comfyMenu .cm-alora-base { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+#comfyMenu .cm-alora-base input.cm-alstr { width: 54px !important; padding: 2px 4px !important; font-size: 11px !important; }
+#comfyMenu .cm-alora-base input.cm-alstr.is-auto { text-align: center; font-size: 13px !important; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); cursor: default; }
+#comfyMenu .cm-ltweak { flex: 1 1 auto; min-width: 90px; accent-color: var(--accent); cursor: pointer; margin: 0; }
+#comfyMenu .cm-ltweak-val { font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; min-width: 78px; text-align: right; cursor: pointer; user-select: none; }
+#comfyMenu .cm-ltweak-val.nz { color: var(--accent); font-weight: 600; }
+#comfyMenu .mb-tweak-row { display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 10px; color: var(--muted); }
+#comfyMenu .mb-tweak-row input[type="range"] { flex: 1 1 auto; min-width: 60px; accent-color: var(--accent); cursor: pointer; margin: 0; }
+#comfyMenu .mb-tweak-val { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 34px; text-align: right; cursor: pointer; }
+#comfyMenu .mb-tweak-val.nz { color: var(--accent); font-weight: 600; }
 #comfyMenu .mb-queued { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; margin-top: 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); font-size: 11px; }
 #comfyMenu .mb-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 11px; color: var(--muted); }
 #comfyMenu .mb-pg-btns { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
@@ -2777,15 +2792,15 @@ function paint(el, m, live) {
           idPrefix: 'up', endpoint: '/flux/upscale',
           body: { rel: g.rel, prompt: g.upsampledPrompt || g.prompt || '', save_history: !!cfg.fluxCrossChat, scale, hires },
           variant: hires ? 'FLUX Refine 2×' : ('ESRGAN ' + scale + '×'), label: 'Starting upscale…', maxSteps: hires ? 4 : 1,
-          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, width: j.width, height: j.height, secs: j.secs, variant: hires ? 'FLUX Refine 2×' : ('ESRGAN ' + (j.scale || scale) + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo, { upscale: j.scale || scale, hires: !!hires }) : null }),
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, negativePrompt: g.negativePrompt || '', visionCaption: g.visionCaption || null, seed: g.seed ?? null, steps: g.steps ?? null, layout: g.layout ? Object.assign({}, g.layout) : null, hasMetadata: true, width: j.width, height: j.height, secs: j.secs, variant: hires ? 'FLUX Refine 2×' : ('ESRGAN ' + (j.scale || scale) + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo, { upscale: j.scale || scale, hires: !!hires }) : null }),
         });
         const doImpactUp = (trigBtn, scale, target = 'auto') => runPostOp(trigBtn, {
           idPrefix: 'iu', endpoint: '/flux/impact-upscale',
-          body: { rel: g.rel, scale, iterations: scale >= 3 ? 3 : 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', vae: curVae, target },
+          body: { rel: g.rel, scale, iterations: scale >= 3 ? 3 : 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', vae: curVae, upscaler: (comfyCfg().upscaler && !['off', 'none', 'auto'].includes(comfyCfg().upscaler)) ? comfyCfg().upscaler : '', target },
           variant: (target === 'local' ? 'Z13' : '5070 Ti') + ' · Impact ' + scale + '×',
           label: 'Starting Impact Iterative ' + scale + '× on ' + (target === 'local' ? 'Z13' : '5070 Ti') + '…',
           maxSteps: scale >= 3 ? 27 : 24,
-          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'Impact Iterative ' + scale + '× (' + (j.model || 'ESRGAN').split(/[\\/]/).pop() + ')', width: j.width, height: j.height, secs: j.secs, variant: j.variant || ((target === 'local' ? 'Z13' : '5070 Ti') + ' · Impact ' + scale + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo) : null }),
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, negativePrompt: g.negativePrompt || '', visionCaption: g.visionCaption || null, seed: g.seed ?? null, steps: g.steps ?? null, layout: g.layout ? Object.assign({}, g.layout) : null, hasMetadata: true, directorNote: 'Impact Iterative ' + scale + '× (' + (j.model || 'ESRGAN').split(/[\\/]/).pop() + ')', width: j.width, height: j.height, secs: j.secs, variant: j.variant || ((target === 'local' ? 'Z13' : '5070 Ti') + ' · Impact ' + scale + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo) : null }),
         });
         const doDetail = (trigBtn, mode, shortLbl, target = 'auto') => runPostOp(trigBtn, {
           idPrefix: 'ad', endpoint: '/flux/detail',
@@ -2793,7 +2808,7 @@ function paint(el, m, live) {
           variant: (target === 'local' ? 'Z13' : '5070 Ti') + ' · ADetailer (' + (shortLbl || mode) + ')',
           label: 'Starting ADetailer (' + (shortLbl || mode) + ') on ' + (target === 'local' ? 'Z13' : '5070 Ti') + '…',
           maxSteps: (mode === 'face+hands' || mode === 'all') ? 24 : 14,
-          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'ADetailer (' + j.mode + ') · ' + (j.checkpoint ? j.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : (target === 'local' ? 'Z13' : '5070 Ti')), width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('ADetailer (' + (shortLbl || mode) + ')'), fluxOpts: fo ? Object.assign({}, fo) : null }),
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, negativePrompt: g.negativePrompt || '', visionCaption: g.visionCaption || null, seed: g.seed ?? null, steps: g.steps ?? null, layout: g.layout ? Object.assign({}, g.layout) : null, hasMetadata: true, directorNote: 'ADetailer (' + j.mode + ') · ' + (j.checkpoint ? j.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : (target === 'local' ? 'Z13' : '5070 Ti')), width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('ADetailer (' + (shortLbl || mode) + ')'), fluxOpts: fo ? Object.assign({}, fo) : null }),
         });
         bar.append(
           mkCardMenu('🔍 Upscale ▾', 'Machine-aware upscale & refine options', () => {
@@ -2867,6 +2882,35 @@ function paint(el, m, live) {
           { label: '✍️ New Prompt (Keep Layout)', sub: 'same ComfyUI graph', title: 'Keep current checkpoint, LoRAs, VAE, sampler, and settings — regenerate the prompt via Director', run: () => rerollImage(g, m, 'prompt') },
           { label: '🔄 Full Re-roll (Scratch)', sub: 'rewire + new prompt', title: 'Regenerate prompt AND rewire ComfyUI from scratch (uses any models checked in Model Browser)', run: () => rerollImage(g, m, 'full') },
         ]));
+      }
+      if (g.rel && !g.psdRel && !g.charId && !g.outfitId) {
+        const makeGenIterBtn = () => {
+          const itB = document.createElement('button');
+          itB.type = 'button';
+          itB.className = 'gen-iter-btn';
+          itB.textContent = '🔁 Iterate';
+          itB.title = 'Load prompt, model, LoRAs & settings from metadata (with a new random seed)';
+          itB.onclick = () => iterateFromImageMeta({ rel: g.rel, ws_rel: g.rel, name: String(g.rel).split('/').pop(), fallbackGen: g }, itB);
+          return itB;
+        };
+        const hasInlineMeta = !!(g.prompt || g.upsampledPrompt || g.visionCaption || g.directorNote || g.seed != null || g.layout || g.fluxOpts || g.hasMetadata === true || _genImgMetaAvail.get(g.rel) === true);
+        if (hasInlineMeta) {
+          bar.append(makeGenIterBtn());
+        } else if (_genImgMetaAvail.get(g.rel) === undefined) {
+          _genImgMetaAvail.set(g.rel, null);
+          fetch(BRIDGE + '/flux/image-meta?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(g.rel), { cache: 'no-store' })
+            .then(r => r.ok ? r.json() : null)
+            .then(d => {
+              const okMeta = !!(d && d.ok && (d.has_comfy_prompt || d.lmrunner_meta || d.a1111_summary || d.vision_caption || d.description));
+              _genImgMetaAvail.set(g.rel, okMeta);
+              if (okMeta && bar.isConnected && !bar.querySelector('.gen-iter-btn')) {
+                const cfEl = bar.querySelector('a[href*=":8188"], a[target="_blank"]');
+                const b = makeGenIterBtn();
+                if (cfEl) bar.insertBefore(b, cfEl);
+                else bar.append(b);
+              }
+            }).catch(() => { _genImgMetaAvail.set(g.rel, false); });
+        }
       }
       if (!IS_WEB) {
         const cf = document.createElement('a'); cf.href = comfyUiUrl(); cf.target = '_blank'; cf.rel = 'noopener'; cf.textContent = 'ComfyUI ↗';
@@ -4786,9 +4830,10 @@ function comfyDefaults() {
     selectedAdetailers: [], // multi-checked detector paths from Model Browser
     lora: '',
     loraStrength: 1.0,
+    loraTweak: 0,       // integer -100..+100 relative % tweak for primary dropdown LoRA
     loraAuto: true,     // true = ∞ (let Director decide LoRA weight)
-    selectedLoras: [],  // [{ name, strength, auto }] multi-checked LoRAs from Model Browser (up to 5)
-    lastDirectorLoras: [], // [{ name, strength_model, strength_clip, role, locked, source }] reflected in Studio tab
+    selectedLoras: [],  // [{ name, strength, auto, tweakPct }] multi-checked LoRAs from Model Browser (up to 5)
+    lastDirectorLoras: [], // [{ name, strength_model, strength_clip, role, locked, source, tweak_pct }] reflected in Studio tab
     controlnet: '',     // optional checked ControlNet model from Model Browser
     upscaler: '',
   };
@@ -4803,6 +4848,27 @@ function normLoraStr(v, fallback = 1.0) {
   if (!Number.isFinite(n)) return fallback;
   return Math.round(Math.max(-10.0, Math.min(10.0, n)) * 100) / 100;
 }
+function normLoraTweak(v, fallback = 0) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.max(-100, Math.min(100, n)));
+}
+function fmtLoraTweakReadout(item, dirHint = null) {
+  const tp = normLoraTweak(item && item.tweakPct);
+  const pTxt = tp === 0 ? '0%' : ((tp > 0 ? '+' : '') + tp + '%');
+  const mult = 1 + tp / 100;
+  if (item && item.auto) {
+    if (dirHint != null && Number.isFinite(Number(dirHint))) {
+      const eff = Math.max(-10, Math.min(10, Number(dirHint) * mult));
+      return pTxt + ' → ' + eff.toFixed(2);
+    }
+    return tp === 0 ? '0%' : (pTxt + ' (×' + mult.toFixed(2) + ')');
+  }
+  const base = normLoraStr(item ? item.strength : 1.0);
+  const eff = Math.max(-10, Math.min(10, base * mult));
+  return tp === 0 ? '0%' : (pTxt + ' → ' + eff.toFixed(2));
+}
+const _genImgMetaAvail = new Map();
 const _ANIMA_ARCH_RE = /(?:^|[\\/_ .-])anima(?![a-z])/i;
 const _KREA2_ARCH_RE = /krea\s*[-_]?2/i;
 const _FLUX_ARCH_RE = /(?:(?:^|[\\/_ .-])flux(?![a-z])|z[-_]?image)/i;
@@ -4866,21 +4932,30 @@ function comfyCfg() {
     cfg.comfy.loraStrength = 1.0;
   }
   if (!cfg.comfy.selectedLoras.length && cfg.comfy.lora) {
-    cfg.comfy.selectedLoras = [{ name: cfg.comfy.lora, strength: normLoraStr(cfg.comfy.loraStrength), auto: !!cfg.comfy.loraAuto }];
+    cfg.comfy.selectedLoras = [{ name: cfg.comfy.lora, strength: normLoraStr(cfg.comfy.loraStrength), auto: !!cfg.comfy.loraAuto, tweakPct: normLoraTweak(cfg.comfy.loraTweak) }];
+  }
+  for (const xl of cfg.comfy.selectedLoras) {
+    if (xl && typeof xl === 'object') xl.tweakPct = normLoraTweak(xl.tweakPct);
   }
   return cfg.comfy;
 }
 function comfyLoraSpec(c) {
   const list = Array.isArray(c.selectedLoras) && c.selectedLoras.length
     ? c.selectedLoras
-    : (c.lora ? [{ name: c.lora, strength: normLoraStr(c.loraStrength), auto: !!c.loraAuto }] : []);
-  return list.slice(0, 5).map(x => x.auto ? `${x.name}:auto` : `${x.name}:${normLoraStr(x.strength).toFixed(2)}`).join(',');
+    : (c.lora ? [{ name: c.lora, strength: normLoraStr(c.loraStrength), auto: !!c.loraAuto, tweakPct: normLoraTweak(c.loraTweak) }] : []);
+  return list.slice(0, 5).map(x => {
+    const tp = normLoraTweak(x.tweakPct);
+    const tsuf = tp !== 0 ? ('@' + (tp > 0 ? '+' : '') + tp + '%') : '';
+    return (x.auto ? `${x.name}:auto` : `${x.name}:${normLoraStr(x.strength).toFixed(2)}`) + tsuf;
+  }).join(',');
 }
 function comfyQueuedSummary(c) {
   const chips = [];
   if (c.checkpoint) chips.push({ kind: 'checkpoint', icon: '🎨', label: c.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''), remove: () => { c.checkpoint = ''; } });
   for (const l of (c.selectedLoras || [])) {
-    chips.push({ kind: 'lora', icon: '✨', label: l.name.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') + (l.auto ? ' :∞' : (' :' + normLoraStr(l.strength).toFixed(2))), remove: () => { c.selectedLoras = c.selectedLoras.filter(x => x.name !== l.name); c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : ''; c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : true; } });
+    const tp = normLoraTweak(l.tweakPct);
+    const tBadge = tp !== 0 ? (' ' + (tp > 0 ? '+' : '') + tp + '%') : '';
+    chips.push({ kind: 'lora', icon: '✨', label: l.name.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') + (l.auto ? ' :∞' : (' :' + normLoraStr(l.strength).toFixed(2))) + tBadge, remove: () => { c.selectedLoras = c.selectedLoras.filter(x => x.name !== l.name); c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : ''; c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : true; c.loraTweak = c.selectedLoras[0] ? normLoraTweak(c.selectedLoras[0].tweakPct) : 0; } });
   }
   if ((c.selectedAdetailers || []).length) {
     for (const d of c.selectedAdetailers) {
@@ -4890,7 +4965,7 @@ function comfyQueuedSummary(c) {
     chips.push({ kind: 'adetailer', icon: '👤', label: c.adetailer, remove: () => { c.adetailer = 'auto'; } });
   }
   if (c.vae && c.vae !== 'auto') chips.push({ kind: 'vae', icon: '💎', label: c.vae === 'baked' ? 'Baked VAE' : c.vae.replace(/\.safetensors$/i, ''), remove: () => { c.vae = 'auto'; } });
-  if (c.upscaler) chips.push({ kind: 'upscaler', icon: '🔍', label: c.upscaler.replace(/\.(pth|safetensors|pt)$/i, ''), remove: () => { c.upscaler = ''; } });
+  if (c.upscaler && !['off', 'none', 'auto'].includes(c.upscaler)) chips.push({ kind: 'upscaler', icon: '🔍', label: c.upscaler.replace(/\.(pth|safetensors|pt)$/i, ''), remove: () => { c.upscaler = ''; } });
   if (c.controlnet) chips.push({ kind: 'controlnet', icon: '🧭', label: c.controlnet.split(/[\\/]/).pop().replace(/\.(safetensors|pth|pt)$/i, ''), remove: () => { c.controlnet = ''; } });
   return chips;
 }
@@ -5188,18 +5263,20 @@ function renderComfyMenu() {
   const isRemDit = (c.family === 'remote_anima' || c.family === 'remote_krea2') && rem.online;
   const upList = effRemote ? (rem.upscalers || []) : (_comfyAssets.upscalers || []);
   const upTargetLbl = effRemote ? '5070 Ti' : 'Z13';
-  const upOpts = '<option value="">Auto (best on ' + upTargetLbl + ')</option>' + upList.map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
+  const upOpts = '<option value=""' + (!c.upscaler || c.upscaler === 'off' || c.upscaler === 'none' ? ' selected' : '') + '>Off (default)</option>' +
+    '<option value="auto"' + (c.upscaler === 'auto' ? ' selected' : '') + '>🤖 Auto (best on ' + upTargetLbl + ')</option>' +
+    upList.map(u => '<option value="' + esc(u) + '"' + (c.upscaler === u ? ' selected' : '') + '>' + esc(u) + '</option>').join('');
   if (isRemDit && c.postPass === 'refine') c.postPass = 'none';
   const postOpts = isRemSdxl
-    ? ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
+    ? ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>Off (None)</option>' +
        '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× ESRGAN (5070 Ti)</option>' +
        '<option value="refine"' + (c.postPass === 'refine' ? ' selected' : '') + '>✨ 1.5× SDXL Hires Fix (5070 Ti)</option>' +
        '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× ESRGAN (5070 Ti)</option>')
     : (isRemDit
-      ? ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
+      ? ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>Off (None)</option>' +
          '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× ESRGAN (5070 Ti)</option>' +
          '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× ESRGAN (5070 Ti)</option>')
-      : ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>None</option>' +
+      : ('<option value="none"' + (c.postPass === 'none' ? ' selected' : '') + '>Off (None)</option>' +
          '<option value="2x"' + (c.postPass === '2x' ? ' selected' : '') + '>🔍 2× Real-ESRGAN (Z13)</option>' +
          '<option value="refine"' + (c.postPass === 'refine' ? ' selected' : '') + '>✨ 2× FLUX 3 Hires Refine (Z13)</option>' +
          '<option value="4x"' + (c.postPass === '4x' ? ' selected' : '') + '>🔍 4× Real-ESRGAN (Z13)</option>'));
@@ -5366,12 +5443,17 @@ function renderComfyMenu() {
           const lObj = curSub.k === 'loras' && chk ? (c.selectedLoras || []).find(x => x.name === it.id) : null;
           const lAuto = !!(lObj && lObj.auto);
           const lVal = normLoraStr(lObj ? lObj.strength : 1.0).toFixed(2);
+          const lTw = normLoraTweak(lObj ? lObj.tweakPct : 0);
           const lCtrlHtml = lObj
             ? ('<div class="mb-str" data-stop="1"><span>Str</span>' +
                 '<input type="checkbox" class="mb-lauto" data-lname="' + esc(it.id) + '" title="Let Director decide weight (∞)"' + (lAuto ? ' checked' : '') + '>' +
                 (lAuto
                   ? ('<input type="text" class="mb-lstr is-auto" data-lname="' + esc(it.id) + '" value="∞" readonly title="Director decides weight (uncheck to set fixed value)">')
                   : ('<input type="number" class="mb-lstr" data-lname="' + esc(it.id) + '" min="-10" max="10" step="0.05" value="' + lVal + '" title="LoRA strength (-10.0 to +10.0)">')) +
+              '</div>' +
+              '<div class="mb-tweak-row" data-stop="1"><span>±%</span>' +
+                '<input type="range" class="mb-ltweak" data-lname="' + esc(it.id) + '" min="-100" max="100" step="5" value="' + lTw + '" title="Dynamic strength tweak (-100% to +100%; sticks across iterations)">' +
+                '<span class="mb-tweak-val' + (lTw ? ' nz' : '') + '" data-lname="' + esc(it.id) + '" title="Click to reset tweak to 0%">' + (lTw > 0 ? '+' : '') + lTw + '%</span>' +
               '</div>')
             : '';
           if (_mbView === 'grid') {
@@ -5494,6 +5576,33 @@ function renderComfyMenu() {
         }
       };
     });
+    m.querySelectorAll('.mb-ltweak').forEach(rng => {
+      rng.onclick = e => e.stopPropagation();
+      rng.oninput = e => {
+        e.stopPropagation();
+        const item = (c.selectedLoras || []).find(x => x.name === rng.dataset.lname);
+        if (!item) return;
+        item.tweakPct = normLoraTweak(rng.value);
+        if (c.lora === item.name) c.loraTweak = item.tweakPct;
+        const lbl = rng.parentElement && rng.parentElement.querySelector('.mb-tweak-val');
+        if (lbl) {
+          lbl.textContent = (item.tweakPct > 0 ? '+' : '') + item.tweakPct + '%';
+          lbl.classList.toggle('nz', item.tweakPct !== 0);
+        }
+        saveCfg();
+      };
+      rng.onchange = e => { e.stopPropagation(); saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+    });
+    m.querySelectorAll('.mb-tweak-val').forEach(lbl => {
+      lbl.onclick = e => {
+        e.stopPropagation();
+        const item = (c.selectedLoras || []).find(x => x.name === lbl.dataset.lname);
+        if (!item || !item.tweakPct) return;
+        item.tweakPct = 0;
+        if (c.lora === item.name) c.loraTweak = 0;
+        saveCfg(); syncComfyBtn(); renderComfyMenu();
+      };
+    });
     m.querySelectorAll('.mb-info-btn[data-mbinfo]').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -5509,7 +5618,7 @@ function renderComfyMenu() {
           if (idx >= 0) c.selectedLoras.splice(idx, 1);
           else {
             if (c.selectedLoras.length >= 5) c.selectedLoras.shift();
-            c.selectedLoras.push({ name: id, strength: 1.0, auto: true });
+            c.selectedLoras.push({ name: id, strength: 1.0, auto: true, tweakPct: 0 });
           }
           c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
           c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : true;
@@ -5646,6 +5755,42 @@ function renderComfyMenu() {
         '<button type="button" class="cm-pill' + (c.director && c.loopedDirector !== false ? ' on' : '') + '" id="cmLoopDir" title="Looped Director: Pass 1 selects checkpoint & LoRAs, loads CivitAI guides, Pass 2 enriches prompt & wires ComfyUI"' + (c.director ? '' : ' disabled style="opacity:.45;white-space:nowrap"') + ' style="white-space:nowrap">🔁 Looped</button>' +
         '<button type="button" class="cm-pill' + (c.visionCaption !== false ? ' on' : '') + '" id="cmVisTag" title="After generation, scan the image with the active LLM vision layer and write a reorganized image-model-friendly description into PNG metadata" style="white-space:nowrap">👁️ Vision Tag</button></div></div>' +
     '</div>' +
+    ((Array.isArray(c.selectedLoras) && c.selectedLoras.length) ? (
+      '<div class="mb-queued" id="cmActiveLorasBar" style="margin-top:6px;flex-direction:column;align-items:stretch;gap:5px">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+          '<span style="color:var(--muted);font-weight:600;font-size:11px;flex:1 1 auto">✨ Active Pinned LoRAs (' + c.selectedLoras.length + '/5) — Dynamic Tweaks (-100% to +100%)</span>' +
+          '<button type="button" class="cm-pill" id="cmActResetTw" style="padding:2px 7px;font-size:10.5px" title="Reset all dynamic tweak sliders to 0%">0% All</button>' +
+        '</div>' +
+        '<div class="cm-alora-list">' +
+          c.selectedLoras.map((al, ai) => {
+            const shortNm = String(al.name || '').split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|pt)$/i, '');
+            const isA = !!al.auto;
+            const bStr = normLoraStr(al.strength, 1.0).toFixed(2);
+            const tp = normLoraTweak(al.tweakPct);
+            const dlMatch = (c.lastDirectorLoras || []).find(dl => dl && dl.name === al.name);
+            const dirHint = dlMatch ? (dlMatch.untweaked_model ?? dlMatch.strength_model ?? null) : null;
+            const readout = fmtLoraTweakReadout(al, dirHint);
+            return '<div class="cm-alora-row" data-alidx="' + ai + '">' +
+              '<div class="cm-alora-top">' +
+                '<span class="cm-alora-name" title="' + esc(al.name) + '">✨ ' + esc(shortNm) + '</span>' +
+                '<button type="button" class="cm-pill" data-ali="' + ai + '" style="padding:1px 6px;font-size:10.5px" title="View CivitAI / metadata info">ℹ️</button>' +
+                '<button type="button" class="cm-pill" data-alrm="' + ai + '" style="padding:1px 6px;font-size:10.5px" title="Unpin this LoRA">✕</button>' +
+              '</div>' +
+              '<div class="cm-alora-ctrls">' +
+                '<span class="cm-alora-base">' +
+                  '<input type="checkbox" class="cm-lauto cm-alauto" data-alidx="' + ai + '" title="Let Director decide base weight (∞)"' + (isA ? ' checked' : '') + '>' +
+                  (isA
+                    ? '<input type="text" class="cm-alstr is-auto" data-alidx="' + ai + '" value="∞" readonly title="Director base weight (uncheck to set fixed value)">'
+                    : '<input type="number" class="cm-alstr" data-alidx="' + ai + '" min="-10" max="10" step="0.05" value="' + bStr + '" title="Base LoRA strength (-10.0 to +10.0)">') +
+                '</span>' +
+                '<input type="range" class="cm-ltweak cm-altweak" data-alidx="' + ai + '" min="-100" max="100" step="5" value="' + tp + '" title="Dynamic strength tweak (-100% to +100% relative to active/balanced weight; sticks across iterations)">' +
+                '<span class="cm-ltweak-val' + (tp ? ' nz' : '') + '" data-alidx="' + ai + '" title="Click to reset tweak to 0%">' + esc(readout) + '</span>' +
+              '</div>' +
+            '</div>';
+          }).join('') +
+        '</div>' +
+      '</div>'
+    ) : '') +
     ((Array.isArray(c.lastDirectorLoras) && c.lastDirectorLoras.length) ? (
       '<div class="mb-queued" id="cmDirLorasBar" style="margin-top:6px;flex-direction:column;align-items:stretch;gap:5px">' +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
@@ -5749,7 +5894,8 @@ function renderComfyMenu() {
   m.querySelector('#cmLora').onchange = (e) => {
     c.lora = e.target.value;
     c.loraAuto = true;
-    c.selectedLoras = c.lora ? [{ name: c.lora, strength: 1.0, auto: true }] : [];
+    c.loraTweak = 0;
+    c.selectedLoras = c.lora ? [{ name: c.lora, strength: 1.0, auto: true, tweakPct: 0 }] : [];
     saveCfg(); syncComfyBtn(); renderComfyMenu();
   };
   m.querySelector('#cmLoraAuto').onchange = (e) => {
@@ -5775,17 +5921,102 @@ function renderComfyMenu() {
   };
   m.querySelector('#cmUp').onchange = (e) => { c.upscaler = e.target.value; saveCfg(); };
   m.querySelector('#cmDir').onclick = () => { c.director = !c.director; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  if (m.querySelector('#cmActResetTw')) m.querySelector('#cmActResetTw').onclick = () => {
+    for (const al of (c.selectedLoras || [])) al.tweakPct = 0;
+    c.loraTweak = 0;
+    saveCfg(); syncComfyBtn(); renderComfyMenu();
+  };
+  m.querySelectorAll('.cm-alauto').forEach(chk => {
+    chk.onchange = () => {
+      const idx = +chk.dataset.alidx;
+      const al = (c.selectedLoras || [])[idx];
+      if (!al) return;
+      al.auto = chk.checked;
+      if (!al.auto) al.strength = normLoraStr(al.strength, 1.0) || 1.0;
+      if (idx === 0) { c.loraAuto = al.auto; c.loraStrength = al.strength; }
+      saveCfg(); syncComfyBtn(); renderComfyMenu();
+    };
+  });
+  m.querySelectorAll('input.cm-alstr').forEach(inp => {
+    inp.onchange = () => {
+      const idx = +inp.dataset.alidx;
+      const al = (c.selectedLoras || [])[idx];
+      if (!al || al.auto || String(inp.value).trim() === '∞') return;
+      al.auto = false;
+      al.strength = normLoraStr(inp.value, 1.0);
+      if (idx === 0) { c.loraAuto = false; c.loraStrength = al.strength; }
+      saveCfg(); syncComfyBtn(); renderComfyMenu();
+    };
+  });
+  m.querySelectorAll('.cm-altweak').forEach(rng => {
+    rng.oninput = () => {
+      const idx = +rng.dataset.alidx;
+      const al = (c.selectedLoras || [])[idx];
+      if (!al) return;
+      al.tweakPct = normLoraTweak(rng.value);
+      if (idx === 0) c.loraTweak = al.tweakPct;
+      const dlMatch = (c.lastDirectorLoras || []).find(dl => dl && dl.name === al.name);
+      const dirHint = dlMatch ? (dlMatch.untweaked_model ?? dlMatch.strength_model ?? null) : null;
+      const lbl = rng.parentElement && rng.parentElement.querySelector('.cm-ltweak-val');
+      if (lbl) {
+        lbl.textContent = fmtLoraTweakReadout(al, dirHint);
+        lbl.classList.toggle('nz', al.tweakPct !== 0);
+      }
+      saveCfg();
+    };
+    rng.onchange = () => { saveCfg(); syncComfyBtn(); };
+  });
+  m.querySelectorAll('.cm-ltweak-val[data-alidx]').forEach(lbl => {
+    lbl.onclick = () => {
+      const idx = +lbl.dataset.alidx;
+      const al = (c.selectedLoras || [])[idx];
+      if (!al || !al.tweakPct) return;
+      al.tweakPct = 0;
+      if (idx === 0) c.loraTweak = 0;
+      saveCfg(); syncComfyBtn(); renderComfyMenu();
+    };
+  });
+  m.querySelectorAll('[data-ali]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const al = (c.selectedLoras || [])[+b.dataset.ali];
+      if (al && al.name) openModelMetaModal('loras', al.name, al.name.split(/[\\/]/).pop());
+    };
+  });
+  m.querySelectorAll('[data-alrm]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const idx = +b.dataset.alrm;
+      if (!Array.isArray(c.selectedLoras)) return;
+      c.selectedLoras.splice(idx, 1);
+      c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
+      c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : true;
+      c.loraStrength = c.selectedLoras[0] ? normLoraStr(c.selectedLoras[0].strength, 1.0) : 1.0;
+      c.loraTweak = c.selectedLoras[0] ? normLoraTweak(c.selectedLoras[0].tweakPct) : 0;
+      saveCfg(); syncComfyBtn(); renderComfyMenu();
+    };
+  });
   if (m.querySelector('#cmDirClear')) m.querySelector('#cmDirClear').onclick = () => { c.lastDirectorLoras = []; saveCfg(); renderComfyMenu(); };
   if (m.querySelector('#cmDirPinAuto')) m.querySelector('#cmDirPinAuto').onclick = () => {
-    c.selectedLoras = (c.lastDirectorLoras || []).slice(0, 5).map(dl => ({ name: dl.name, strength: 1.0, auto: true }));
+    const prevByName = new Map((c.selectedLoras || []).map(x => [x.name, x]));
+    c.selectedLoras = (c.lastDirectorLoras || []).slice(0, 5).map(dl => {
+      const prev = prevByName.get(dl.name);
+      return { name: dl.name, strength: 1.0, auto: true, tweakPct: normLoraTweak(prev ? prev.tweakPct : (dl.tweak_pct || 0)) };
+    });
     c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
     c.loraAuto = true;
+    c.loraTweak = c.selectedLoras[0] ? normLoraTweak(c.selectedLoras[0].tweakPct) : 0;
     saveCfg(); syncComfyBtn(); renderComfyMenu();
   };
   if (m.querySelector('#cmDirPinExact')) m.querySelector('#cmDirPinExact').onclick = () => {
-    c.selectedLoras = (c.lastDirectorLoras || []).slice(0, 5).map(dl => ({ name: dl.name, strength: normLoraStr(dl.strength_model ?? dl.strength ?? 0.75), auto: false }));
+    const prevByName = new Map((c.selectedLoras || []).map(x => [x.name, x]));
+    c.selectedLoras = (c.lastDirectorLoras || []).slice(0, 5).map(dl => {
+      const prev = prevByName.get(dl.name);
+      return { name: dl.name, strength: normLoraStr(dl.untweaked_model ?? dl.strength_model ?? dl.strength ?? 0.75), auto: false, tweakPct: normLoraTweak(prev ? prev.tweakPct : (dl.tweak_pct || 0)) };
+    });
     c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
     c.loraStrength = c.selectedLoras[0] ? c.selectedLoras[0].strength : 1.0;
+    c.loraTweak = c.selectedLoras[0] ? normLoraTweak(c.selectedLoras[0].tweakPct) : 0;
     c.loraAuto = !c.selectedLoras.length;
     saveCfg(); syncComfyBtn(); renderComfyMenu();
   };
@@ -5804,10 +6035,11 @@ function renderComfyMenu() {
       if (!Array.isArray(c.selectedLoras)) c.selectedLoras = [];
       if (!c.selectedLoras.some(x => x.name === dl.name)) {
         if (c.selectedLoras.length >= 5) c.selectedLoras.shift();
-        c.selectedLoras.push({ name: dl.name, strength: 1.0, auto: true });
+        c.selectedLoras.push({ name: dl.name, strength: 1.0, auto: true, tweakPct: normLoraTweak(dl.tweak_pct || 0) });
       }
       c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
       c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : true;
+      c.loraTweak = c.selectedLoras[0] ? normLoraTweak(c.selectedLoras[0].tweakPct) : 0;
       saveCfg(); syncComfyBtn(); renderComfyMenu();
     };
   });
@@ -6298,8 +6530,11 @@ function rerollImage(g, m, mode = 'full') {
     height: g.height || base.height || 1024,
     alpha: g.alpha ?? base.alpha ?? null,
   };
+  const cmNow = comfyCfg();
+  const liveLoraSpec = (cmNow.selectedLoras && cmNow.selectedLoras.length) ? comfyLoraSpec(cmNow) : (layout.lora || '');
+  layout.lora = liveLoraSpec;
   if (mode === 'seed') {
-    // 1. Seed-only re-roll: exact prompt + exact ComfyUI layout, new random seed (skips LLM Director)
+    // 1. Seed-only re-roll: exact prompt + exact ComfyUI layout (honoring pinned LoRA slider tweaks), new random seed
     const activePrompt = (g.upsampledPrompt || userPrompt).trim();
     executeFluxImagine({
       prompt: activePrompt,
@@ -6312,7 +6547,7 @@ function rerollImage(g, m, mode = 'full') {
       checkpoint: layout.checkpoint || '',
       vae: layout.vae || 'auto',
       adetailer: layout.adetailer || 'none',
-      lora: layout.lora || '',
+      lora: liveLoraSpec,
       controlnet: layout.controlnet || '',
       alpha: layout.alpha ?? null,
       upsample: false,
@@ -6324,7 +6559,7 @@ function rerollImage(g, m, mode = 'full') {
     return;
   }
   if (mode === 'prompt') {
-    // 2. Prompt-only re-roll: lock current ComfyUI layout/models/sampler, regenerate prompt via Director
+    // 2. Prompt-only re-roll: lock current ComfyUI layout/models/sampler (honoring pinned LoRA slider tweaks), regenerate prompt via Director
     executeFluxImagine({
       prompt: userPrompt,
       width: layout.width || g.width || 1024,
@@ -6335,7 +6570,7 @@ function rerollImage(g, m, mode = 'full') {
       checkpoint: layout.checkpoint || '',
       vae: layout.vae || 'auto',
       adetailer: layout.adetailer || 'none',
-      lora: layout.lora || '',
+      lora: liveLoraSpec,
       controlnet: layout.controlnet || '',
       alpha: layout.alpha ?? null,
       upsample: true,
@@ -11568,22 +11803,34 @@ function _parseMetaLoraSpec(raw) {
 }
 async function iterateFromImageMeta(it, triggerBtn = null) {
   const relPath = it && (it.ws_rel || it.rel);
-  if (!relPath || (it && it.dataUrl)) {
-    $('docStatus').textContent = 'No workspace metadata available for this image.';
+  const fg = (it && it.fallbackGen && typeof it.fallbackGen === 'object') ? it.fallbackGen : null;
+  const setStatus = (msg) => { const ds = $('docStatus'); if (ds) ds.textContent = msg; };
+  if ((!relPath || (it && it.dataUrl)) && !fg) {
+    setStatus('No workspace metadata available for this image.');
     return;
   }
   const origTxt = triggerBtn ? triggerBtn.textContent : '';
   if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = '⏳…'; }
   try {
-    const r = await fetch(BRIDGE + '/flux/image-meta?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(relPath), { cache: 'no-store' });
-    const d = await r.json();
-    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    let d = { ok: false };
+    if (relPath && !(it && it.dataUrl)) {
+      try {
+        const r = await fetch(BRIDGE + '/flux/image-meta?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(relPath), { cache: 'no-store' });
+        const dj = await r.json();
+        if (r.ok && dj.ok) d = dj;
+        else if (!fg) throw new Error(dj.error || ('HTTP ' + r.status));
+      } catch (fe) {
+        if (!fg) throw fe;
+      }
+    }
     if (_comfyAssets.remote === null) await loadComfyStudioInfo(false);
 
     const cs = d.comfy_summary || {};
     const lm = d.lmrunner_meta || {};
     const a11 = d.a1111_summary || {};
     const hist = d.history || {};
+    const fLayout = (fg && fg.layout && typeof fg.layout === 'object') ? fg.layout : {};
+    const fOpts = (fg && fg.fluxOpts && typeof fg.fluxOpts === 'object') ? fg.fluxOpts : {};
     const rem = _comfyAssets.remote || {};
     const remCkpts = rem.checkpoints || [];
     const remLoras = rem.loras || [];
@@ -11602,18 +11849,21 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
       d.description ||
       lm.original_prompt ||
       hist.user_prompt ||
+      (fg && (fg.upsampledPrompt || fg.prompt || fg.visionCaption)) ||
       ''
     ).trim();
 
-    const rawSeed = cs.seed ?? lm.seed ?? a11.seed ?? hist.seed ?? null;
-    const rawSteps = cs.steps ?? a11.steps ?? hist.steps ?? null;
-    const rawCkpt = String((cs.checkpoints && cs.checkpoints[0]) || lm.model_info || a11.checkpoint || '').trim();
-    const rawVae = String((cs.vaes && cs.vaes[0]) || a11.vae || '').trim();
-    const rawLoraList = (cs.loras && cs.loras.length) ? cs.loras : ((lm.loras && lm.loras.length) ? lm.loras : (a11.loras || []));
-    const variantStr = String(lm.variant || hist.variant || '');
+    const rawSeed = cs.seed ?? lm.seed ?? a11.seed ?? hist.seed ?? (fg ? fg.seed : null) ?? null;
+    const rawSteps = cs.steps ?? a11.steps ?? hist.steps ?? fLayout.steps ?? (fg ? fg.steps : null) ?? null;
+    const rawCkpt = String((cs.checkpoints && cs.checkpoints[0]) || lm.model_info || a11.checkpoint || fLayout.checkpoint || fOpts.checkpoint || '').trim();
+    const rawVae = String((cs.vaes && cs.vaes[0]) || a11.vae || fLayout.vae || fOpts.vae || '').trim();
+    const rawLoraList = (cs.loras && cs.loras.length) ? cs.loras : ((lm.loras && lm.loras.length) ? lm.loras : ((a11.loras && a11.loras.length) ? a11.loras : (fLayout.lora ? String(fLayout.lora).split(',') : (fOpts.lora ? String(fOpts.lora).split(',') : []))));
+    const variantStr = String(lm.variant || hist.variant || (fg && fg.variant) || '');
 
     let fam = '';
-    if (/5070\s*ti|remote/i.test(variantStr)) {
+    if (fLayout.family && fLayout.family !== 'auto') {
+      fam = fLayout.family;
+    } else if (/5070\s*ti|remote/i.test(variantStr)) {
       fam = remoteFamilyForArch(classifyRemoteArch(rawCkpt || variantStr));
     } else if (cs.family) {
       fam = cs.family;
@@ -11642,19 +11892,37 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
     if (isRem || rawCkpt) c.checkpoint = matchedCkpt || '';
 
     const resolvedLoras = [];
-    for (const rl of rawLoraList) {
-      const parsed = _parseMetaLoraSpec(rl);
-      if (!parsed) continue;
-      const mName = _metaMatchCatalog(parsed.name, loraPool);
-      if (!resolvedLoras.some(x => x.name === mName)) {
-        resolvedLoras.push({ name: mName, strength: parsed.strength, auto: false });
+    if (Array.isArray(lm.lora_plan) && lm.lora_plan.length) {
+      for (const lp of lm.lora_plan) {
+        if (!lp || !lp.name || /krea2_style_reference/i.test(lp.name)) continue;
+        const mName = _metaMatchCatalog(lp.name, loraPool);
+        if (!resolvedLoras.some(x => x.name === mName)) {
+          const isAuto = (lp.locked === undefined) ? false : !lp.locked;
+          resolvedLoras.push({
+            name: mName,
+            strength: normLoraStr(lp.base_weight ?? lp.untweaked_model ?? lp.strength_model ?? 1.0),
+            auto: isAuto,
+            tweakPct: normLoraTweak(lp.tweak_pct || 0),
+          });
+        }
+        if (resolvedLoras.length >= 5) break;
       }
-      if (resolvedLoras.length >= 5) break;
+    } else {
+      for (const rl of rawLoraList) {
+        const parsed = _parseMetaLoraSpec(rl);
+        if (!parsed) continue;
+        const mName = _metaMatchCatalog(parsed.name, loraPool);
+        if (!resolvedLoras.some(x => x.name === mName)) {
+          resolvedLoras.push({ name: mName, strength: parsed.strength, auto: false, tweakPct: 0 });
+        }
+        if (resolvedLoras.length >= 5) break;
+      }
     }
     c.selectedLoras = resolvedLoras;
     c.lora = resolvedLoras[0] ? resolvedLoras[0].name : '';
     c.loraStrength = resolvedLoras[0] ? resolvedLoras[0].strength : 1.0;
-    c.loraAuto = resolvedLoras.length === 0;
+    c.loraTweak = resolvedLoras[0] ? normLoraTweak(resolvedLoras[0].tweakPct) : 0;
+    c.loraAuto = resolvedLoras.length === 0 ? true : !!resolvedLoras[0].auto;
 
     if (rawSeed != null && /^\d+$/.test(String(rawSeed).trim())) {
       c.lastSeed = Number(rawSeed);
@@ -11669,8 +11937,9 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
     } else if (c.family === 'remote_sdxl' && d.has_comfy_prompt) {
       c.vae = 'baked';
     }
-    if (cs.alpha != null && Number(cs.alpha) >= 6.5) {
-      c.alpha = Math.round(Math.max(6.5, Math.min(18.0, Number(cs.alpha))) * 10) / 10;
+    const rawAlpha = cs.alpha ?? fLayout.alpha ?? (fg ? fg.alpha : null);
+    if (rawAlpha != null && Number(rawAlpha) >= 6.5) {
+      c.alpha = Math.round(Math.max(6.5, Math.min(18.0, Number(rawAlpha))) * 10) / 10;
     }
     if (cs.adetailers && cs.adetailers.length) {
       const detPool = isRem ? remDets : (_comfyAssets.detectors || []);
@@ -11678,15 +11947,19 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
       c.selectedAdetailers = [...new Set(mDets)];
       c.adetailer = c.selectedAdetailers.join(',');
     }
-    if (cs.upscalers && cs.upscalers.length) {
-      c.upscaler = _metaMatchCatalog(cs.upscalers[0], isRem ? remUps : (_comfyAssets.upscalers || []));
+    // Keep 5070 Ti upscaler off by default on iterate; only restore upscaler for local Z13 metadata
+    c.postPass = 'none';
+    if (!isRem && cs.upscalers && cs.upscalers.length) {
+      c.upscaler = _metaMatchCatalog(cs.upscalers[0], _comfyAssets.upscalers || []);
+    } else if (isRem) {
+      c.upscaler = '';
     }
     if (cs.controlnets && cs.controlnets.length) {
       c.controlnet = _metaMatchCatalog(cs.controlnets[0], remCns);
     }
 
-    const iw = Number(d.width || a11.width || 0);
-    const ih = Number(d.height || a11.height || 0);
+    const iw = Number((lm.source_width >= 512 && lm.source_height >= 512 ? lm.source_width : 0) || fLayout.width || d.width || a11.width || (fg && fg.width) || 0);
+    const ih = Number((lm.source_width >= 512 && lm.source_height >= 512 ? lm.source_height : 0) || fLayout.height || d.height || a11.height || (fg && fg.height) || 0);
     let sizeFlag = '';
     if (iw >= 512 && ih >= 512) {
       const hitAsp = Object.entries(COMFY_ASPECT_DIMS).find(([, [aw, ah]]) => Math.abs(aw - iw) <= 16 && Math.abs(ah - ih) <= 16);
@@ -11718,13 +11991,13 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
       rawVae ? rawVae.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : '',
       sizeFlag || (c.aspect && c.aspect !== 'auto' ? c.aspect : ''),
     ].filter(Boolean);
-    $('docStatus').textContent = `🔁 Loaded settings from ${it.name || relPath}` + (summary.length ? `: ${summary.join(' · ')}` : '') + ' — edit prompt or press Enter to iterate';
+    setStatus(`🔁 Loaded settings from ${(it && it.name) || relPath}` + (summary.length ? `: ${summary.join(' · ')}` : '') + ' — edit prompt or press Enter to iterate');
     if (triggerBtn) {
       triggerBtn.textContent = '✓ Loaded';
       setTimeout(() => { triggerBtn.textContent = origTxt; triggerBtn.disabled = false; }, 1600);
     }
   } catch (e) {
-    $('docStatus').textContent = 'Iterate load failed: ' + (e.message || e);
+    setStatus('Iterate load failed: ' + (e.message || e));
     if (triggerBtn) { triggerBtn.textContent = '⚠ Err'; setTimeout(() => { triggerBtn.textContent = origTxt; triggerBtn.disabled = false; }, 1800); }
   }
 }

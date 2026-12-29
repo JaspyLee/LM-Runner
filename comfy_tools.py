@@ -1406,6 +1406,159 @@ def read_image_metadata(image_path):
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def _capture_png_metadata(src_path):
+    """Snapshot all string PNG metadata chunks + (width, height) BEFORE any overwrite/post-op."""
+    from PIL import Image
+    p = Path(src_path)
+    if not p.is_file():
+        return {}, None
+    try:
+        with Image.open(p) as im:
+            size = im.size
+            raw_info = dict(im.info or {})
+        str_info = {str(k): v for k, v in raw_info.items() if isinstance(v, str)}
+        return str_info, size
+    except Exception:
+        return {}, None
+
+
+def _apply_preserved_png_metadata(out_path, src_info, src_name="", src_size=None, op_meta=None):
+    """Preserve original PNG metadata chunks verbatim on an upscaled or ADetailer output PNG.
+    Saves the post-op workflow's own `prompt`/`workflow` under `lmrunner_post_prompt`/`lmrunner_post_workflow`
+    so the original generation metadata remains intact for Iterate & inspection."""
+    import os
+    from PIL import Image, PngImagePlugin
+    p = Path(out_path)
+    if not p.is_file():
+        return False
+    src_info = dict(src_info or {})
+    op_meta = dict(op_meta or {})
+    try:
+        im_out = Image.open(p)
+        is_png = (str(im_out.format or "").upper() == "PNG") or (p.suffix.lower() == ".png")
+        if not is_png:
+            im_out.close()
+            return False
+        post_info = {str(k): v for k, v in dict(im_out.info or {}).items() if isinstance(v, str)}
+        im_out.load()
+        pnginfo = PngImagePlugin.PngInfo()
+
+        # Copy all original string metadata chunks verbatim (except lmrunner_meta which we merge below)
+        for k, v in src_info.items():
+            if k == "lmrunner_meta":
+                continue
+            pnginfo.add_text(k, v)
+
+        # Keep the post-op workflow's own prompt/workflow chunks separately without clobbering originals
+        if post_info.get("prompt"):
+            pnginfo.add_text("lmrunner_post_prompt", post_info["prompt"])
+        if post_info.get("workflow"):
+            pnginfo.add_text("lmrunner_post_workflow", post_info["workflow"])
+
+        # Merge/create lmrunner_meta preserving original generation fields + recording post_ops
+        meta_obj = {}
+        if src_info.get("lmrunner_meta"):
+            try:
+                parsed = json.loads(src_info["lmrunner_meta"])
+                if isinstance(parsed, dict):
+                    meta_obj = dict(parsed)
+            except Exception:
+                meta_obj = {}
+        if src_size and len(src_size) == 2 and not meta_obj.get("source_width"):
+            meta_obj["source_width"] = int(src_size[0])
+            meta_obj["source_height"] = int(src_size[1])
+        if src_name and not meta_obj.get("source_file"):
+            meta_obj["source_file"] = str(src_name)
+        post_ops = list(meta_obj.get("post_ops") or [])
+        op_rec = {k: v for k, v in op_meta.items() if v is not None}
+        op_rec["ts"] = int(time.time())
+        post_ops.append(op_rec)
+        meta_obj["post_ops"] = post_ops
+        if op_meta.get("op") in ("upscale", "impact_upscale") or op_meta.get("scale") is not None:
+            meta_obj["upscaled"] = {
+                "scale": op_meta.get("scale"),
+                "model": op_meta.get("model"),
+                "hires": bool(op_meta.get("hires")),
+                "width": im_out.size[0],
+                "height": im_out.size[1],
+            }
+        pnginfo.add_text("lmrunner_meta", json.dumps(meta_obj, ensure_ascii=False))
+
+        tmp_path = p.with_name(f"{p.stem}.pmeta_tmp.png")
+        im_out.save(tmp_path, format="PNG", pnginfo=pnginfo)
+        im_out.close()
+        os.replace(tmp_path, p)
+        return True
+    except Exception:
+        try:
+            tmp_path = p.with_name(f"{p.stem}.pmeta_tmp.png")
+            if tmp_path.is_file():
+                tmp_path.unlink()
+        except Exception:
+            pass
+        return False
+
+
+def _embed_lmrunner_meta(out_path, meta, prompt=""):
+    """Embed `lmrunner_meta` (including `lora_plan` + base dimensions) on a generated PNG
+    when vision captioning is skipped or unavailable, preserving ComfyUI chunks verbatim."""
+    import os
+    from PIL import Image, PngImagePlugin
+    p = Path(out_path)
+    if not p.is_file():
+        return False
+    try:
+        im_src = Image.open(p)
+        is_png = (str(im_src.format or "").upper() == "PNG") or (p.suffix.lower() == ".png")
+        if not is_png:
+            im_src.close()
+            return False
+        info_copy = {str(k): v for k, v in dict(im_src.info or {}).items() if isinstance(v, str)}
+        w_cur, h_cur = im_src.size
+        im_src.load()
+        pnginfo = PngImagePlugin.PngInfo()
+        for k, v in info_copy.items():
+            if k == "lmrunner_meta":
+                continue
+            pnginfo.add_text(k, v)
+        prev = {}
+        if info_copy.get("lmrunner_meta"):
+            try:
+                parsed = json.loads(info_copy["lmrunner_meta"])
+                if isinstance(parsed, dict):
+                    prev = parsed
+            except Exception:
+                prev = {}
+        meta_obj = dict(prev)
+        meta_obj.update({
+            "original_prompt": str(prompt or prev.get("original_prompt") or ""),
+            "director_prompt": str(meta.get("upsampled_prompt") or prompt or prev.get("director_prompt") or ""),
+            "negative_prompt": str(meta.get("negative_prompt") or prev.get("negative_prompt") or ""),
+            "variant": str(meta.get("variant") or prev.get("variant") or ""),
+            "model_info": str(meta.get("checkpoint") or meta.get("unet") or prev.get("model_info") or ""),
+            "loras": list(meta.get("loras") or prev.get("loras") or []),
+            "lora_plan": list(meta.get("lora_plan") or prev.get("lora_plan") or []),
+            "seed": meta.get("seed") if meta.get("seed") is not None else prev.get("seed"),
+            "source_width": int(meta.get("width") or prev.get("source_width") or w_cur),
+            "source_height": int(meta.get("height") or prev.get("source_height") or h_cur),
+            "updated_at": int(time.time()),
+        })
+        pnginfo.add_text("lmrunner_meta", json.dumps(meta_obj, ensure_ascii=False))
+        tmp_path = p.with_name(f"{p.stem}.lmeta_tmp.png")
+        im_src.save(tmp_path, format="PNG", pnginfo=pnginfo)
+        im_src.close()
+        os.replace(tmp_path, p)
+        return True
+    except Exception:
+        try:
+            tmp_path = p.with_name(f"{p.stem}.lmeta_tmp.png")
+            if tmp_path.is_file():
+                tmp_path.unlink()
+        except Exception:
+            pass
+        return False
+
+
 def vision_caption_and_tag_image(
     image_path,
     original_prompt="",
@@ -1413,6 +1566,7 @@ def vision_caption_and_tag_image(
     negative_prompt="",
     model_info="",
     loras=None,
+    lora_plan=None,
     variant="",
     seed=None,
     llm_base="http://127.0.0.1:8080/v1",
@@ -1571,7 +1725,16 @@ def vision_caption_and_tag_image(
                 if k in replace_keys or not isinstance(v, str):
                     continue
                 pnginfo.add_text(k, v)
-            meta_obj = {
+            prev_lm = {}
+            if info_copy.get("lmrunner_meta"):
+                try:
+                    parsed = json.loads(info_copy["lmrunner_meta"])
+                    if isinstance(parsed, dict):
+                        prev_lm = parsed
+                except Exception:
+                    prev_lm = {}
+            meta_obj = dict(prev_lm)
+            meta_obj.update({
                 "vision_caption": caption,
                 "vision_model": used_mid,
                 "original_prompt": str(original_prompt or ""),
@@ -1580,10 +1743,13 @@ def vision_caption_and_tag_image(
                 "variant": str(variant or ""),
                 "model_info": str(model_info or ""),
                 "loras": list(loras or []),
+                "lora_plan": list(lora_plan if lora_plan is not None else (prev_lm.get("lora_plan") or [])),
                 "seed": seed,
+                "source_width": int(prev_lm.get("source_width") or im_src.size[0]),
+                "source_height": int(prev_lm.get("source_height") or im_src.size[1]),
                 "reorganized_from_prior": bool(prior_desc),
                 "updated_at": int(time.time()),
-            }
+            })
             pnginfo.add_text("Description", caption)
             pnginfo.add_text("lmrunner_vision_caption", caption)
             pnginfo.add_text("lmrunner_meta", json.dumps(meta_obj, ensure_ascii=False))
@@ -1622,7 +1788,9 @@ def vision_caption_and_tag_image(
 
 
 def _finalize_flux_output(out_path, meta, prompt, vision_tag=True, job_id=None):
-    """Optionally run active-LLM vision captioning & PNG metadata rewrite, then mark job done."""
+    """Optionally run active-LLM vision captioning & PNG metadata rewrite, always embedding
+    `lmrunner_meta` (including `lora_plan` + base size) when vision tagging is skipped/unavailable."""
+    wrote_meta = False
     if vision_tag and Path(out_path).is_file():
         if job_id:
             flux_job_update(job_id, stage="captioning", pct=96, label="👁️ Vision model scanning image & updating PNG metadata…")
@@ -1634,6 +1802,7 @@ def _finalize_flux_output(out_path, meta, prompt, vision_tag=True, job_id=None):
                 negative_prompt=str(meta.get("negative_prompt") or ""),
                 model_info=str(meta.get("checkpoint") or meta.get("unet") or ""),
                 loras=list(meta.get("loras") or []),
+                lora_plan=list(meta.get("lora_plan") or []),
                 variant=str(meta.get("variant") or ""),
                 seed=meta.get("seed"),
             )
@@ -1643,6 +1812,12 @@ def _finalize_flux_output(out_path, meta, prompt, vision_tag=True, job_id=None):
                 meta["vision_secs"] = vr.get("secs")
                 meta["vision_reorganized"] = bool(vr.get("reorganized"))
                 meta["vision_png_tagged"] = bool(vr.get("written_to_png"))
+                wrote_meta = bool(vr.get("written_to_png"))
+        except Exception:
+            pass
+    if (not wrote_meta) and Path(out_path).is_file():
+        try:
+            _embed_lmrunner_meta(out_path, meta, prompt=prompt)
         except Exception:
             pass
     if job_id:
@@ -2839,30 +3014,56 @@ def _parse_lora_strength(raw_val, default=1.0, lo=-10.0, hi=10.0):
 
 
 _AUTO_LORA_TOKENS = {"auto", "director", "inf", "infinity", "∞", "?"}
+_LORA_TWEAK_RE = re.compile(r"@([+-]?\d+(?:\.\d+)?)%?\s*$")
 
 
-def _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0):
-    """Split '<name>:<strength|auto>' cleanly supporting negative/leading-dot floats and auto (∞) tokens.
-    Returns (name, strength_or_None, is_auto)."""
+def _parse_lora_tweak_pct(raw_val, default=0):
+    """Clamp dynamic per-LoRA relative tweak percentage to integer [-100, 100]."""
+    try:
+        v = float(str(raw_val).strip().rstrip("%"))
+        if math.isnan(v) or math.isinf(v):
+            return int(default)
+        return int(round(max(-100.0, min(100.0, v))))
+    except Exception:
+        return int(default)
+
+
+def _split_lora_spec_full(raw_l, default=1.0, lo=-10.0, hi=10.0):
+    """Split '<name>:<strength|auto>[@±N%]' cleanly supporting negative/leading-dot floats,
+    auto (∞) tokens, and relative tweak percentages in [-100, +100].
+    Returns (name, strength_or_None, is_auto, tweak_pct)."""
     s = str(raw_l or "").strip()
+    tweak_pct = 0
+    tm = _LORA_TWEAK_RE.search(s)
+    if tm:
+        tweak_pct = _parse_lora_tweak_pct(tm.group(1), 0)
+        s = s[:tm.start()].strip()
     lp, sep, ls = s.rpartition(":")
     if sep and lp.strip():
         tok = ls.strip()
         if tok.lower() in _AUTO_LORA_TOKENS:
-            return lp.strip(), None, True
+            return lp.strip(), None, True, tweak_pct
         try:
             v = float(tok)
             if not (math.isnan(v) or math.isinf(v)):
-                return lp.strip(), round(max(lo, min(hi, v)), 3), False
+                return lp.strip(), round(max(lo, min(hi, v)), 3), False, tweak_pct
         except Exception:
             pass
-    return s, default, False
+    return s, default, False, tweak_pct
+
+
+def _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0):
+    """Split '<name>:<strength|auto>[@±N%]' cleanly returning (name, strength_or_None, is_auto)."""
+    lname, val, is_auto, _ = _split_lora_spec_full(raw_l, default=default, lo=lo, hi=hi)
+    return lname, val, is_auto
 
 
 def _split_lora_spec(raw_l, default=1.0, lo=-10.0, hi=10.0):
-    """Split '<name>:<strength>' cleanly supporting negative/leading-dot floats like '-0.75' or '-.5'."""
-    lname, val, is_auto = _split_lora_spec_ex(raw_l, default=default, lo=lo, hi=hi)
-    return lname, (default if (is_auto or val is None) else val)
+    """Split '<name>:<strength>[@±N%]' cleanly, applying the relative tweak percentage."""
+    lname, val, is_auto, tweak_pct = _split_lora_spec_full(raw_l, default=default, lo=lo, hi=hi)
+    base = default if (is_auto or val is None) else val
+    mult = 1.0 + (tweak_pct / 100.0)
+    return lname, round(max(lo, min(hi, base * mult)), 3)
 
 
 _LORA_ROLE_DEFAULTS = {
@@ -2904,7 +3105,7 @@ def compute_dynamic_lora_weights(entries, guides_map=None, director_weights=None
     Accounts for linear superposition (sum of deltas), role-based subspace interference,
     global Frobenius-norm budget capping across stacked non-slider LoRAs, and separate
     CLIP vs UNet strength attenuation as LoRA count rises.
-    entries: list of (lora_name, raw_weight, is_locked) tuples."""
+    entries: list of (lora_name, raw_weight, is_locked) or (lora_name, raw_weight, is_locked, tweak_pct) tuples."""
     if not entries:
         return []
     gmap = {}
@@ -2933,7 +3134,13 @@ def compute_dynamic_lora_weights(entries, guides_map=None, director_weights=None
         _mgt = None
 
     items = []
-    for raw_name, raw_w, is_locked in entries[:5]:
+    for entry in entries[:5]:
+        if len(entry) >= 4:
+            raw_name, raw_w, is_locked, raw_tweak = entry[0], entry[1], entry[2], entry[3]
+        else:
+            raw_name, raw_w, is_locked = entry[0], entry[1], entry[2]
+            raw_tweak = 0
+        tweak_pct = _parse_lora_tweak_pct(raw_tweak, 0)
         nm = str(raw_name or "").strip()
         if not nm:
             continue
@@ -2986,6 +3193,7 @@ def compute_dynamic_lora_weights(entries, guides_map=None, director_weights=None
             "role": role,
             "locked": bool(is_locked),
             "source": src,
+            "tweak_pct": tweak_pct,
             "g_min": float(g_min) if g_min is not None else None,
         })
 
@@ -3034,25 +3242,32 @@ def compute_dynamic_lora_weights(entries, guides_map=None, director_weights=None
                     it["scale_factor"] = abs(it["w"] / it["base_weight"])
 
     # Step 3: model vs CLIP strength separation (prevents text-encoder prompt hijacking on 2+ LoRAs)
+    # Step 4: apply relative per-LoRA dynamic slider tweak (-100%..+100%) on top of the balanced strength
     plan = []
     for it in items:
-        sm = round(max(-10.0, min(10.0, it["w"])), 2)
+        pre_sm = round(max(-10.0, min(10.0, it["w"])), 2)
         if it["locked"] or n <= 1:
-            sc = sm
+            pre_sc = pre_sm
         elif n == 2:
             cm = 0.95 if it["role"] == "character" else (1.0 if it["role"] == "slider" else 0.90)
-            sc = round(max(-10.0, min(10.0, sm * cm)), 2)
+            pre_sc = round(max(-10.0, min(10.0, pre_sm * cm)), 2)
         else:
             cm = 0.90 if it["role"] == "character" else (0.92 if it["role"] == "slider" else 0.80)
-            sc = round(max(-10.0, min(10.0, sm * cm)), 2)
+            pre_sc = round(max(-10.0, min(10.0, pre_sm * cm)), 2)
+        tp = int(it.get("tweak_pct") or 0)
+        mult = 1.0 + (tp / 100.0)
+        sm = round(max(-10.0, min(10.0, pre_sm * mult)), 2)
+        sc = round(max(-10.0, min(10.0, pre_sc * mult)), 2)
         plan.append({
             "name": it["name"],
             "strength_model": sm,
             "strength_clip": sc,
+            "untweaked_model": pre_sm,
             "base_weight": it["base_weight"],
             "role": it["role"],
             "locked": it["locked"],
             "source": it["source"],
+            "tweak_pct": tp,
             "scale_factor": round(it["scale_factor"], 3),
         })
     return plan
@@ -3680,9 +3895,8 @@ def direct_remote_sdxl_prompt(
                     tw["controlnet"] = "canny"
                     cns = obj.get("cn_strength")
                     tw["cn_strength"] = round(max(0.35, min(0.95, float(cns))), 2) if isinstance(cns, (int, float)) else 0.65
-            if (not user_post_pass) and isinstance(obj.get("hires_fix"), bool) and obj["hires_fix"]:
-                tw["hires_fix"] = True
-            if (not user_upscaler) and isinstance(obj.get("upscaler"), str) and obj["upscaler"].strip():
+            # Keep upscaling strictly opt-in on 5070 Ti (default OFF unless user explicitly requested upscale/hires)
+            if user_post_pass and (not user_upscaler) and isinstance(obj.get("upscaler"), str) and obj["upscaler"].strip():
                 uraw = obj["upscaler"].strip().replace("/", "\\")
                 uhit = up_lookup.get(uraw.lower()) or up_stem_lookup.get(Path(uraw).stem.lower())
                 if uhit:
@@ -4249,7 +4463,7 @@ def flux_generate(
             merged_entries = []
             seen_hits = set()
             for raw_l in raw_lora_specs[:5]:
-                lname, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
+                lname, lstr, is_auto, ltweak = _split_lora_spec_full(raw_l, default=1.0, lo=-10.0, hi=10.0)
                 lname = lname.replace("/", "\\")
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
                 if hit and hit.lower() not in seen_hits:
@@ -4258,7 +4472,7 @@ def flux_generate(
                     if not is_user_locked and not is_auto and lstr is not None and abs(lstr) >= 0.01:
                         dir_weight_map.setdefault(hit.lower(), lstr)
                         dir_weight_map.setdefault(Path(hit).stem.lower(), lstr)
-                    merged_entries.append((hit, lstr if is_user_locked else None, is_user_locked))
+                    merged_entries.append((hit, lstr if is_user_locked else None, is_user_locked, ltweak))
 
             # First-use run-once CivitAI / metadata research for any newly-used checkpoint or LoRA (before dynamic weighting!)
             try:
@@ -4267,7 +4481,8 @@ def flux_generate(
                 missing_guides = []
                 if chosen_ckpt and not model_guide_tools.has_guide("checkpoints", chosen_ckpt):
                     missing_guides.append(("checkpoints", chosen_ckpt))
-                for ln, _, _ in merged_entries:
+                for entry in merged_entries:
+                    ln = entry[0]
                     if not model_guide_tools.has_guide("loras", ln):
                         missing_guides.append(("loras", ln))
                 if missing_guides:
@@ -4356,15 +4571,17 @@ def flux_generate(
                 elif director_tweaks.get("controlnet") == "canny":
                     canny_cn = next((x for x in rem_cns if "canny" in x.lower() and "sdxl" in x.lower()), "")
             cn_strength = float(director_tweaks.get("cn_strength") or 0.65)
-            do_hires = bool(hires)
-            do_upscale_only = (not do_hires) and int(upscale or 0) in (2, 4)
+            up_pref = str(upscaler or "").strip()
+            up_disabled = up_pref.lower() in ("off", "none")
+            do_hires = bool(hires) and (not up_disabled)
+            do_upscale_only = (not do_hires) and (not up_disabled) and int(upscale or 0) in (2, 4)
             eff_adetailer = user_ad if user_ad else (director_tweaks.get("adetailer") or "none")
             if not rem_has_ad:
                 eff_adetailer = "none"
             chosen_up = ""
             if do_hires or do_upscale_only:
-                if str(upscaler or "").strip() and str(upscaler).strip() in rem_upscalers:
-                    chosen_up = str(upscaler).strip()
+                if up_pref and up_pref.lower() != "auto" and up_pref in rem_upscalers:
+                    chosen_up = up_pref
                 elif director_tweaks.get("upscaler") and director_tweaks["upscaler"] in rem_upscalers:
                     chosen_up = director_tweaks["upscaler"]
                 elif rem_upscalers:
@@ -4398,9 +4615,14 @@ def flux_generate(
             if route_note:
                 dn_parts.append(route_note)
             dn_parts.extend([gpu_lbl, ckpt_short])
-            if resolved_loras:
-                bal_tag = " · dyn-balanced" if len(resolved_loras) >= 2 else ""
-                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(f"{Path(x[0]).stem[:20]}:{x[1]:g}" for x in resolved_loras) + bal_tag + ")")
+            if lora_plan:
+                bal_tag = " · dyn-balanced" if len(lora_plan) >= 2 else ""
+                lp_strs = []
+                for it in lora_plan:
+                    tp = int(it.get("tweak_pct") or 0)
+                    tsuf = (f"({tp:+d}%)" if tp else "")
+                    lp_strs.append(f"{Path(it['name']).stem[:20]}:{it['strength_model']:g}{tsuf}")
+                dn_parts.append(f"+{len(lora_plan)} LoRA" + ("s" if len(lora_plan) > 1 else "") + " (" + ", ".join(lp_strs) + bal_tag + ")")
             if director_tweaks.get("guides_used"):
                 dn_parts.append(f"🔁 Looped ({len(director_tweaks['guides_used'])} guide(s))")
             dn_parts.append(" ".join(tools_used))
@@ -4432,13 +4654,15 @@ def flux_generate(
                 vae_ref = ["1v", 0]
             applied_loras = []
             for lidx, (lname, lstr_m, lstr_c) in enumerate(resolved_loras):
+                applied_loras.append(f"{lname}:{lstr_m:.2f}")
+                if abs(lstr_m) < 0.005 and abs(lstr_c) < 0.005:
+                    continue
                 lnode = f"lora_{lidx}"
                 wf[lnode] = {"class_type": "LoraLoader", "inputs": {
                     "model": model_ref, "clip": clip_ref, "lora_name": lname,
                     "strength_model": lstr_m, "strength_clip": lstr_c,
                 }}
                 model_ref, clip_ref = [lnode, 0], [lnode, 1]
-                applied_loras.append(f"{lname}:{lstr_m:.2f}")
 
             model_base_ref = model_ref
             if use_freeu:
@@ -4710,7 +4934,7 @@ def flux_generate(
             merged_entries = []
             seen_hits = set()
             for raw_l in raw_lora_specs[:5]:
-                lname, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
+                lname, lstr, is_auto, ltweak = _split_lora_spec_full(raw_l, default=1.0, lo=-10.0, hi=10.0)
                 lname = lname.replace("/", "\\")
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
                 if hit and hit.lower() not in seen_hits:
@@ -4719,7 +4943,7 @@ def flux_generate(
                     if not is_user_locked and not is_auto and lstr is not None and abs(lstr) >= 0.01:
                         dir_weight_map.setdefault(hit.lower(), lstr)
                         dir_weight_map.setdefault(Path(hit).stem.lower(), lstr)
-                    merged_entries.append((hit, lstr if is_user_locked else None, is_user_locked))
+                    merged_entries.append((hit, lstr if is_user_locked else None, is_user_locked, ltweak))
 
             try:
                 import model_guide_tools
@@ -4727,7 +4951,8 @@ def flux_generate(
                 missing_guides = []
                 if chosen_model and not model_guide_tools.has_guide("checkpoints", chosen_model):
                     missing_guides.append(("checkpoints", chosen_model))
-                for ln, _, _ in merged_entries:
+                for entry in merged_entries:
+                    ln = entry[0]
                     if not model_guide_tools.has_guide("loras", ln):
                         missing_guides.append(("loras", ln))
                 if missing_guides:
@@ -4745,8 +4970,9 @@ def flux_generate(
             model_short = Path(chosen_model).stem
             v_label = f"5070 Ti · {dit_label} · {model_short}"
             dn_parts = ([route_note] if route_note else []) + [gpu_lbl, f"{dit_label} ({model_short})"]
-            if resolved_loras:
-                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else ""))
+            if lora_plan:
+                lp_strs = [f"{Path(it['name']).stem[:20]}:{it['strength_model']:g}" + (f"({int(it['tweak_pct']):+d}%)" if it.get("tweak_pct") else "") for it in lora_plan]
+                dn_parts.append(f"+{len(lora_plan)} LoRA" + ("s" if len(lora_plan) > 1 else "") + " (" + ", ".join(lp_strs) + ")")
             if director_tweaks.get("guides_used"):
                 dn_parts.append(f"🔁 Looped ({len(director_tweaks['guides_used'])} guide(s))")
             dn_parts.append(f"{sampler_name}/{scheduler_name} {st}st CFG={c:g}")
@@ -4777,10 +5003,12 @@ def flux_generate(
             model_ref = ["1", 0]
             applied_loras = []
             for lidx, (lname, lstr) in enumerate(resolved_loras):
+                applied_loras.append(f"{lname}:{lstr:.2f}")
+                if abs(lstr) < 0.005:
+                    continue
                 lnode = f"lora_{lidx}"
                 wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstr}}
                 model_ref = [lnode, 0]
-                applied_loras.append(f"{lname}:{lstr:.2f}")
             wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}}
             if c <= 1.05:
                 wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
@@ -4805,8 +5033,9 @@ def flux_generate(
             out_w, out_h = w, h
             upscaled_meta = None
             rem_upscalers = rem.get("upscalers") or []
-            if int(upscale or 0) in (2, 4) and rem_upscalers:
-                chosen_up = str(upscaler or "").strip() if str(upscaler or "").strip() in rem_upscalers else next((x for x in rem_upscalers if "ultrasharp" in x.lower() or "realesrgan_x4plus" in x.lower()), rem_upscalers[0])
+            dit_up_pref = str(upscaler or "").strip()
+            if dit_up_pref.lower() not in ("off", "none") and int(upscale or 0) in (2, 4) and rem_upscalers:
+                chosen_up = dit_up_pref if (dit_up_pref and dit_up_pref.lower() != "auto" and dit_up_pref in rem_upscalers) else next((x for x in rem_upscalers if "ultrasharp" in x.lower() or "realesrgan_x4plus" in x.lower()), rem_upscalers[0])
                 sc_fac = 4.0 if int(upscale or 2) >= 4 else 2.0
                 tw = int(round((w * sc_fac) / 16) * 16)
                 th = int(round((h * sc_fac) / 16) * 16)
@@ -5388,6 +5617,7 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     src = Path(image_path)
     if not src.is_file():
         raise FileNotFoundError(f"Source image not found: {image_path}")
+    src_meta_info, src_meta_size = _capture_png_metadata(src)
     up_model = _pick_upscaler(anime=anime, preferred=upscaler)
     if not up_model:
         raise RuntimeError("No upscaler model found in ComfyUI/models/upscale_models/")
@@ -5468,9 +5698,11 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(src_out, out)
+    up_meta_res = {"scale": sc, "model": up_model, "hires": bool(hires), "width": tw, "height": th, "secs": round(secs, 2)}
+    _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "upscale", **up_meta_res})
     if job_id:
         flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
-    return out, secs, {"scale": sc, "model": up_model, "hires": bool(hires), "width": tw, "height": th, "secs": round(secs, 2)}
+    return out, secs, up_meta_res
 
 
 def _local_impact_backbone(wf, prompt_txt, neg_txt):
@@ -5512,6 +5744,7 @@ def local_adetailer(
     src = Path(image_path)
     if not src.is_file():
         raise FileNotFoundError(f"Source image not found: {image_path}")
+    src_meta_info, src_meta_size = _capture_png_metadata(src)
     info = flux_models(family="zimage")
     if not info.get("has_facedetailer"):
         raise RuntimeError("Local Z13 Impact Pack / YOLO detectors are not installed.")
@@ -5549,9 +5782,7 @@ def local_adetailer(
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(src_out, out)
-    if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
-    return out, secs, {
+    lad_meta = {
         "mode": "+".join(applied),
         "checkpoint": m_lbl,
         "width": w0,
@@ -5560,6 +5791,10 @@ def local_adetailer(
         "secs": round(secs, 2),
         "variant": f"Z13 · ADetailer ({'+'.join(applied)})",
     }
+    _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "local_adetailer", "mode": lad_meta["mode"], "checkpoint": m_lbl})
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, lad_meta
 
 
 def local_impact_upscale(
@@ -5582,6 +5817,7 @@ def local_impact_upscale(
     src = Path(image_path)
     if not src.is_file():
         raise FileNotFoundError(f"Source image not found: {image_path}")
+    src_meta_info, src_meta_size = _capture_png_metadata(src)
     info = flux_models(family="zimage")
     if not info.get("has_impact_upscale"):
         raise RuntimeError("Local Z13 ComfyUI-Impact-Pack is not installed.")
@@ -5635,13 +5871,15 @@ def local_impact_upscale(
     shutil.copy(src_out, out)
     with Image.open(out) as im_out:
         ow, oh = im_out.size
-    if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
-    return out, secs, {
+    limp_meta = {
         "scale": fac, "iterations": iters, "model": chosen_up or "latent",
         "checkpoint": m_lbl, "width": ow, "height": oh, "secs": round(secs, 2),
         "variant": f"Z13 · Impact {fac:g}×",
     }
+    _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "impact_upscale", "scale": fac, "iterations": iters, "model": chosen_up or "latent", "hires": True, "width": ow, "height": oh})
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, limp_meta
 
 
 def remote_adetailer(
@@ -5668,6 +5906,7 @@ def remote_adetailer(
     src = Path(image_path)
     if not src.is_file():
         raise FileNotFoundError(f"Source image not found: {image_path}")
+    src_meta_info, src_meta_size = _capture_png_metadata(src)
     rem = remote_comfy_status(force=True, timeout=3.0)
     if not rem.get("online"):
         if tgt == "auto" and flux_models().get("has_facedetailer"):
@@ -5751,9 +5990,7 @@ def remote_adetailer(
         raise RuntimeError("ADetailer workflow produced no output")
     out = Path(out_path)
     _fetch_output_image(imgs[0], out, base_url=base_url)
-    if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
-    return out, secs, {
+    rad_meta = {
         "mode": "+".join(applied),
         "checkpoint": chosen_ckpt,
         "width": w0,
@@ -5762,6 +5999,10 @@ def remote_adetailer(
         "secs": round(secs, 2),
         "variant": f"5070 Ti · ADetailer ({'+'.join(applied)})",
     }
+    _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "remote_adetailer", "mode": rad_meta["mode"], "checkpoint": chosen_ckpt})
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, rad_meta
 
 
 def remote_impact_upscale(
@@ -5790,6 +6031,7 @@ def remote_impact_upscale(
     src = Path(image_path)
     if not src.is_file():
         raise FileNotFoundError(f"Source image not found: {image_path}")
+    src_meta_info, src_meta_size = _capture_png_metadata(src)
     rem = remote_comfy_status(force=True, timeout=3.0)
     if not rem.get("online"):
         if tgt == "auto" and flux_models().get("has_impact_upscale"):
@@ -5884,13 +6126,15 @@ def remote_impact_upscale(
     _fetch_output_image(imgs[0], out, base_url=base_url)
     with Image.open(out) as im_out:
         ow, oh = im_out.size
-    if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
-    return out, secs, {
+    rimp_meta = {
         "scale": fac, "iterations": iters, "model": chosen_up or "latent",
         "checkpoint": chosen_ckpt, "width": ow, "height": oh, "secs": round(secs, 2),
         "variant": f"5070 Ti · Impact {fac:g}×",
     }
+    _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "impact_upscale", "scale": fac, "iterations": iters, "model": chosen_up or "latent", "hires": True, "width": ow, "height": oh})
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, rimp_meta
 
 
 MASCOT_DIR = Path(r"D:\LocalAI\mascot")

@@ -4787,7 +4787,8 @@ function comfyDefaults() {
     lora: '',
     loraStrength: 1.0,
     loraAuto: true,     // true = ∞ (let Director decide LoRA weight)
-    selectedLoras: [],  // [{ name, strength, auto }] multi-checked LoRAs from Model Browser (up to 4)
+    selectedLoras: [],  // [{ name, strength, auto }] multi-checked LoRAs from Model Browser (up to 5)
+    lastDirectorLoras: [], // [{ name, strength_model, strength_clip, role, locked, source }] reflected in Studio tab
     controlnet: '',     // optional checked ControlNet model from Model Browser
     upscaler: '',
   };
@@ -4873,7 +4874,7 @@ function comfyLoraSpec(c) {
   const list = Array.isArray(c.selectedLoras) && c.selectedLoras.length
     ? c.selectedLoras
     : (c.lora ? [{ name: c.lora, strength: normLoraStr(c.loraStrength), auto: !!c.loraAuto }] : []);
-  return list.slice(0, 4).map(x => x.auto ? `${x.name}:auto` : `${x.name}:${normLoraStr(x.strength).toFixed(2)}`).join(',');
+  return list.slice(0, 5).map(x => x.auto ? `${x.name}:auto` : `${x.name}:${normLoraStr(x.strength).toFixed(2)}`).join(',');
 }
 function comfyQueuedSummary(c) {
   const chips = [];
@@ -5507,7 +5508,7 @@ function renderComfyMenu() {
           const idx = (c.selectedLoras || []).findIndex(x => x.name === id);
           if (idx >= 0) c.selectedLoras.splice(idx, 1);
           else {
-            if (c.selectedLoras.length >= 4) c.selectedLoras.shift();
+            if (c.selectedLoras.length >= 5) c.selectedLoras.shift();
             c.selectedLoras.push({ name: id, strength: 1.0, auto: true });
           }
           c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
@@ -5645,6 +5646,30 @@ function renderComfyMenu() {
         '<button type="button" class="cm-pill' + (c.director && c.loopedDirector !== false ? ' on' : '') + '" id="cmLoopDir" title="Looped Director: Pass 1 selects checkpoint & LoRAs, loads CivitAI guides, Pass 2 enriches prompt & wires ComfyUI"' + (c.director ? '' : ' disabled style="opacity:.45;white-space:nowrap"') + ' style="white-space:nowrap">🔁 Looped</button>' +
         '<button type="button" class="cm-pill' + (c.visionCaption !== false ? ' on' : '') + '" id="cmVisTag" title="After generation, scan the image with the active LLM vision layer and write a reorganized image-model-friendly description into PNG metadata" style="white-space:nowrap">👁️ Vision Tag</button></div></div>' +
     '</div>' +
+    ((Array.isArray(c.lastDirectorLoras) && c.lastDirectorLoras.length) ? (
+      '<div class="mb-queued" id="cmDirLorasBar" style="margin-top:6px;flex-direction:column;align-items:stretch;gap:5px">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+          '<span style="color:var(--muted);font-weight:600;font-size:11px;flex:1 1 auto">🤖 Director\'s Last LoRA Stack (' + c.lastDirectorLoras.length + ')</span>' +
+          '<button type="button" class="cm-pill" id="cmDirPinAuto" style="padding:2px 7px;font-size:10.5px" title="Copy all Director-picked LoRAs into your active stack in ∞ auto mode">📌 Pin All (∞)</button>' +
+          '<button type="button" class="cm-pill" id="cmDirPinExact" style="padding:2px 7px;font-size:10.5px" title="Copy all Director-picked LoRAs with their exact dynamically balanced weights">📌 Pin Exact</button>' +
+          '<button type="button" class="cm-pill" id="cmDirClear" style="padding:2px 6px;font-size:10.5px" title="Dismiss this Director stack strip">✕</button>' +
+        '</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:4px">' +
+          c.lastDirectorLoras.map((dl, di) => {
+            const roleIco = dl.role === 'character' ? '👤' : (dl.role === 'style' ? '🎨' : (dl.role === 'detail' ? '✨' : (dl.role === 'slider' ? '🎚️' : '🧩')));
+            const shortNm = String(dl.name || '').split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|pt)$/i, '');
+            const sm = Number(dl.strength_model ?? dl.strength ?? 0.75).toFixed(2);
+            const sc = Number(dl.strength_clip ?? sm).toFixed(2);
+            const wLbl = sm === sc ? sm : ('M:' + sm + ' / C:' + sc);
+            return '<span class="mb-qchip" title="' + esc((dl.name || '') + ' · role: ' + (dl.role || 'concept') + ' · source: ' + (dl.source || 'director')) + '">' +
+              '<span>' + roleIco + ' ' + esc(shortNm.slice(0, 26)) + ' <b>' + esc(wLbl) + '</b></span>' +
+              '<button type="button" data-dli="' + di + '" title="View CivitAI / metadata info">ℹ️</button>' +
+              '<button type="button" data-dlp="' + di + '" title="Pin this LoRA into active stack (∞)">＋</button>' +
+            '</span>';
+          }).join('') +
+        '</div>' +
+      '</div>'
+    ) : '') +
     queuedBarHtml +
     '<div class="cm-foot">' +
       '<button type="button" id="cmFreeVram" title="Ask ComfyUI (local & remote) to unload cached models from VRAM">🧹 Free Comfy VRAM</button>' +
@@ -5750,6 +5775,42 @@ function renderComfyMenu() {
   };
   m.querySelector('#cmUp').onchange = (e) => { c.upscaler = e.target.value; saveCfg(); };
   m.querySelector('#cmDir').onclick = () => { c.director = !c.director; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  if (m.querySelector('#cmDirClear')) m.querySelector('#cmDirClear').onclick = () => { c.lastDirectorLoras = []; saveCfg(); renderComfyMenu(); };
+  if (m.querySelector('#cmDirPinAuto')) m.querySelector('#cmDirPinAuto').onclick = () => {
+    c.selectedLoras = (c.lastDirectorLoras || []).slice(0, 5).map(dl => ({ name: dl.name, strength: 1.0, auto: true }));
+    c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
+    c.loraAuto = true;
+    saveCfg(); syncComfyBtn(); renderComfyMenu();
+  };
+  if (m.querySelector('#cmDirPinExact')) m.querySelector('#cmDirPinExact').onclick = () => {
+    c.selectedLoras = (c.lastDirectorLoras || []).slice(0, 5).map(dl => ({ name: dl.name, strength: normLoraStr(dl.strength_model ?? dl.strength ?? 0.75), auto: false }));
+    c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
+    c.loraStrength = c.selectedLoras[0] ? c.selectedLoras[0].strength : 1.0;
+    c.loraAuto = !c.selectedLoras.length;
+    saveCfg(); syncComfyBtn(); renderComfyMenu();
+  };
+  m.querySelectorAll('[data-dli]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const dl = (c.lastDirectorLoras || [])[+b.dataset.dli];
+      if (dl && dl.name) openModelMetaModal('loras', dl.name, dl.name.split(/[\\/]/).pop());
+    };
+  });
+  m.querySelectorAll('[data-dlp]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const dl = (c.lastDirectorLoras || [])[+b.dataset.dlp];
+      if (!dl || !dl.name) return;
+      if (!Array.isArray(c.selectedLoras)) c.selectedLoras = [];
+      if (!c.selectedLoras.some(x => x.name === dl.name)) {
+        if (c.selectedLoras.length >= 5) c.selectedLoras.shift();
+        c.selectedLoras.push({ name: dl.name, strength: 1.0, auto: true });
+      }
+      c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : '';
+      c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : true;
+      saveCfg(); syncComfyBtn(); renderComfyMenu();
+    };
+  });
   if (m.querySelector('#cmLoopDir')) m.querySelector('#cmLoopDir').onclick = () => { if (!c.director) return; c.loopedDirector = !(c.loopedDirector !== false); saveCfg(); renderComfyMenu(); };
   if (m.querySelector('#cmVisTag')) m.querySelector('#cmVisTag').onclick = () => { c.visionCaption = !(c.visionCaption !== false); saveCfg(); renderComfyMenu(); };
   m.querySelector('#cmReset').onclick = () => { const ls = c.lastSeed; cfg.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); saveCfg(); syncComfyBtn(); renderComfyMenu(); };
@@ -6024,6 +6085,16 @@ function startFluxProgressPoll(jobId, am) {
             upsample_secs: d.upsample_secs || am._fluxLive.upsample_secs,
             director_note: d.director_note || am._fluxLive.director_note,
           });
+          if (Array.isArray(d.lora_plan) && d.lora_plan.length) {
+            const cc = comfyCfg();
+            const prevSig = JSON.stringify(cc.lastDirectorLoras || []);
+            const nextSig = JSON.stringify(d.lora_plan);
+            if (prevSig !== nextSig) {
+              cc.lastDirectorLoras = d.lora_plan;
+              saveCfg();
+              if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+            }
+          }
         }
       }
     } catch {}
@@ -6341,6 +6412,20 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
     if (j.seed != null) { cfg.comfy = Object.assign(comfyDefaults(), cfg.comfy || {}, { lastSeed: j.seed }); saveCfg(); }
+    if (Array.isArray(j.lora_plan)) {
+      comfyCfg().lastDirectorLoras = j.lora_plan;
+      saveCfg();
+      if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+    } else if (Array.isArray(j.loras) && j.loras.length) {
+      comfyCfg().lastDirectorLoras = j.loras.map(rawL => {
+        const ci = String(rawL).lastIndexOf(':');
+        const nm = ci > 0 ? String(rawL).slice(0, ci) : String(rawL);
+        const wv = ci > 0 ? normLoraStr(String(rawL).slice(ci + 1), 0.75) : 0.75;
+        return { name: nm, strength_model: wv, strength_clip: wv, role: 'concept', locked: false, source: 'director' };
+      });
+      saveCfg();
+      if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+    }
     refreshFluxHistory();
     const renderTag = (j.variant || labelModel) + (j.upscaled ? (j.upscaled.hires ? ' · Refine ' + (j.upscaled.scale || 2) + '×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
     let dirLines = [];
@@ -11564,7 +11649,7 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
       if (!resolvedLoras.some(x => x.name === mName)) {
         resolvedLoras.push({ name: mName, strength: parsed.strength, auto: false });
       }
-      if (resolvedLoras.length >= 4) break;
+      if (resolvedLoras.length >= 5) break;
     }
     c.selectedLoras = resolvedLoras;
     c.lora = resolvedLoras[0] ? resolvedLoras[0].name : '';

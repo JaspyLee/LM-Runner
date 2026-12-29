@@ -1745,14 +1745,6 @@ class Handler(BaseHTTPRequestHandler):
                                       else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"))))
                 )
                 comfy_tools.flux_job_init(job_id, variant=init_var, width=w, height=h, prompt=prompt, chat_id=chat_id)
-                skip_local_wake = model_family in ("auto", "auto_best") or (
-                    model_family in ("remote", "remote_sdxl", "illustrious", "5070ti")
-                    and bool(comfy_tools.remote_comfy_status(force=True, timeout=2.5).get("online"))
-                )
-                if not skip_local_wake:
-                    if not comfy_tools.up():
-                        comfy_tools.flux_job_update(job_id, stage="starting", label="Starting local ComfyUI backend…", pct=2)
-                    creative_tools._ensure_comfy()
                 saved, secs, meta = comfy_tools.flux_generate(
                     prompt, out, width=w, height=h, steps=steps, seed=seed,
                     images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,

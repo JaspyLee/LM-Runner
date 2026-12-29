@@ -37,17 +37,38 @@ def _windows_mem_gb():
     )
 
 
-def _compute_rocm_reserve_vram_gb():
-    """On Windows AMD Strix Halo (8060S), ROCm hipMemGetInfo ignores Vulkan allocations
-    (such as Gufo's loaded LLM) and reports ~127 GB free even when 87+ GB is in use.
-    Measure actual Windows Dedicated GPU Usage, Free Physical RAM, and Free Commit so
-    ComfyUI packs unified LPDDR5X safely while ALWAYS preserving >=5.5 GB Windows commit
-    headroom (preventing 0x800705AF / hostbuf_file_reader_read OOMs)."""
+_ROCM_TOTAL_VRAM_GB = None
+
+
+def _rocm_total_vram_gb():
+    """Probe ROCm's real visible total VRAM (e.g. 118.31 GB on Strix Halo 96/32 split) once and cache it."""
+    global _ROCM_TOTAL_VRAM_GB
+    if _ROCM_TOTAL_VRAM_GB is not None:
+        return _ROCM_TOTAL_VRAM_GB
     try:
-        sys_ram_gb, phys_free_gb, commit_free_gb = _windows_mem_gb()
-        # 128 GB unified Strix Halo splits into sys_ram_gb + dedicated GPU pool (e.g. 32+96 or 64+64)
-        total_unified_gb = 128.0 if sys_ram_gb < 120.0 else sys_ram_gb
-        ded_pool_gb = max(16.0, total_unified_gb - sys_ram_gb)
+        out = subprocess.run(
+            [str(COMFY_PY), "-c", "import torch; print(torch.cuda.mem_get_info()[1])"],
+            capture_output=True, text=True, timeout=15, creationflags=0x08000000,
+        ).stdout.strip().splitlines()
+        for ln in reversed(out):
+            s = ln.strip()
+            if s.isdigit():
+                gb = int(s) / (1024 ** 3)
+                if gb > 8.0:
+                    _ROCM_TOTAL_VRAM_GB = gb
+                    return gb
+    except Exception:
+        pass
+    return None
+
+
+def _ded_free_vram_gb():
+    """Return (ded_free_gb, ded_pool_gb, ded_used_gb, phys_free_gb, commit_free_gb) for Windows AMD Strix Halo."""
+    sys_ram_gb, phys_free_gb, commit_free_gb = _windows_mem_gb()
+    total_unified_gb = 128.0 if sys_ram_gb < 120.0 else sys_ram_gb
+    ded_pool_gb = max(16.0, total_unified_gb - sys_ram_gb)
+    ded_used_gb = 0.0
+    try:
         out = subprocess.run(
             ["typeperf", r"\GPU Adapter Memory(*)\Dedicated Usage", "-sc", "1"],
             capture_output=True, text=True, timeout=6, creationflags=0x08000000,
@@ -55,15 +76,45 @@ def _compute_rocm_reserve_vram_gb():
         rows = [l for l in out.splitlines() if l.startswith('"') and "/" in l[:12]]
         vals = [float(v.strip('"')) for v in rows[-1].split(",")[1:] if v.strip('"').replace(".", "", 1).isdigit()] if rows else []
         ded_used_gb = (max(vals) / (1024 ** 3)) if vals else 0.0
+    except Exception:
+        pass
+    ded_free_gb = max(0.0, ded_pool_gb - ded_used_gb - 1.5)
+    return ded_free_gb, ded_pool_gb, ded_used_gb, phys_free_gb, commit_free_gb
+
+
+def _is_tight_dedicated_vram():
+    """True when the LLM occupies almost all of the dedicated GPU pool (e.g. flash-next using ~87 GB of 96 GB)."""
+    try:
+        ded_free_gb, _, ded_used_gb, _, _ = _ded_free_vram_gb()
+        return ded_used_gb >= 8.0 and ded_free_gb < 12.0
+    except Exception:
+        return False
+
+
+def _compute_rocm_reserve_vram_gb():
+    """On Windows AMD Strix Halo (8060S), ROCm hipMemGetInfo ignores Vulkan allocations
+    (such as Gufo's loaded LLM) and reports ~118 GB free even when 87+ GB is in use.
+    Measure actual Windows Dedicated GPU Usage, Free Physical RAM, and Free Commit so
+    ComfyUI packs unified LPDDR5X safely while ALWAYS preserving >=5.5 GB Windows commit
+    headroom (preventing 0x800705AF / hostbuf_file_reader_read OOMs)."""
+    try:
+        ded_free_gb, ded_pool_gb, ded_used_gb, phys_free_gb, commit_free_gb = _ded_free_vram_gb()
+        sys_ram_gb = 128.0 - ded_pool_gb
+        total_unified_gb = 128.0 if sys_ram_gb < 120.0 else sys_ram_gb
         if ded_used_gb >= 8.0 or commit_free_gb < 24.0:
             # Keep >=5 GB free physical RAM and >=5.5 GB free Windows commit so OS & aimdo hostbuf never starve
-            ded_free_gb = max(0.0, ded_pool_gb - ded_used_gb - 1.5)
             ram_packable_gb = max(0.0, phys_free_gb - 5.0)
-            phys_budget_gb = ded_free_gb + ram_packable_gb
             commit_budget_gb = max(6.0, commit_free_gb - 5.5)
-            floor_gb = 12.0 if commit_free_gb >= 16.0 else 6.0
-            active_budget_gb = max(floor_gb, min(phys_budget_gb, commit_budget_gb))
-            rocm_visible_gb = max(ded_pool_gb, total_unified_gb - 1.0)
+            if ded_free_gb < 12.0:
+                # Tight dedicated GPU pool (e.g. flash-next loaded): stay inside real dedicated free VRAM
+                # so comfy-aimdo doesn't blow past WDDM dedicated pool + Windows commit into hipErrorOutOfMemory.
+                active_budget_gb = max(5.5, min(max(5.5, ded_free_gb), commit_budget_gb))
+            else:
+                phys_budget_gb = ded_free_gb + ram_packable_gb
+                floor_gb = 12.0 if commit_free_gb >= 16.0 else 6.0
+                active_budget_gb = max(floor_gb, min(phys_budget_gb, commit_budget_gb))
+            real_rocm_gb = _rocm_total_vram_gb()
+            rocm_visible_gb = real_rocm_gb if real_rocm_gb else min(118.3, max(ded_pool_gb, total_unified_gb - 9.7))
             return round(max(4.0, rocm_visible_gb - active_budget_gb), 1)
     except Exception:
         pass
@@ -127,6 +178,7 @@ def _ensure_comfy():
             # Radeon 8060S (gfx1151 / RDNA 3.5) ROCm 7.2+: AOTriton Flash/Efficient attention
             # is ~10x faster than math fallback (16 ms vs 163 ms per DiT attention pass).
             env.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
+            env["PYTHONUNBUFFERED"] = "1"
             cmd = [str(COMFY_PY), "-s", "ComfyUI\\main.py", "--windows-standalone-build",
                    "--use-pytorch-cross-attention", "--bf16-unet",
                    "--enable-dynamic-vram", "--fast-disk",

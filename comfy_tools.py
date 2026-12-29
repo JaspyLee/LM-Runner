@@ -1687,6 +1687,7 @@ _NODE_STAGE_LABELS = {
     "KSampler": ("sampling", "Sampling…"),
     "SamplerCustomAdvanced": ("sampling", "Sampling…"),
     "VAEDecode": ("decoding", "Decoding final image (VAE)…"),
+    "VAEDecodeTiled": ("decoding", "Decoding final image (Tiled VAE)…"),
     "UpscaleModelLoader": ("upscaling", "Loading Real-ESRGAN upscaler…"),
     "ImageUpscaleWithModel": ("upscaling", "Running Real-ESRGAN upscale…"),
     "ImageScale": ("upscaling", "Resizing target canvas…"),
@@ -1718,6 +1719,7 @@ def flux_job_init(job_id, variant="", width=1024, height=1024, prompt="", chat_i
         "upsample_model": None,
         "upsample_secs": 0.0,
         "director_note": None,
+        "lora_plan": [],
         "started_at": now,
         "sample_started_at": None,
         "updated_at": now,
@@ -2863,6 +2865,199 @@ def _split_lora_spec(raw_l, default=1.0, lo=-10.0, hi=10.0):
     return lname, (default if (is_auto or val is None) else val)
 
 
+_LORA_ROLE_DEFAULTS = {
+    "character": 0.85,
+    "style": 0.75,
+    "concept": 0.75,
+    "detail": 0.60,
+    "slider": 1.0,
+}
+
+
+def _classify_lora_role(lora_name, guide=None, raw_weight=None):
+    """Classify a LoRA into slider | character | style | detail | concept for multi-LoRA stacking."""
+    g = guide if isinstance(guide, dict) else {}
+    if raw_weight is not None and (float(raw_weight) < 0 or abs(float(raw_weight)) > 1.5):
+        return "slider"
+    wmin = g.get("weight_min")
+    wmax = g.get("weight_max")
+    if (wmin is not None and float(wmin) < 0) or (wmax is not None and float(wmax) >= 2.0):
+        return "slider"
+    blob = " ".join([
+        str(lora_name or ""),
+        str(g.get("title") or ""),
+        str(g.get("director_brief") or ""),
+    ]).lower()
+    if "slider" in blob:
+        return "slider"
+    if re.search(r"stabilizer|detail|quality|hand|finger|anatomy|micro|lighting|contrast|sharp|fix|enhanc|add_detail|lazy", blob):
+        return "detail"
+    if re.search(r"style|art|anime|paint|3d|cg|2\.5d|sketch|watercolor|oil|cinematic|aesthetic|lineart|cel|flat|ink|retro|niji|journey|ill_style", blob):
+        return "style"
+    if re.search(r"char|character|girl|boy|waifu|cosplay|face|portrait|person|\boc\b", blob):
+        return "character"
+    return "concept"
+
+
+def compute_dynamic_lora_weights(entries, guides_map=None, director_weights=None):
+    """Research-backed dynamic multi-LoRA weight balancer.
+    Accounts for linear superposition (sum of deltas), role-based subspace interference,
+    global Frobenius-norm budget capping across stacked non-slider LoRAs, and separate
+    CLIP vs UNet strength attenuation as LoRA count rises.
+    entries: list of (lora_name, raw_weight, is_locked) tuples."""
+    if not entries:
+        return []
+    gmap = {}
+    if isinstance(guides_map, dict):
+        for k, v in guides_map.items():
+            if isinstance(v, dict):
+                if isinstance(k, tuple) and len(k) == 2:
+                    gmap[str(k[1]).lower()] = v
+                    gmap[Path(str(k[1])).stem.lower()] = v
+                else:
+                    gmap[str(k).lower()] = v
+                    gmap[Path(str(k)).stem.lower()] = v
+    dw_map = {}
+    if isinstance(director_weights, dict):
+        for k, v in director_weights.items():
+            try:
+                fv = float(v)
+                dw_map[str(k).lower()] = fv
+                dw_map[Path(str(k)).stem.lower()] = fv
+            except Exception:
+                pass
+
+    try:
+        import model_guide_tools as _mgt
+    except Exception:
+        _mgt = None
+
+    items = []
+    for raw_name, raw_w, is_locked in entries[:5]:
+        nm = str(raw_name or "").strip()
+        if not nm:
+            continue
+        lk = nm.lower()
+        sk = Path(nm).stem.lower()
+        g = gmap.get(lk) or gmap.get(sk)
+        if g is None and _mgt is not None:
+            try:
+                g = _mgt.get_cached_guide("loras", nm)
+            except Exception:
+                g = None
+        g = g if isinstance(g, dict) else {}
+        g_rec = g.get("weight_recommended")
+        g_min = g.get("weight_min")
+        g_max = g.get("weight_max")
+        d_w = dw_map.get(lk)
+        if d_w is None:
+            d_w = dw_map.get(sk)
+        role = _classify_lora_role(nm, guide=g, raw_weight=(raw_w if is_locked else d_w))
+
+        if is_locked:
+            w0 = _parse_lora_strength(raw_w, default=1.0, lo=-10.0, hi=10.0)
+            src = "locked"
+        elif g_rec is not None and d_w is not None:
+            gr = float(g_rec)
+            dw = float(d_w)
+            if (gr >= 0 and dw >= 0) or (gr < 0 and dw < 0):
+                w0 = 0.55 * dw + 0.45 * gr
+                if g_min is not None and g_max is not None and float(g_min) <= float(g_max):
+                    w0 = max(float(g_min), min(float(g_max), w0))
+            else:
+                # Respect intentional negative inversion suggested by Director
+                w0 = dw
+            src = "guide+director"
+        elif g_rec is not None:
+            w0 = float(g_rec)
+            src = "guide"
+        elif d_w is not None:
+            w0 = float(d_w)
+            src = "director"
+        else:
+            w0 = float(_LORA_ROLE_DEFAULTS.get(role, 0.75))
+            src = "default"
+
+        w0 = max(-10.0, min(10.0, float(w0)))
+        items.append({
+            "name": nm,
+            "base_weight": round(w0, 2),
+            "w": w0,
+            "role": role,
+            "locked": bool(is_locked),
+            "source": src,
+            "g_min": float(g_min) if g_min is not None else None,
+        })
+
+    n = len(items)
+    n_styles = sum(1 for it in items if it["role"] == "style")
+    f_count = 1.0 if n <= 1 else (1.0 / (1.0 + 0.14 * ((n - 1) ** 0.85)))
+
+    # Step 1: count + role stacking attenuation on unlocked LoRAs
+    for it in items:
+        if it["locked"]:
+            it["scale_factor"] = 1.0
+            continue
+        r = it["role"]
+        if n <= 1:
+            factor = 1.0
+        elif r == "character":
+            factor = min(1.0, f_count * 1.06)
+        elif r == "style":
+            factor = f_count * (0.86 if n_styles >= 2 else 0.96)
+        elif r == "detail":
+            factor = f_count * 0.92
+        elif r == "slider":
+            factor = 0.92 if n >= 4 else 1.0
+        else:
+            factor = f_count
+        it["w"] = it["base_weight"] * factor
+        it["scale_factor"] = factor
+
+    # Step 2: global norm budget cap across non-slider LoRAs (locked LoRAs reserve budget first)
+    std_auto = [it for it in items if it["role"] != "slider" and not it["locked"]]
+    if n >= 2 and std_auto:
+        budget = min(2.15, 1.15 + 0.30 * max(0, n - 1))
+        locked_std_sum = sum(abs(it["w"]) for it in items if it["role"] != "slider" and it["locked"])
+        auto_std_sum = sum(abs(it["w"]) for it in std_auto)
+        avail_budget = max(0.35 * len(std_auto), budget - locked_std_sum)
+        if auto_std_sum > avail_budget and auto_std_sum > 0:
+            cap_ratio = avail_budget / auto_std_sum
+            for it in std_auto:
+                sign = -1.0 if it["w"] < 0 else 1.0
+                floor_mag = max(0.25, (it["g_min"] * 0.75) if (it["g_min"] is not None and it["g_min"] > 0) else 0.25)
+                scaled = abs(it["w"]) * cap_ratio
+                if abs(it["base_weight"]) >= floor_mag:
+                    scaled = max(floor_mag, scaled)
+                it["w"] = sign * scaled
+                if abs(it["base_weight"]) > 1e-6:
+                    it["scale_factor"] = abs(it["w"] / it["base_weight"])
+
+    # Step 3: model vs CLIP strength separation (prevents text-encoder prompt hijacking on 2+ LoRAs)
+    plan = []
+    for it in items:
+        sm = round(max(-10.0, min(10.0, it["w"])), 2)
+        if it["locked"] or n <= 1:
+            sc = sm
+        elif n == 2:
+            cm = 0.95 if it["role"] == "character" else (1.0 if it["role"] == "slider" else 0.90)
+            sc = round(max(-10.0, min(10.0, sm * cm)), 2)
+        else:
+            cm = 0.90 if it["role"] == "character" else (0.92 if it["role"] == "slider" else 0.80)
+            sc = round(max(-10.0, min(10.0, sm * cm)), 2)
+        plan.append({
+            "name": it["name"],
+            "strength_model": sm,
+            "strength_clip": sc,
+            "base_weight": it["base_weight"],
+            "role": it["role"],
+            "locked": it["locked"],
+            "source": it["source"],
+            "scale_factor": round(it["scale_factor"], 3),
+        })
+    return plan
+
+
 def _extract_md_bullets(md_text, heading, max_items=4):
     """Extract bullet lines from a `## <heading>` section of a model guide Markdown file."""
     if not md_text:
@@ -2987,16 +3182,33 @@ def _scout_models_and_loras(
     llm_base="http://127.0.0.1:8080/v1",
     job_id=None,
 ):
-    """Pass 1 of the Looped Director: pick the optimal checkpoint + 0-3 LoRAs FIRST so their
-    verified CivitAI/metadata guides can inform the prompt and ComfyUI node wiring in Pass 2."""
+    """Pass 1 of the Looped Director: pick the optimal checkpoint + 2-4 (up to 5) complementary LoRAs FIRST
+    so their verified CivitAI/metadata guides can inform the prompt and ComfyUI node wiring in Pass 2.
+    When user adds LoRAs in ∞ auto mode, keeps/respects all of them AND may proactively add complementary ones."""
     t0 = time.time()
-    locked_loras = [e[0] for e in (user_lora_entries or []) if e and e[0]]
+    all_user_loras = []
+    locked_user_loras = []
+    auto_user_loras = []
+    for e in (user_lora_entries or []):
+        if not e or not e[0]:
+            continue
+        nm = e[0]
+        is_auto = bool(e[2]) if len(e) >= 3 else True
+        if nm not in all_user_loras:
+            all_user_loras.append(nm)
+            if is_auto:
+                auto_user_loras.append(nm)
+            else:
+                locked_user_loras.append(nm)
+    max_add = max(0, 5 - len(all_user_loras))
     need_ckpt = (not user_ckpt) and len(checkpoints or []) > 1
-    need_loras = (not locked_loras) and bool(loras)
+    # Only skip LoRA scouting if all user LoRAs are explicitly locked, catalog empty, or already at 5 cap
+    need_loras = bool(loras) and max_add > 0 and (not locked_user_loras or bool(auto_user_loras))
     if not need_ckpt and not need_loras:
         return {
             "checkpoint": user_ckpt or (checkpoints[0] if checkpoints else ""),
-            "loras": locked_loras,
+            "loras": list(all_user_loras),
+            "added_loras": [],
             "intent": "",
             "ran_scout": False,
             "secs": 0.0,
@@ -3013,7 +3225,7 @@ def _scout_models_and_loras(
     cached_brief_map = {}
     try:
         import model_guide_tools
-        for ln in (loras or [])[:55]:
+        for ln in (loras or [])[:65]:
             cg = model_guide_tools.get_cached_guide("loras", ln)
             if cg and cg.get("director_brief"):
                 cached_brief_map[ln] = str(cg["director_brief"])[:110]
@@ -3028,14 +3240,18 @@ def _scout_models_and_loras(
                 turns.append(f"[{str(t.get('role') or 'user').upper()}]: {str(t['content']).strip()[:240]}")
         ctx_snip = "\n".join(turns)
 
+    user_low_set = {x.replace("/", "\\").lower() for x in all_user_loras}
     lora_lines = [
         (f"{l}  # {cached_brief_map[l]}" if l in cached_brief_map else l)
-        for l in (loras or [])[:55]
+        for l in (loras or [])[:65]
+        if l.replace("/", "\\").lower() not in user_low_set
     ]
     sys_msg = (
         f"You are Pass 1 (Model & LoRA Scout) of a 2-pass ComfyUI Creative Director ({arch}).\n"
-        "Pick the single best checkpoint and 0 to 3 complementary LoRAs for the user's request. "
-        "Only select LoRAs that genuinely enhance style, character, pose, anatomy, or mood (return [] if none fit cleanly). "
+        "You are encouraged to confidently stack 2 to 4 (up to 5) complementary LoRAs whenever they meaningfully elevate "
+        "the scene (e.g., pairing a Style LoRA + Subject/Character LoRA + Lighting/Atmosphere LoRA + Quality/Detail Stabilizer + Pose/Outfit). "
+        "Our dynamic multi-LoRA weight balancer automatically scales stacked weights to avoid overcooking, so don't hesitate to combine "
+        "worthwhile LoRAs from different roles (avoid two directly contradictory styles unless blending is requested). "
         "Pair LoRAs only with compatible base architectures (e.g. Illustrious LoRAs with Illustrious checkpoints).\n"
         "Return ONLY one compact JSON object (no markdown fences):\n"
         "{\"checkpoint\": \"<exact filename or empty>\", \"loras\": [\"<exact_lora_name>\"], \"intent\": \"<short 1-sentence reason>\"}"
@@ -3049,15 +3265,21 @@ def _scout_models_and_loras(
         parts.append(f"LOCKED CHECKPOINT (keep exact): {user_ckpt}")
     elif checkpoints:
         parts.append("AVAILABLE CHECKPOINTS:\n" + "\n".join(checkpoints[:35]))
-    if locked_loras:
-        parts.append("LOCKED LORAS (keep exact): " + ", ".join(locked_loras))
-    elif lora_lines:
+    if auto_user_loras:
+        parts.append(
+            "USER-SELECTED AUTO LORAS (MUST KEEP & RESPECT ALL OF THESE): " + ", ".join(auto_user_loras)
+            + f" — integrate their themes/style AND proactively pick up to {max_add} additional complementary LoRAs "
+            "from AVAILABLE LORAS below if they enhance the image (return only the NEW additions in `loras`, or [] if already complete)."
+        )
+    elif locked_user_loras:
+        parts.append("LOCKED LORAS (keep exact): " + ", ".join(locked_user_loras))
+    if need_loras and lora_lines:
         parts.append("AVAILABLE LORAS:\n" + "\n".join(lora_lines))
     parts.append(f"USER REQUEST:\n{str(prompt or '').strip()}\nReturn ONLY the JSON object.")
     user_msg = "\n\n".join(parts)
 
     picked_ckpt = user_ckpt or (checkpoints[0] if len(checkpoints or []) == 1 else "")
-    picked_loras = list(locked_loras)
+    added_loras = []
     intent = ""
     for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
         try:
@@ -3066,8 +3288,8 @@ def _scout_models_and_loras(
             payload = json.dumps({
                 "model": mid,
                 "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
-                "temperature": 0.35,
-                "max_tokens": 300,
+                "temperature": 0.4,
+                "max_tokens": 360,
                 "chat_template_kwargs": {"enable_thinking": False},
             }).encode("utf-8")
             req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
@@ -3087,22 +3309,27 @@ def _scout_models_and_loras(
                 ck_hit = ckpt_lookup.get(ck_raw.lower()) or ckpt_stem_lookup.get(Path(ck_raw).stem.lower())
                 if ck_hit:
                     picked_ckpt = ck_hit
-            if not locked_loras and isinstance(obj.get("loras"), list):
+            if need_loras and isinstance(obj.get("loras"), list):
                 out_l = []
-                for item in obj["loras"][:3]:
+                for item in obj["loras"][:max_add]:
                     ln, _, _ = _split_lora_spec_ex(str(item or "").strip(), default=1.0, lo=-10.0, hi=10.0)
                     ln = ln.replace("/", "\\")
                     lhit = lora_lookup.get(ln.lower()) or lora_stem_lookup.get(Path(ln).stem.lower())
-                    if lhit and lhit not in out_l:
+                    if lhit and lhit.replace("/", "\\").lower() not in user_low_set and lhit not in out_l:
                         out_l.append(lhit)
-                picked_loras = out_l
-            intent = str(obj.get("intent") or "").strip()[:140]
+                added_loras = out_l
+            intent = str(obj.get("intent") or "").strip()[:160]
             break
         except Exception:
             continue
+    combined_loras = list(all_user_loras)
+    for ln in added_loras:
+        if ln not in combined_loras and len(combined_loras) < 5:
+            combined_loras.append(ln)
     return {
         "checkpoint": picked_ckpt,
-        "loras": picked_loras,
+        "loras": combined_loras,
+        "added_loras": added_loras,
         "intent": intent,
         "ran_scout": True,
         "secs": round(time.time() - t0, 2),
@@ -3177,7 +3404,7 @@ def direct_remote_sdxl_prompt(
         "1) `caption`: crisp Illustrious/SDXL positive prompt combining quality tags + concrete visual descriptors.\n"
         "2) `negative`: tailored negative prompt (always include hand anatomy guards like 'extra fingers, too many fingers, six fingers, fused fingers, mutated hands' whenever people/hands appear).\n"
         "3) `checkpoint`: exact filename from AVAILABLE CHECKPOINTS (Anime\\ for anime, 2.5D\\ for painterly/2.5D/3DCG, Realism\\ for photographic, Toon\\ for cartoon).\n"
-        "4) `loras`: 0 to 3 items like \"<exact_lora_name>:<strength>\" (range -10.0..10.0; normally 0.45..0.95 positive for standard style LoRAs, or negative / stronger weights up to ±7.0 for slider LoRAs, strong trait inversion/suppression, or when the user asks for strong/negative weights) ONLY when clearly helpful (for complex character poses/hands on Illustrious, `Lora\\Quality Modifiers\\illustriousXLv01_stabilizer_v1.198.safetensors:0.55` helps keep 5-finger anatomy clean!).\n"
+        "4) `loras`: 0 to 5 items like \"<exact_lora_name>:<strength>\" (range -10.0..10.0). Confidently stack 2–4 complementary LoRAs (style, character, lighting, detail/stabilizer, concept) whenever worthwhile — our dynamic multi-LoRA weight balancer automatically attenuates stacked weights to prevent overcooking! Use negative / stronger weights up to ±7.0 for slider LoRAs, strong trait inversion/suppression, or when requested (for complex character poses/hands on Illustrious, `Lora\\Quality Modifiers\\illustriousXLv01_stabilizer_v1.198.safetensors:0.55` helps keep 5-finger anatomy clean!).\n"
         "5) Full ComfyUI node controls:\n"
         "   - `sampler`: one of euler_ancestral (anime/expressive), dpmpp_2m_sde (detailed/realistic), dpmpp_2m (clean/fast), dpmpp_sde, euler, heun, uni_pc\n"
         "   - `scheduler`: one of normal, karras (best with dpmpp), sgm_uniform, simple, beta, exponential\n"
@@ -3223,7 +3450,7 @@ def direct_remote_sdxl_prompt(
     lora_stem_lookup = {Path(l).stem.lower(): l for l in loras}
 
     user_lora_entries = []
-    for raw_l in [x.strip() for x in str(user_lora or "").split(",") if x.strip()][:4]:
+    for raw_l in [x.strip() for x in str(user_lora or "").split(",") if x.strip()][:5]:
         ln, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
         ln_norm = ln.replace("/", "\\")
         lhit = lora_lookup.get(ln_norm.lower()) or lora_stem_lookup.get(Path(ln_norm).stem.lower()) or ln_norm
@@ -3234,6 +3461,7 @@ def direct_remote_sdxl_prompt(
     loop_meta = {}
     scout_ckpt = ""
     scout_loras = []
+    scout_added_loras = []
     loop_dossier = ""
     guides_used = []
     if looped_director:
@@ -3247,15 +3475,17 @@ def direct_remote_sdxl_prompt(
             job_id=job_id,
         )
         scout_ckpt = scout.get("checkpoint") or ""
-        scout_loras = list(scout.get("loras") or []) if not user_lora_entries else []
+        scout_added_loras = list(scout.get("added_loras") or [])
+        scout_loras = list(scout.get("loras") or []) if not user_lora_entries else list(scout_added_loras)
         eff_ckpt_for_guide = user_ckpt or scout_ckpt
-        eff_loras_for_guide = [h for h, _, _ in user_lora_entries] if user_lora_entries else scout_loras
+        eff_loras_for_guide = list(dict.fromkeys([h for h, _, _ in user_lora_entries] + scout_added_loras)) if user_lora_entries else scout_loras
         loop_dossier, guides_used, _ = _load_looped_model_context(
             eff_ckpt_for_guide, eff_loras_for_guide, llm_base=llm_base, job_id=job_id,
         )
         loop_meta = {
             "looped": True,
-            "scouted_loras": scout_loras,
+            "scouted_loras": eff_loras_for_guide,
+            "added_loras": scout_added_loras,
             "guides_used": guides_used,
             "scout_intent": scout.get("intent") or "",
             "scout_secs": scout.get("secs") or 0.0,
@@ -3266,7 +3496,7 @@ def direct_remote_sdxl_prompt(
             parts.append(f"PASS 1 CHOSEN CHECKPOINT (keep unless guide flags incompatibility): {scout_ckpt}" + (f" — {scout['intent']}" if scout.get("intent") else ""))
 
     if auto_lora_entries:
-        ul_lines = ["USER-SELECTED LORAS (MUST use these exact LoRAs):"]
+        ul_lines = ["USER-SELECTED LORAS (MUST use & respect ALL of these exact LoRAs):"]
         for h, s in locked_lora_entries:
             ul_lines.append(f"- LOCKED WEIGHT (do not change): {h}:{s:.2f}")
         for h in auto_lora_entries:
@@ -3274,12 +3504,16 @@ def direct_remote_sdxl_prompt(
                 f"- DIRECTOR DECIDES WEIGHT (∞): {h} — you MUST return \"{h}:<weight>\" in the JSON loras array "
                 "choosing the optimal weight (-10.0..10.0) using the MODEL INSTRUCTION GUIDES and user request."
             )
+        if scout_added_loras:
+            ul_lines.append("PASS 1 COMPLEMENTARY LORAS ADDED BY DIRECTOR (return \"<exact_lora>:<weight>\" for each unless its guide flags incompatibility):")
+            for h in scout_added_loras:
+                ul_lines.append(f"- {h}")
         parts.append("\n".join(ul_lines))
     elif user_lora:
         parts.append(f"LOCKED LORA (keep user's; return empty loras array): {user_lora}")
     elif looped_director and scout_loras:
         parts.append(
-            "PASS 1 CHOSEN LORAS (return \"<exact_lora>:<weight>\" for each in JSON `loras`, choosing weights from the dossier below; "
+            "PASS 1 CHOSEN LORAS (return \"<exact_lora>:<weight>\" for each in JSON `loras`, choosing solo-ideal weights from the dossier below — our balancer handles multi-LoRA attenuation; "
             "you may drop one ONLY if its guide flags incompatibility with the checkpoint or scene):\n"
             + "\n".join(f"- {ln}" for ln in scout_loras)
         )
@@ -3371,23 +3605,32 @@ def direct_remote_sdxl_prompt(
                     tw["checkpoint"] = ck_hit
             if auto_lora_entries and isinstance(obj.get("loras"), list):
                 lora_weights = {}
-                for item in obj["loras"][:6]:
+                added_picked = []
+                user_auto_low = {h.replace("/", "\\").lower() for h in auto_lora_entries}
+                user_all_low = {h.replace("/", "\\").lower() for h, _, _ in user_lora_entries}
+                for item in obj["loras"][:7]:
                     s = str(item or "").strip()
                     if not s:
                         continue
                     lname, lstr, item_auto = _split_lora_spec_ex(s, default=0.80, lo=-10.0, hi=10.0)
-                    if item_auto or lstr is None or abs(lstr) < 0.01:
-                        continue
                     lname = lname.replace("/", "\\")
                     hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
-                    if hit:
+                    if not hit:
+                        continue
+                    if (not item_auto) and (lstr is not None) and abs(lstr) >= 0.01:
                         lora_weights[hit.lower()] = lstr
                         lora_weights[Path(hit).stem.lower()] = lstr
+                    hl = hit.replace("/", "\\").lower()
+                    if hl not in user_all_low and hl not in user_auto_low and not any(x.startswith(hit + ":") for x in added_picked):
+                        w_use = 0.80 if (item_auto or lstr is None or abs(lstr) < 0.01) else lstr
+                        added_picked.append(f"{hit}:{w_use:.2f}")
                 if lora_weights:
                     tw["lora_weights"] = lora_weights
+                if added_picked:
+                    tw["loras"] = added_picked[:max(0, 5 - len(user_lora_entries))]
             elif (not user_lora) and isinstance(obj.get("loras"), list):
                 picked_loras = []
-                for item in obj["loras"][:3]:
+                for item in obj["loras"][:5]:
                     s = str(item or "").strip()
                     if not s:
                         continue
@@ -3557,7 +3800,7 @@ def direct_remote_dit_prompt(
     lora_lookup = {l.replace("/", "\\").lower(): l for l in compat_loras}
     lora_stem_lookup = {Path(l).stem.lower(): l for l in compat_loras}
     user_lora_entries = []
-    for raw_l in [x.strip() for x in str(user_lora or "").split(",") if x.strip()][:4]:
+    for raw_l in [x.strip() for x in str(user_lora or "").split(",") if x.strip()][:5]:
         ln, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
         ln_norm = ln.replace("/", "\\")
         lhit = lora_lookup.get(ln_norm.lower()) or lora_stem_lookup.get(Path(ln_norm).stem.lower())
@@ -3569,6 +3812,7 @@ def direct_remote_dit_prompt(
     loop_meta = {}
     scout_model = ""
     scout_loras = []
+    scout_added_loras = []
     loop_dossier = ""
     if looped_director:
         scout = _scout_models_and_loras(
@@ -3581,15 +3825,17 @@ def direct_remote_dit_prompt(
             job_id=job_id,
         )
         scout_model = scout.get("checkpoint") or ""
-        scout_loras = list(scout.get("loras") or []) if not user_lora_entries else []
+        scout_added_loras = list(scout.get("added_loras") or [])
+        scout_loras = list(scout.get("loras") or []) if not user_lora_entries else list(scout_added_loras)
         eff_model_g = user_model or scout_model
-        eff_loras_g = [h for h, _, _ in user_lora_entries] if user_lora_entries else scout_loras
+        eff_loras_g = list(dict.fromkeys([h for h, _, _ in user_lora_entries] + scout_added_loras)) if user_lora_entries else scout_loras
         loop_dossier, guides_used, _ = _load_looped_model_context(
             eff_model_g, eff_loras_g, llm_base=llm_base, job_id=job_id,
         )
         loop_meta = {
             "looped": True,
-            "scouted_loras": scout_loras,
+            "scouted_loras": eff_loras_g,
+            "added_loras": scout_added_loras,
             "guides_used": guides_used,
             "scout_intent": scout.get("intent") or "",
             "scout_secs": scout.get("secs") or 0.0,
@@ -3600,11 +3846,15 @@ def direct_remote_dit_prompt(
             parts.append(f"PASS 1 CHOSEN MODEL (keep exact): {scout_model}")
 
     if auto_lora_entries:
-        ul_lines = ["USER-SELECTED COMPATIBLE LORAS:"]
+        ul_lines = ["USER-SELECTED COMPATIBLE LORAS (MUST use & respect ALL):"]
         for h, s in locked_lora_entries:
             ul_lines.append(f"- LOCKED WEIGHT: {h}:{s:.2f}")
         for h in auto_lora_entries:
             ul_lines.append(f"- DIRECTOR DECIDES WEIGHT (∞): return \"{h}:<weight>\" in JSON loras (-10.0..10.0).")
+        if scout_added_loras:
+            ul_lines.append("PASS 1 COMPLEMENTARY LORAS ADDED BY DIRECTOR:")
+            for h in scout_added_loras:
+                ul_lines.append(f"- {h}")
         parts.append("\n".join(ul_lines))
     elif locked_lora_entries:
         parts.append("LOCKED COMPATIBLE LORAS (return empty loras array): " + ", ".join(f"{h}:{s:.2f}" for h, s in locked_lora_entries))
@@ -3965,8 +4215,10 @@ def flux_generate(
                     st = int(director_tweaks["steps"])
                 if cfg is None and director_tweaks.get("cfg"):
                     c = float(director_tweaks["cfg"])
-                if director_tweaks.get("loras") and not str(lora or "").strip():
-                    dir_loras = list(director_tweaks["loras"])
+                if director_tweaks.get("loras"):
+                    user_has_auto = any(_split_lora_spec_ex(x, default=1.0)[2] for x in str(lora or "").split(",") if x.strip())
+                    if (not str(lora or "").strip()) or user_has_auto:
+                        dir_loras = list(director_tweaks["loras"])
                 if up_mid and cap:
                     effective_prompt = cap
                     neg_prompt = neg or SDXL_DEFAULT_NEGATIVE
@@ -3977,48 +4229,45 @@ def flux_generate(
             if not chosen_ckpt:
                 chosen_ckpt = next((x for x in ckpts if "hassaku" in x.lower() or "waiillustrious" in x.lower() or "jibmix" in x.lower()), ckpts[0])
 
-            # Resolve user-specified + Director-picked LoRAs against remote catalog
+            # Resolve user-specified + Director-picked LoRAs (additive when user used ∞ auto mode) & balance weights dynamically
             lora_lookup = {x.replace("/", "\\").lower(): x for x in rem_loras}
             lora_stem_lookup = {Path(x).stem.lower(): x for x in rem_loras}
-            dir_weight_map = director_tweaks.get("lora_weights") or {}
-            raw_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()] or dir_loras
-            resolved_loras = []
-            auto_fallback_idx = set()
-            for raw_l in raw_lora_specs[:4]:
+            dir_weight_map = dict(director_tweaks.get("lora_weights") or {})
+            user_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()]
+            raw_lora_specs = list(user_lora_specs)
+            for dl in dir_loras:
+                d_nm, d_val, d_auto = _split_lora_spec_ex(dl, default=0.80, lo=-10.0, hi=10.0)
+                d_hit = lora_lookup.get(d_nm.replace("/", "\\").lower()) or lora_stem_lookup.get(Path(d_nm).stem.lower())
+                if not d_hit:
+                    continue
+                if not d_auto and d_val is not None and abs(d_val) >= 0.01:
+                    dir_weight_map.setdefault(d_hit.lower(), d_val)
+                    dir_weight_map.setdefault(Path(d_hit).stem.lower(), d_val)
+                if not any((lora_lookup.get(_split_lora_spec_ex(x)[0].replace("/", "\\").lower()) or _split_lora_spec_ex(x)[0]).lower() == d_hit.lower() for x in raw_lora_specs):
+                    raw_lora_specs.append(dl)
+
+            merged_entries = []
+            seen_hits = set()
+            for raw_l in raw_lora_specs[:5]:
                 lname, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
                 lname = lname.replace("/", "\\")
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
-                if hit:
-                    if is_auto:
-                        dw = dir_weight_map.get(hit.lower())
-                        if dw is None:
-                            dw = dir_weight_map.get(Path(hit).stem.lower())
-                        if dw is not None:
-                            final_str = _parse_lora_strength(dw, default=1.0, lo=-10.0, hi=10.0)
-                        else:
-                            final_str = None
-                            try:
-                                import model_guide_tools
-                                lg = model_guide_tools.get_cached_guide("loras", hit)
-                                if lg and lg.get("weight_recommended") is not None:
-                                    final_str = _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0)
-                            except Exception:
-                                pass
-                            if final_str is None:
-                                final_str = 1.0
-                                auto_fallback_idx.add(len(resolved_loras))
-                        resolved_loras.append((hit, final_str))
-                    else:
-                        resolved_loras.append((hit, lstr))
+                if hit and hit.lower() not in seen_hits:
+                    seen_hits.add(hit.lower())
+                    is_user_locked = (raw_l in user_lora_specs) and (not is_auto)
+                    if not is_user_locked and not is_auto and lstr is not None and abs(lstr) >= 0.01:
+                        dir_weight_map.setdefault(hit.lower(), lstr)
+                        dir_weight_map.setdefault(Path(hit).stem.lower(), lstr)
+                    merged_entries.append((hit, lstr if is_user_locked else None, is_user_locked))
 
-            # First-use run-once CivitAI / metadata research for any newly-used checkpoint or LoRA
+            # First-use run-once CivitAI / metadata research for any newly-used checkpoint or LoRA (before dynamic weighting!)
             try:
                 import model_guide_tools
                 from concurrent.futures import ThreadPoolExecutor
                 missing_guides = []
                 if chosen_ckpt and not model_guide_tools.has_guide("checkpoints", chosen_ckpt):
                     missing_guides.append(("checkpoints", chosen_ckpt))
-                for ln, _ in resolved_loras:
+                for ln, _, _ in merged_entries:
                     if not model_guide_tools.has_guide("loras", ln):
                         missing_guides.append(("loras", ln))
                 if missing_guides:
@@ -4027,16 +4276,18 @@ def flux_generate(
                         flux_job_update(job_id, stage="loading", pct=9, label=f"Researching CivitAI guide for {short_names} (first use)…")
                     with ThreadPoolExecutor(max_workers=3) as ex:
                         list(ex.map(lambda item: model_guide_tools.ensure_model_guide(item[0], item[1]), missing_guides))
-                # Fill any auto-weight LoRAs that fell back to 1.0 before first-use guide research completed
-                for idx in sorted(auto_fallback_idx):
-                    ln, _ = resolved_loras[idx]
-                    lg = model_guide_tools.get_cached_guide("loras", ln)
-                    if lg and lg.get("weight_recommended") is not None:
-                        resolved_loras[idx] = (ln, _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0))
+            except Exception:
+                pass
+
+            lora_plan = compute_dynamic_lora_weights(merged_entries, director_weights=dir_weight_map)
+            resolved_loras = [(it["name"], it["strength_model"], it["strength_clip"]) for it in lora_plan]
+
+            try:
+                import model_guide_tools
                 # Append top 1-2 missing trigger words from verified LoRA guides onto effective_prompt
                 low_ep = str(effective_prompt or "").lower()
                 added_tw = []
-                for ln, lstr in resolved_loras:
+                for ln, lstr, _ in resolved_loras:
                     if abs(lstr) < 0.05:
                         continue
                     lg = model_guide_tools.get_cached_guide("loras", ln)
@@ -4047,7 +4298,7 @@ def flux_generate(
                         if tws and len(tws) >= 2 and tws.lower() not in low_ep and tws.lower() not in [x.lower() for x in added_tw]:
                             added_tw.append(tws)
                 if added_tw:
-                    effective_prompt = (effective_prompt.rstrip(", ") + ", " + ", ".join(added_tw[:6])).strip(", ")
+                    effective_prompt = (effective_prompt.rstrip(", ") + ", " + ", ".join(added_tw[:8])).strip(", ")
             except Exception:
                 pass
 
@@ -4087,7 +4338,8 @@ def flux_generate(
                     clip_skip = -1
                     if not str(lora or "").strip():
                         # Don't apply Illustrious-only LoRAs onto base SDXL Realism checkpoints like CyberRealistic / VividLense
-                        resolved_loras = [(ln, ls) for ln, ls in resolved_loras if "illustrious" not in ln.lower() and "noob" not in ln.lower()]
+                        resolved_loras = [(ln, lm, lc) for ln, lm, lc in resolved_loras if "illustrious" not in ln.lower() and "noob" not in ln.lower()]
+                        lora_plan = [it for it in lora_plan if "illustrious" not in it["name"].lower() and "noob" not in it["name"].lower()]
             else:
                 # Never stack PAG + RescaleCFG + FreeU simultaneously; keep at most PAG or FreeU
                 if pag_scale >= 1.0 and use_freeu:
@@ -4147,7 +4399,8 @@ def flux_generate(
                 dn_parts.append(route_note)
             dn_parts.extend([gpu_lbl, ckpt_short])
             if resolved_loras:
-                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(f"{Path(x[0]).stem[:22]}:{x[1]:g}" for x in resolved_loras) + ")")
+                bal_tag = " · dyn-balanced" if len(resolved_loras) >= 2 else ""
+                dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(f"{Path(x[0]).stem[:20]}:{x[1]:g}" for x in resolved_loras) + bal_tag + ")")
             if director_tweaks.get("guides_used"):
                 dn_parts.append(f"🔁 Looped ({len(director_tweaks['guides_used'])} guide(s))")
             dn_parts.append(" ".join(tools_used))
@@ -4160,7 +4413,7 @@ def flux_generate(
                     job_id, variant=v_label, width=w, height=h, max_steps=st, stage="loading", pct=10,
                     label=f"Dispatching to {gpu_lbl} ({ckpt_short})…",
                     upsampled_prompt=upsampled_prompt, upsample_model=upsample_model, upsample_secs=upsample_secs,
-                    director_note=director_note,
+                    director_note=director_note, lora_plan=lora_plan,
                 )
 
             sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
@@ -4178,14 +4431,14 @@ def flux_generate(
                 wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": ext_vae}}
                 vae_ref = ["1v", 0]
             applied_loras = []
-            for lidx, (lname, lstr) in enumerate(resolved_loras):
+            for lidx, (lname, lstr_m, lstr_c) in enumerate(resolved_loras):
                 lnode = f"lora_{lidx}"
                 wf[lnode] = {"class_type": "LoraLoader", "inputs": {
                     "model": model_ref, "clip": clip_ref, "lora_name": lname,
-                    "strength_model": lstr, "strength_clip": lstr,
+                    "strength_model": lstr_m, "strength_clip": lstr_c,
                 }}
                 model_ref, clip_ref = [lnode, 0], [lnode, 1]
-                applied_loras.append(f"{lname}:{lstr:.2f}")
+                applied_loras.append(f"{lname}:{lstr_m:.2f}")
 
             model_base_ref = model_ref
             if use_freeu:
@@ -4321,7 +4574,7 @@ def flux_generate(
                 "controlnet": canny_cn or None, "upscaled": upscaled_meta,
                 "adetailer": ("+".join(ad_applied) if ad_applied else None),
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
-                "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
+                "loras": applied_loras, "lora_plan": lora_plan, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
                 "director_note": director_note, "negative_prompt": neg_prompt,
                 "looped_director": {
@@ -4418,8 +4671,10 @@ def flux_generate(
                     sampler_name = director_tweaks["sampler"]
                 if director_tweaks.get("scheduler"):
                     scheduler_name = director_tweaks["scheduler"]
-                if director_tweaks.get("loras") and not str(lora or "").strip():
-                    dir_loras = list(director_tweaks["loras"])
+                if director_tweaks.get("loras"):
+                    user_has_auto = any(_split_lora_spec_ex(x, default=1.0)[2] for x in str(lora or "").split(",") if x.strip())
+                    if (not str(lora or "").strip()) or user_has_auto:
+                        dir_loras = list(director_tweaks["loras"])
                 if up_mid and cap:
                     effective_prompt = cap
                     neg_prompt = neg if dit_arch == "anima" else str(neg or "")
@@ -4435,39 +4690,36 @@ def flux_generate(
                 c = min(c, 1.0)
             loader_kind = loader_map.get(chosen_model, "ckpt")
 
-            # Resolve ONLY compatible LoRAs for this DiT architecture
+            # Resolve ONLY compatible LoRAs for this DiT architecture (additive when user used ∞ auto mode) & balance weights dynamically
             lora_lookup = {x.replace("/", "\\").lower(): x for x in compat_loras}
             lora_stem_lookup = {Path(x).stem.lower(): x for x in compat_loras}
-            dir_weight_map = director_tweaks.get("lora_weights") or {}
-            raw_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()] or dir_loras
-            resolved_loras = []
-            auto_fallback_idx = set()
-            for raw_l in raw_lora_specs[:4]:
+            dir_weight_map = dict(director_tweaks.get("lora_weights") or {})
+            user_lora_specs = [x.strip() for x in str(lora or "").split(",") if x.strip()]
+            raw_lora_specs = list(user_lora_specs)
+            for dl in dir_loras:
+                d_nm, d_val, d_auto = _split_lora_spec_ex(dl, default=0.80, lo=-10.0, hi=10.0)
+                d_hit = lora_lookup.get(d_nm.replace("/", "\\").lower()) or lora_stem_lookup.get(Path(d_nm).stem.lower())
+                if not d_hit:
+                    continue
+                if not d_auto and d_val is not None and abs(d_val) >= 0.01:
+                    dir_weight_map.setdefault(d_hit.lower(), d_val)
+                    dir_weight_map.setdefault(Path(d_hit).stem.lower(), d_val)
+                if not any((lora_lookup.get(_split_lora_spec_ex(x)[0].replace("/", "\\").lower()) or _split_lora_spec_ex(x)[0]).lower() == d_hit.lower() for x in raw_lora_specs):
+                    raw_lora_specs.append(dl)
+
+            merged_entries = []
+            seen_hits = set()
+            for raw_l in raw_lora_specs[:5]:
                 lname, lstr, is_auto = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
                 lname = lname.replace("/", "\\")
                 hit = lora_lookup.get(lname.lower()) or lora_stem_lookup.get(Path(lname).stem.lower())
-                if hit:
-                    if is_auto:
-                        dw = dir_weight_map.get(hit.lower())
-                        if dw is None:
-                            dw = dir_weight_map.get(Path(hit).stem.lower())
-                        if dw is not None:
-                            final_str = _parse_lora_strength(dw, default=1.0, lo=-10.0, hi=10.0)
-                        else:
-                            final_str = None
-                            try:
-                                import model_guide_tools
-                                lg = model_guide_tools.get_cached_guide("loras", hit)
-                                if lg and lg.get("weight_recommended") is not None:
-                                    final_str = _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0)
-                            except Exception:
-                                pass
-                            if final_str is None:
-                                final_str = 1.0
-                                auto_fallback_idx.add(len(resolved_loras))
-                        resolved_loras.append((hit, final_str))
-                    else:
-                        resolved_loras.append((hit, lstr))
+                if hit and hit.lower() not in seen_hits:
+                    seen_hits.add(hit.lower())
+                    is_user_locked = (raw_l in user_lora_specs) and (not is_auto)
+                    if not is_user_locked and not is_auto and lstr is not None and abs(lstr) >= 0.01:
+                        dir_weight_map.setdefault(hit.lower(), lstr)
+                        dir_weight_map.setdefault(Path(hit).stem.lower(), lstr)
+                    merged_entries.append((hit, lstr if is_user_locked else None, is_user_locked))
 
             try:
                 import model_guide_tools
@@ -4475,7 +4727,7 @@ def flux_generate(
                 missing_guides = []
                 if chosen_model and not model_guide_tools.has_guide("checkpoints", chosen_model):
                     missing_guides.append(("checkpoints", chosen_model))
-                for ln, _ in resolved_loras:
+                for ln, _, _ in merged_entries:
                     if not model_guide_tools.has_guide("loras", ln):
                         missing_guides.append(("loras", ln))
                 if missing_guides:
@@ -4484,13 +4736,11 @@ def flux_generate(
                         flux_job_update(job_id, stage="loading", pct=9, label=f"Researching CivitAI guide for {short_names} (first use)…")
                     with ThreadPoolExecutor(max_workers=3) as ex:
                         list(ex.map(lambda item: model_guide_tools.ensure_model_guide(item[0], item[1]), missing_guides))
-                for idx in sorted(auto_fallback_idx):
-                    ln, _ = resolved_loras[idx]
-                    lg = model_guide_tools.get_cached_guide("loras", ln)
-                    if lg and lg.get("weight_recommended") is not None:
-                        resolved_loras[idx] = (ln, _parse_lora_strength(lg["weight_recommended"], default=1.0, lo=-10.0, hi=10.0))
             except Exception:
                 pass
+
+            lora_plan = compute_dynamic_lora_weights(merged_entries, director_weights=dir_weight_map)
+            resolved_loras = [(it["name"], it["strength_model"]) for it in lora_plan]
 
             model_short = Path(chosen_model).stem
             v_label = f"5070 Ti · {dit_label} · {model_short}"
@@ -4509,7 +4759,7 @@ def flux_generate(
                     job_id, variant=v_label, width=w, height=h, max_steps=st, stage="loading", pct=10,
                     label=f"Dispatching {dit_label} to {gpu_lbl} ({model_short})…",
                     upsampled_prompt=upsampled_prompt, upsample_model=upsample_model, upsample_secs=upsample_secs,
-                    director_note=director_note,
+                    director_note=director_note, lora_plan=lora_plan,
                 )
 
             sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
@@ -4581,7 +4831,7 @@ def flux_generate(
                 "pag_scale": None, "rescale_cfg": None, "freeu": False,
                 "controlnet": None, "upscaled": upscaled_meta, "adetailer": None,
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
-                "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
+                "loras": applied_loras, "lora_plan": lora_plan, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
                 "director_note": director_note, "negative_prompt": neg_prompt,
                 "looped_director": {
@@ -4597,6 +4847,28 @@ def flux_generate(
         else:
             fallback_prefix = f"5070 Ti {dit_label} unavailable → local FLUX 3"
             model_family = "flux3"
+
+    # Pre-flight dedicated-VRAM guard on local Z13 (Radeon 8060S / Strix Halo unified memory):
+    # Under tight dedicated GPU memory (e.g. flash-next occupying ~86.6 GB of 96 GB), comfy-aimdo
+    # DynamicVRAM aliases WDDM GPU pages inside KSampler (producing NaNs / 3.6e37 / 4-band static
+    # PNGs even though the live latent-RGB preview looks normal). Fail fast with an actionable error.
+    try:
+        import creative_tools
+        ded_free_gb, ded_pool_gb, ded_used_gb, _, _ = creative_tools._ded_free_vram_gb()
+        if ded_used_gb >= 8.0 and ded_free_gb < 12.0:
+            msg = (
+                f"Insufficient free dedicated GPU VRAM for local Z13 image generation: "
+                f"only {ded_free_gb:.1f} GB free ({ded_used_gb:.1f} / {ded_pool_gb:.0f} GB used by the active LLM). "
+                f"Running local ComfyUI under this tight headroom causes WDDM page aliasing and corrupted/static PNGs. "
+                f"Switch to the RTX 5070 Ti or load a smaller LLM (e.g. qwen4-35b-q6) before generating locally."
+            )
+            if job_id:
+                flux_job_update(job_id, stage="error", done=True, error=msg)
+            raise RuntimeError(msg)
+    except RuntimeError:
+        raise
+    except Exception:
+        pass
 
     if not up():
         try:
@@ -4799,7 +5071,7 @@ def flux_generate(
                 wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {
                     "noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10b", 0], "latent_image": ["6", 0],
                 }}
-                wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+                wf["12"] = {"class_type": "VAEDecodeTiled", "inputs": {"samples": ["11", 0], "vae": ["3", 0], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}}
             else:
                 wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}}
                 wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
@@ -4807,7 +5079,7 @@ def flux_generate(
                     "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
                     "seed": sd, "steps": st, "cfg": c, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0,
                 }}
-                wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+                wf["12"] = {"class_type": "VAEDecodeTiled", "inputs": {"samples": ["11", 0], "vae": ["3", 0], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}}
         elif is_zimage:
             # Official Comfy-Org Z-Image Turbo graph (6B S3-DiT BF16, Qwen3-4B lumina2, ae.safetensors, AuraFlow shift=3.0, res_multistep/simple)
             lora_dir = COMFY_DIR / "models" / "loras"
@@ -4846,7 +5118,7 @@ def flux_generate(
                 "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
                 "seed": sd, "steps": st, "cfg": c, "sampler_name": "res_multistep", "scheduler": "simple", "denoise": z_denoise,
             }}
-            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+            wf["12"] = {"class_type": "VAEDecodeTiled", "inputs": {"samples": ["11", 0], "vae": ["3", 0], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}}
         elif is_flux3:
             # Official BFL FLUX 3 Image Klein ComfyUI graph (shift=log(alpha), euler/simple)
             flux3_shift = round(math.log(max(2.0, eff_alpha)), 5)
@@ -4892,7 +5164,7 @@ def flux_generate(
                 "model": ["10", 0], "positive": pos_ref, "negative": neg_ref, "latent_image": ["6", 0],
                 "seed": sd, "steps": st, "cfg": c, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0,
             }}
-            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+            wf["12"] = {"class_type": "VAEDecodeTiled", "inputs": {"samples": ["11", 0], "vae": ["3", 0], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}}
         else:
             wf = {
                 "1": {"class_type": "UNETLoader", "inputs": {"unet_name": info["unet"], "weight_dtype": "default"}},
@@ -4941,7 +5213,7 @@ def flux_generate(
 
             wf["8"] = {"class_type": "CFGGuider", "inputs": {"model": model_ref, "positive": pos_ref, "negative": neg_ref, "cfg": c}}
             wf["11"] = {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["7", 0], "guider": ["8", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0]}}
-            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+            wf["12"] = {"class_type": "VAEDecodeTiled", "inputs": {"samples": ["11", 0], "vae": ["3", 0], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}}
 
         rep_prefix = f"lmrunner/flux_{stamp}"
         if use_filter:

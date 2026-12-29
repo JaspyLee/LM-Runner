@@ -1136,11 +1136,15 @@ def flux_history_context_block(ref_rels=None, limit=6):
             continue
         seen.add(key)
         dp = str(m.get("director_prompt") or m.get("user_prompt") or "").strip()
+        vc = str(m.get("vision_caption") or "").strip()
         title_s = f" (chat: {m.get('chat_title')})" if m.get("chat_title") else ""
-        recent_lines.append(
+        line = (
             f"- [{m.get('filename')}{title_s}] user: \"{str(m.get('user_prompt') or '')[:120]}\" | "
             f"Director prompt: {dp[:360]}"
         )
+        if vc:
+            line += f" | Visual reality (vision): {vc[:450]}"
+        recent_lines.append(line)
         if len(recent_lines) >= int(limit or 6):
             break
     parts = []
@@ -1149,6 +1153,395 @@ def flux_history_context_block(ref_rels=None, limit=6):
     if recent_lines:
         parts.append("RECENT GENERATED IMAGES FROM PRIOR TURNS / CHATS (for cross-chat continuity if referenced):\n" + "\n".join(recent_lines))
     return "\n\n".join(parts)
+
+
+_META_REFUSAL_RE = re.compile(
+    r"^(?:i(?:'m| am)?\s+(?:sorry|unable|cannot|can't)|sorry[,.! ]|as an ai\b|"
+    r"i\s+(?:cannot|can't|won't|will not)\s+(?:fulfill|generate|assist|comply|create|expand|write|provide)|"
+    r"unable to (?:fulfill|generate|assist|comply|create))",
+    re.I,
+)
+
+
+def _summarize_comfy_prompt_json(raw_prompt_json):
+    """Extract compact human-readable generation summary from a ComfyUI `prompt` PNG chunk."""
+    out = {
+        "positive_prompts": [],
+        "negative_prompts": [],
+        "checkpoints": [],
+        "loras": [],
+        "vaes": [],
+        "seed": None,
+        "steps": None,
+        "cfg": None,
+        "sampler_name": None,
+        "scheduler": None,
+    }
+    try:
+        wf = json.loads(raw_prompt_json) if isinstance(raw_prompt_json, str) else raw_prompt_json
+        if not isinstance(wf, dict):
+            return out
+        pos_ids, neg_ids = set(), set()
+        for _, node in wf.items():
+            if not isinstance(node, dict):
+                continue
+            ct = str(node.get("class_type") or "")
+            inp = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
+            if ct in ("KSampler", "KSamplerAdvanced"):
+                if out["seed"] is None and inp.get("seed") is not None:
+                    out["seed"] = inp.get("seed")
+                if out["seed"] is None and inp.get("noise_seed") is not None:
+                    out["seed"] = inp.get("noise_seed")
+                if out["steps"] is None and inp.get("steps") is not None:
+                    out["steps"] = inp.get("steps")
+                if out["cfg"] is None and inp.get("cfg") is not None:
+                    out["cfg"] = inp.get("cfg")
+                if out["sampler_name"] is None and inp.get("sampler_name"):
+                    out["sampler_name"] = str(inp.get("sampler_name"))
+                if out["scheduler"] is None and inp.get("scheduler"):
+                    out["scheduler"] = str(inp.get("scheduler"))
+                if isinstance(inp.get("positive"), list) and inp["positive"]:
+                    pos_ids.add(str(inp["positive"][0]))
+                if isinstance(inp.get("negative"), list) and inp["negative"]:
+                    neg_ids.add(str(inp["negative"][0]))
+            elif ct in ("CFGGuider",):
+                if out["cfg"] is None and inp.get("cfg") is not None:
+                    out["cfg"] = inp.get("cfg")
+                if isinstance(inp.get("positive"), list) and inp["positive"]:
+                    pos_ids.add(str(inp["positive"][0]))
+                if isinstance(inp.get("negative"), list) and inp["negative"]:
+                    neg_ids.add(str(inp["negative"][0]))
+            elif ct == "RandomNoise" and out["seed"] is None and inp.get("noise_seed") is not None:
+                out["seed"] = inp.get("noise_seed")
+            elif ct == "KSamplerSelect" and out["sampler_name"] is None and inp.get("sampler_name"):
+                out["sampler_name"] = str(inp.get("sampler_name"))
+            elif ct in ("BasicScheduler", "Flux2Scheduler") and out["steps"] is None and inp.get("steps") is not None:
+                out["steps"] = inp.get("steps")
+                if out["scheduler"] is None and inp.get("scheduler"):
+                    out["scheduler"] = str(inp.get("scheduler"))
+            elif ct in ("CheckpointLoaderSimple", "UNETLoader"):
+                ck = inp.get("ckpt_name") or inp.get("unet_name")
+                if ck and str(ck) not in out["checkpoints"]:
+                    out["checkpoints"].append(str(ck))
+            elif ct in ("LoraLoader", "LoraLoaderModelOnly"):
+                ln = inp.get("lora_name")
+                if ln:
+                    st_m = inp.get("strength_model")
+                    lbl = f"{ln}:{st_m}" if st_m is not None else str(ln)
+                    if lbl not in out["loras"]:
+                        out["loras"].append(lbl)
+            elif ct == "VAELoader" and inp.get("vae_name"):
+                vn = str(inp.get("vae_name"))
+                if vn not in out["vaes"]:
+                    out["vaes"].append(vn)
+        for nid, node in wf.items():
+            if not isinstance(node, dict):
+                continue
+            ct = str(node.get("class_type") or "")
+            inp = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
+            if ct in ("CLIPTextEncode", "TextEncodeQwenImageEditPlus"):
+                txt = str(inp.get("text") or inp.get("prompt") or "").strip()
+                if not txt:
+                    continue
+                if str(nid) in neg_ids:
+                    if txt not in out["negative_prompts"]:
+                        out["negative_prompts"].append(txt)
+                elif str(nid) in pos_ids or not out["positive_prompts"]:
+                    if txt not in out["positive_prompts"]:
+                        out["positive_prompts"].append(txt)
+    except Exception:
+        pass
+    return out
+
+
+def read_image_metadata(image_path):
+    """Read PNG/image metadata chunks including LM-Runner vision caption and ComfyUI prompt summary."""
+    from PIL import Image
+    p = Path(image_path)
+    if not p.is_file():
+        return {"ok": False, "error": f"Image not found: {image_path}"}
+    try:
+        size_bytes = p.stat().st_size
+        with Image.open(p) as im:
+            w, h = im.size
+            fmt = str(im.format or p.suffix.lstrip(".").upper())
+            raw_info = dict(im.info or {})
+        str_info = {str(k): v for k, v in raw_info.items() if isinstance(v, str)}
+        lm_meta = None
+        if str_info.get("lmrunner_meta"):
+            try:
+                parsed = json.loads(str_info["lmrunner_meta"])
+                if isinstance(parsed, dict):
+                    lm_meta = parsed
+            except Exception:
+                lm_meta = None
+        comfy_summary = _summarize_comfy_prompt_json(str_info["prompt"]) if str_info.get("prompt") else None
+        vis_cap = str(str_info.get("lmrunner_vision_caption") or "").strip()
+        desc = str(str_info.get("Description") or str_info.get("Comment") or "").strip()
+        if not vis_cap and isinstance(lm_meta, dict) and lm_meta.get("vision_caption"):
+            vis_cap = str(lm_meta["vision_caption"]).strip()
+        return {
+            "ok": True,
+            "path": str(p.name),
+            "width": w,
+            "height": h,
+            "format": fmt,
+            "size": size_bytes,
+            "vision_caption": vis_cap,
+            "description": desc,
+            "parameters": str(str_info.get("parameters") or "").strip(),
+            "lmrunner_meta": lm_meta,
+            "comfy_summary": comfy_summary,
+            "has_comfy_prompt": bool(str_info.get("prompt")),
+            "has_comfy_workflow": bool(str_info.get("workflow")),
+            "raw_keys": sorted(list(str_info.keys())),
+        }
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def vision_caption_and_tag_image(
+    image_path,
+    original_prompt="",
+    director_prompt="",
+    negative_prompt="",
+    model_info="",
+    loras=None,
+    variant="",
+    seed=None,
+    llm_base="http://127.0.0.1:8080/v1",
+):
+    """Scan a generated image with the active LLM's vision layer and atomically write an
+    image-model-friendly description into the PNG's metadata (reorganizing & replacing prior
+    prompt/description elements while preserving ComfyUI `prompt` and `workflow` chunks verbatim)."""
+    import base64, io, os, urllib.error
+    from PIL import Image, PngImagePlugin
+
+    t0 = time.time()
+    p = Path(image_path)
+    if not p.is_file():
+        return {"ok": False, "error": f"Image not found: {image_path}"}
+
+    meta_before = read_image_metadata(p)
+    prior_candidates = []
+    if meta_before.get("ok"):
+        if meta_before.get("vision_caption"):
+            prior_candidates.append(meta_before["vision_caption"])
+        elif meta_before.get("description"):
+            prior_candidates.append(meta_before["description"])
+        lm_prev = meta_before.get("lmrunner_meta") or {}
+        if not original_prompt and lm_prev.get("original_prompt"):
+            original_prompt = str(lm_prev["original_prompt"])
+        if not director_prompt and lm_prev.get("director_prompt"):
+            director_prompt = str(lm_prev["director_prompt"])
+        if not negative_prompt and lm_prev.get("negative_prompt"):
+            negative_prompt = str(lm_prev["negative_prompt"])
+        if not model_info and lm_prev.get("model_info"):
+            model_info = str(lm_prev["model_info"])
+        if not loras and lm_prev.get("loras"):
+            loras = list(lm_prev["loras"])
+        if not variant and lm_prev.get("variant"):
+            variant = str(lm_prev["variant"])
+        if seed is None and lm_prev.get("seed") is not None:
+            seed = lm_prev["seed"]
+        cs = meta_before.get("comfy_summary") or {}
+        if not director_prompt and cs.get("positive_prompts"):
+            director_prompt = str(cs["positive_prompts"][0])
+        if not model_info and cs.get("checkpoints"):
+            model_info = str(cs["checkpoints"][0])
+        if not loras and cs.get("loras"):
+            loras = list(cs["loras"])
+        if seed is None and cs.get("seed") is not None:
+            seed = cs.get("seed")
+    if director_prompt and director_prompt not in prior_candidates:
+        prior_candidates.append(director_prompt)
+    elif original_prompt and original_prompt not in prior_candidates:
+        prior_candidates.append(original_prompt)
+    prior_desc = "\n".join(x.strip() for x in prior_candidates if str(x or "").strip())[:2400]
+
+    # Encode resized JPEG for fast multimodal inference
+    try:
+        with Image.open(p) as im_enc:
+            im_rgb = im_enc.convert("RGB")
+            im_rgb.thumbnail((768, 768), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im_rgb.save(buf, format="JPEG", quality=85)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception as e:
+        return {"ok": False, "error": f"Failed to encode image: {e}"}
+
+    sys_msg = (
+        "You are an expert visual tagger and image-prompt engineer.\n"
+        "Inspect the attached image carefully and write ONE crisp, concrete, image-model-friendly description "
+        "of what is ACTUALLY visibly rendered in the image.\n"
+        "Organize elements cleanly in this order:\n"
+        "1) Primary subject(s), appearance, pose, expression, and gaze\n"
+        "2) Clothing, hair, accessories, and textures\n"
+        "3) Props, objects, and action\n"
+        "4) Environment, architecture, and background details\n"
+        "5) Lighting, color palette, and atmosphere\n"
+        "6) Camera framing/angle and visual medium/art style\n\n"
+        "Critical reorganization rules:\n"
+        "- If prior prompt/metadata text is provided, keep accurate subject/character terms ONLY where visibly present.\n"
+        "- REMOVE any prompt element, creature, object, color, or detail that did NOT actually render in the image.\n"
+        "- CORRECT details that rendered differently than requested.\n"
+        "- REORGANIZE and REPLACE the entire description cleanly — zero duplication, zero leftover stale phrases.\n"
+        "- Write directly in natural descriptive phrases/tags suitable for feeding back into an image generator.\n"
+        "- No preamble ('This image shows...'), no markdown fences, no bullet lists, no meta-commentary."
+    )
+    user_txt = (
+        (f"PRIOR PROMPT / DESCRIPTION METADATA (reorganize and replace inaccurate or missing elements with what is visibly in the image):\n{prior_desc}\n\n" if prior_desc else "")
+        + "Output ONLY the single reorganized image-model-friendly description."
+    )
+    user_content = [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+        {"type": "text", "text": user_txt},
+    ]
+
+    caption = None
+    used_mid = None
+    saw_text_only = False
+    last_err = ""
+    for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=4) as mr:
+                md = json.load(mr)
+                m0 = (md.get("data") or [{}])[0]
+                mid = m0.get("id") or "local"
+                arch = m0.get("architecture") if isinstance(m0.get("architecture"), dict) else {}
+                mods = arch.get("input_modalities")
+                if isinstance(mods, list) and mods and ("image" not in [str(x).lower() for x in mods]):
+                    saw_text_only = True
+                    continue
+            payload = json.dumps({
+                "model": mid,
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": user_content},
+                ],
+                "temperature": 0.3,
+                "max_tokens": 450,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=45) as cr:
+                ch = (json.load(cr).get("choices") or [{}])[0]
+                txt = ((ch.get("message") or {}).get("content") or "").strip()
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            txt = re.sub(r"^```[a-z]*\s*|\s*```$", "", txt, flags=re.I).strip()
+            if len(txt) >= 2 and ((txt[0] == '"' and txt[-1] == '"') or (txt[0] == "'" and txt[-1] == "'")):
+                txt = txt[1:-1].strip()
+            txt = re.sub(r"\s{2,}", " ", txt.replace("\r", " ").replace("\n", " ")).strip()
+            if len(txt) >= 15 and not _META_REFUSAL_RE.match(txt):
+                caption = txt
+                used_mid = mid
+                break
+        except urllib.error.HTTPError as he:
+            if he.code in (400, 422):
+                saw_text_only = True
+                last_err = f"HTTP {he.code} (text-only)"
+                continue
+            last_err = f"HTTP {he.code}"
+        except Exception as e:
+            last_err = f"{type(e).__name__}: {e}"
+            continue
+
+    if not caption:
+        if saw_text_only:
+            return {"ok": False, "skipped": True, "reason": "Active LLM is text-only (no vision input support)"}
+        return {"ok": False, "skipped": True, "reason": last_err or "Vision LLM unavailable"}
+
+    # Atomically rewrite PNG metadata preserving ComfyUI `prompt` & `workflow` chunks verbatim
+    written_to_png = False
+    replace_keys = {"Description", "Comment", "lmrunner_vision_caption", "lmrunner_meta"}
+    try:
+        im_src = Image.open(p)
+        is_png = (str(im_src.format or "").upper() == "PNG") or (p.suffix.lower() == ".png")
+        if is_png:
+            info_copy = dict(im_src.info or {})
+            im_src.load()
+            pnginfo = PngImagePlugin.PngInfo()
+            for k, v in info_copy.items():
+                if k in replace_keys or not isinstance(v, str):
+                    continue
+                pnginfo.add_text(k, v)
+            meta_obj = {
+                "vision_caption": caption,
+                "vision_model": used_mid,
+                "original_prompt": str(original_prompt or ""),
+                "director_prompt": str(director_prompt or ""),
+                "negative_prompt": str(negative_prompt or ""),
+                "variant": str(variant or ""),
+                "model_info": str(model_info or ""),
+                "loras": list(loras or []),
+                "seed": seed,
+                "reorganized_from_prior": bool(prior_desc),
+                "updated_at": int(time.time()),
+            }
+            pnginfo.add_text("Description", caption)
+            pnginfo.add_text("lmrunner_vision_caption", caption)
+            pnginfo.add_text("lmrunner_meta", json.dumps(meta_obj, ensure_ascii=False))
+            tmp_path = p.with_name(f"{p.stem}.vtag_tmp.png")
+            im_src.save(tmp_path, format="PNG", pnginfo=pnginfo)
+            im_src.close()
+            os.replace(tmp_path, p)
+            written_to_png = True
+        else:
+            im_src.close()
+    except Exception as e:
+        try:
+            tmp_path = p.with_name(f"{p.stem}.vtag_tmp.png")
+            if tmp_path.is_file():
+                tmp_path.unlink()
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "caption": caption,
+            "model": used_mid,
+            "secs": round(time.time() - t0, 2),
+            "written_to_png": False,
+            "reorganized": bool(prior_desc),
+            "write_error": f"{type(e).__name__}: {e}",
+        }
+
+    return {
+        "ok": True,
+        "caption": caption,
+        "model": used_mid,
+        "secs": round(time.time() - t0, 2),
+        "written_to_png": written_to_png,
+        "reorganized": bool(prior_desc),
+    }
+
+
+def _finalize_flux_output(out_path, meta, prompt, vision_tag=True, job_id=None):
+    """Optionally run active-LLM vision captioning & PNG metadata rewrite, then mark job done."""
+    if vision_tag and Path(out_path).is_file():
+        if job_id:
+            flux_job_update(job_id, stage="captioning", pct=96, label="👁️ Vision model scanning image & updating PNG metadata…")
+        try:
+            vr = vision_caption_and_tag_image(
+                out_path,
+                original_prompt=str(prompt or ""),
+                director_prompt=str(meta.get("upsampled_prompt") or prompt or ""),
+                negative_prompt=str(meta.get("negative_prompt") or ""),
+                model_info=str(meta.get("checkpoint") or meta.get("unet") or ""),
+                loras=list(meta.get("loras") or []),
+                variant=str(meta.get("variant") or ""),
+                seed=meta.get("seed"),
+            )
+            if vr.get("ok") and vr.get("caption"):
+                meta["vision_caption"] = vr["caption"]
+                meta["vision_model"] = vr.get("model")
+                meta["vision_secs"] = vr.get("secs")
+                meta["vision_reorganized"] = bool(vr.get("reorganized"))
+                meta["vision_png_tagged"] = bool(vr.get("written_to_png"))
+        except Exception:
+            pass
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return meta
 
 # Live FLUX/ComfyUI job progress & iteration preview store (polled by LM Chat via /flux/progress & /flux/preview)
 _FLUX_JOBS = {}
@@ -1774,12 +2167,14 @@ def upsample_flux3_prompt(
     ref_rels=None,
     use_cross_chat=False,
     research_brief="",
+    avail_loras=None,
+    user_lora="",
+    looped_director=True,
+    job_id=None,
     llm_base="http://127.0.0.1:8080/v1",
 ):
-    """Single-pass Context-Aware LLM Director + Prompt Upsampler for FLUX 3 Image Klein using the already-loaded local LLM
-    (e.g. Qwen4 35B Uncensored Q6 with native Vision for reference images).
-    Uses prior conversation turns + persistent cross-chat image Director history so vague/referential requests
-    ('her by the window', 'make a poster for that', 'same character in winter') resolve accurately.
+    """Context-Aware LLM Director + Prompt Upsampler for local FLUX 3 / Krea 2 / Z-Image.
+    Supports Looped Director mode when local LoRAs are available or selected.
     Returns (caption, secs, model_id, tweaks_dict). Falls back cleanly to raw prompt if offline."""
     import base64, io, math, re
     raw = str(prompt or "").strip()
@@ -1790,9 +2185,39 @@ def upsample_flux3_prompt(
     rw, rh = int(width) // g, int(height) // g
     is_edit = bool(refs)
 
-    # If user already wrote a long, richly detailed standalone T2I caption (>=115 words) with no chat context needed, keep it verbatim
-    if (not is_edit) and (not chat_context) and len(raw.split()) >= 115:
-        return raw, 0.0, None, {"skipped": "already detailed"}
+    # Optional Looped Director pass for local LoRAs (excludes krea2_style_reference which is auto-wired for refs)
+    local_avail_loras = [x for x in (avail_loras or []) if "krea2_style_reference" not in x.lower()]
+    user_lora_ids = []
+    for raw_l in [x.strip() for x in str(user_lora or "").split(",") if x.strip()][:4]:
+        ln, _, _ = _split_lora_spec_ex(raw_l, default=1.0, lo=-10.0, hi=10.0)
+        if ln:
+            user_lora_ids.append(ln)
+    loop_meta = {}
+    loop_dossier = ""
+    if looped_director and (user_lora_ids or local_avail_loras):
+        scout = _scout_models_and_loras(
+            raw, "local", [], local_avail_loras,
+            user_ckpt="local",
+            user_lora_entries=[(x, 1.0, True) for x in user_lora_ids] if user_lora_ids else None,
+            chat_context=chat_context, research_brief=research_brief,
+            llm_base=llm_base, job_id=job_id,
+        )
+        eff_lora_ids = user_lora_ids or list(scout.get("loras") or [])
+        if eff_lora_ids:
+            loop_dossier, guides_used, _ = _load_looped_model_context("", eff_lora_ids, llm_base=llm_base, job_id=job_id)
+            loop_meta = {
+                "looped": True,
+                "scouted_loras": list(scout.get("loras") or []) if scout.get("ran_scout") else [],
+                "guides_used": guides_used,
+                "scout_intent": scout.get("intent") or "",
+                "scout_secs": scout.get("secs") or 0.0,
+            }
+            if not user_lora_ids and scout.get("loras"):
+                loop_meta["loras"] = [f"{ln}:0.85" for ln in scout["loras"][:2]]
+
+    # If user already wrote a long, richly detailed standalone T2I caption (>=115 words) with no chat context or LoRA dossier needed, keep it verbatim
+    if (not is_edit) and (not chat_context) and (not loop_dossier) and len(raw.split()) >= 115:
+        return raw, 0.0, None, {"skipped": "already detailed", **loop_meta}
 
     # Format compact prior conversation transcript (most recent turns, capped for fast prefill)
     ctx_lines = []
@@ -1834,6 +2259,12 @@ def upsample_flux3_prompt(
         )
     if hist_block:
         context_preamble += hist_block + "\n\n"
+    if loop_dossier:
+        context_preamble += (
+            "LOOPED DIRECTOR — SELECTED LORA INSTRUCTION GUIDES (weave their trigger words, stylistic insight, "
+            "and complementary visual details naturally into `caption`):\n"
+            + loop_dossier[:3600] + "\n\n"
+        )
 
     director_addendum = (
         "\n\nContext awareness: If the user's request is brief, vague, or refers to anything from the PRIOR CONVERSATION "
@@ -1951,10 +2382,13 @@ def upsample_flux3_prompt(
                 if len(txt_clean) >= 24 and not txt_clean.startswith("{") and not _META_REFUSAL_RE.match(txt_clean):
                     caption = txt_clean
             if caption:
+                if loop_meta:
+                    for lk, lv in loop_meta.items():
+                        tweaks.setdefault(lk, lv)
                 return caption, round(time.time() - t0, 2), mid, tweaks
         except Exception:
             continue
-    return raw, round(time.time() - t0, 2), None, {}
+    return raw, round(time.time() - t0, 2), None, dict(loop_meta)
 
 
 _SDXL_SAMPLERS = {"euler_ancestral", "dpmpp_2m_sde", "dpmpp_2m", "dpmpp_sde", "euler", "heun", "uni_pc"}
@@ -2051,11 +2485,11 @@ def route_engine_director(prompt, refs=None, chat_context=None, research_brief="
 def _attach_facedetailer(
     wf, img_ref, model_ref, clip_ref, vae_ref, pos_ref, neg_ref,
     mode, detectors, sam_models, seed, cfg=5.5, sampler_name="euler_ancestral", scheduler_name="normal",
-    denoise=None, noise_hook=False, detail_prompt="",
+    denoise=None, noise_hook=False, detail_prompt="", cfg_min=4.0, steps_override=None,
 ):
     """Attach ComfyUI-Impact-Pack detailer pipeline onto `img_ref`.
     `mode` may be a preset ('face', 'hands', 'face+hands', 'person', 'person+face', 'all', 'tile')
-    OR one or more exact model names from the remote ultralytics/ folder (e.g. 'bbox/face_yolov8m.pt',
+    OR one or more exact model names from the ultralytics/ folder (e.g. 'bbox/face_yolov8m.pt',
     'segm/person_yolov8m-seg.pt', or any newly installed .pt detector).
     Optionally attaches NoiseInjectionDetailerHookProvider. Returns (new_img_ref, list_of_applied_tags)."""
     raw_mode = str(mode or "").strip()
@@ -2081,7 +2515,7 @@ def _attach_facedetailer(
 
     cur_img = img_ref
     applied = []
-    eff_cfg = round(max(4.0, min(6.5, float(cfg or 5.5))), 2)
+    eff_cfg = round(max(float(cfg_min), min(6.5, float(cfg or 5.5))), 2)
     wc = str(detail_prompt or "").strip()
 
     # 1. Tile Detailer (ImpactMakeTileSEGS -> DetailerForEach)
@@ -2093,7 +2527,7 @@ def _attach_facedetailer(
         dfe_inp = {
             "image": cur_img, "segs": ["ad_tiles", 0], "model": model_ref, "clip": clip_ref, "vae": vae_ref,
             "guide_size": 640.0, "guide_size_for": True, "max_size": 1024.0,
-            "seed": int(seed) + 5, "steps": 14, "cfg": eff_cfg,
+            "seed": int(seed) + 5, "steps": (int(steps_override) if steps_override else 14), "cfg": eff_cfg,
             "sampler_name": sampler_name, "scheduler": scheduler_name,
             "positive": pos_ref, "negative": neg_ref,
             "denoise": float(denoise) if denoise else 0.28, "feather": 24,
@@ -2119,7 +2553,9 @@ def _attach_facedetailer(
     if exact_hits:
         for hit in exact_hits:
             hl = hit.replace("\\", "/").lower()
-            if hl.startswith("segm/") or "-seg" in hl:
+            # Only route true segmentation checkpoints (-seg) to SegmDetectorSEGS so bbox YOLO files
+            # accidentally placed in segm/ never crash with NO_SEGM_DETECTOR.
+            if "-seg" in hl:
                 segm_models.append((Path(hit).stem, hit))
             else:
                 bbox_models.append((Path(hit).stem, hit))
@@ -2131,7 +2567,7 @@ def _attach_facedetailer(
             # Include all installed segm/bbox detectors dynamically
             for d in dets:
                 dl = d.replace("\\", "/").lower()
-                if dl.startswith("segm/") or "-seg" in dl:
+                if "-seg" in dl:
                     if not any(x[1] == d for x in segm_models):
                         segm_models.append((Path(d).stem, d))
                 else:
@@ -2155,7 +2591,7 @@ def _attach_facedetailer(
         pdfe_inp = {
             "image": cur_img, "segs": [psegs_k, 0], "model": model_ref, "clip": clip_ref, "vae": vae_ref,
             "guide_size": 640.0, "guide_size_for": True, "max_size": 1024.0,
-            "seed": int(seed) + 7 + sidx, "steps": 16, "cfg": eff_cfg,
+            "seed": int(seed) + 7 + sidx, "steps": (int(steps_override) if steps_override else 16), "cfg": eff_cfg,
             "sampler_name": sampler_name, "scheduler": scheduler_name,
             "positive": pos_ref, "negative": neg_ref,
             "denoise": float(denoise) if denoise else 0.34, "feather": 12,
@@ -2178,9 +2614,9 @@ def _attach_facedetailer(
     for tag, det_name in bbox_models:
         is_hand = ("hand" in det_name.lower() or "hand" in tag.lower())
         if is_hand:
-            passes.append((tag, det_name, True, float(denoise) if denoise else 0.48, 3.2, 0.40, 640.0, 24, 16, 6, 12))
+            passes.append((tag, det_name, True, float(denoise) if denoise else 0.48, 3.2, 0.40, 640.0, (int(steps_override) if steps_override else 24), 16, 6, 12))
         else:
-            passes.append((tag, det_name, False, float(denoise) if denoise else 0.40, 2.8, 0.45, 512.0, 18, 10, 0, 8))
+            passes.append((tag, det_name, False, float(denoise) if denoise else 0.40, 2.8, 0.45, 512.0, (int(steps_override) if steps_override else 18), 10, 0, 8))
 
     sam_ref = None
     if sam_file:
@@ -2321,6 +2757,252 @@ def _split_lora_spec(raw_l, default=1.0, lo=-10.0, hi=10.0):
     return lname, (default if (is_auto or val is None) else val)
 
 
+def _extract_md_bullets(md_text, heading, max_items=4):
+    """Extract bullet lines from a `## <heading>` section of a model guide Markdown file."""
+    if not md_text:
+        return []
+    m = re.search(rf"^##\s+{re.escape(heading)}\s*$(.*?)(?=^##\s+|\Z)", str(md_text), re.M | re.S)
+    if not m:
+        return []
+    out = []
+    for ln in m.group(1).splitlines():
+        s = ln.strip()
+        if s.startswith(("- ", "* ")):
+            item = s[2:].strip()
+            if item:
+                out.append(item[:180])
+                if len(out) >= max_items:
+                    break
+    return out
+
+
+def _build_rich_guide_dossier(cat, model_id, guide):
+    """Format a rich multi-line context dossier for Pass 2 of the Looped Director."""
+    if not isinstance(guide, dict):
+        return ""
+    tag = "CKPT" if str(cat).startswith("check") else "LoRA"
+    title = str(guide.get("title") or Path(str(model_id)).stem).strip()
+    base_m = str(guide.get("base_model") or "").strip()
+    lines = [f"[{tag}] `{model_id}` — {title}" + (f" ({base_m})" if base_m else "")]
+    tws = [str(w).strip() for w in (guide.get("trigger_words") or []) if str(w).strip()]
+    if tws:
+        lines.append("  Trigger words: " + ", ".join(tws[:14]))
+    if tag == "LoRA":
+        wmin = guide.get("weight_min")
+        wrec = guide.get("weight_recommended")
+        wmax = guide.get("weight_max")
+        wparts = []
+        if wrec is not None:
+            wparts.append(f"recommended={wrec}")
+        if wmin is not None or wmax is not None:
+            wparts.append(f"range={wmin}..{wmax}")
+        if wparts:
+            lines.append("  Weights: " + ", ".join(wparts) + " (negative / ±10 sliders supported)")
+    pipe = []
+    for lbl, key in (
+        ("sampler", "recommended_sampler"),
+        ("scheduler", "recommended_scheduler"),
+        ("steps", "recommended_steps"),
+        ("cfg", "recommended_cfg"),
+        ("clip_skip", "recommended_clip_skip"),
+        ("vae", "recommended_vae"),
+    ):
+        v = guide.get(key)
+        if v not in (None, "", []):
+            pipe.append(f"{lbl}={v}")
+    if pipe:
+        lines.append("  Recommended pipeline: " + ", ".join(pipe))
+    md_txt = str(guide.get("markdown") or "")
+    bps = guide.get("best_practices") or _extract_md_bullets(md_txt, "Best Practices", max_items=4)
+    if isinstance(bps, list) and bps:
+        lines.append("  Best practices: " + " | ".join(str(x).strip()[:160] for x in bps[:4] if str(x).strip()))
+    pits = guide.get("pitfalls") or _extract_md_bullets(md_txt, "Pitfalls / Avoid", max_items=3)
+    if isinstance(pits, list) and pits:
+        lines.append("  Avoid / pitfalls: " + " | ".join(str(x).strip()[:160] for x in pits[:3] if str(x).strip()))
+    if len(lines) == 1 and guide.get("director_brief"):
+        lines.append("  Brief: " + str(guide["director_brief"])[:260])
+    return "\n".join(lines)
+
+
+def _load_looped_model_context(ckpt, lora_ids, llm_base="http://127.0.0.1:8080/v1", job_id=None):
+    """Run Pass 1.5 of the Looped Director: load/research model guides in parallel and build a rich dossier."""
+    from concurrent.futures import ThreadPoolExecutor
+    targets = []
+    seen = set()
+    if ckpt and str(ckpt).strip().lower() not in ("", "local"):
+        ck_s = str(ckpt).strip()
+        targets.append(("checkpoints", ck_s))
+        seen.add(("checkpoints", ck_s.lower()))
+    for lid in (lora_ids or []):
+        ls = str(lid or "").strip()
+        if ls and ("loras", ls.lower()) not in seen:
+            targets.append(("loras", ls))
+            seen.add(("loras", ls.lower()))
+    if not targets:
+        return "", [], {}
+    if job_id:
+        short_names = ", ".join(Path(t[1]).stem[:20] for t in targets[:3])
+        flux_job_update(job_id, stage="upsampling", pct=6, label=f"🔁 Looped Director: Loading guides for {short_names}…")
+    guides_map = {}
+    dossier_blocks = []
+    guides_used = []
+    try:
+        import model_guide_tools
+        def _fetch(item):
+            cat, mid = item
+            try:
+                res = model_guide_tools.ensure_model_guide(cat, mid, llm_base=llm_base)
+                return cat, mid, res
+            except Exception:
+                return cat, mid, None
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            results = list(ex.map(_fetch, targets))
+        for cat, mid, res in results:
+            if res and res.get("ok"):
+                guides_map[(cat, mid.lower())] = res
+                block = _build_rich_guide_dossier(cat, mid, res)
+                if block:
+                    dossier_blocks.append(block)
+                    guides_used.append(Path(mid).stem[:32])
+    except Exception:
+        return "", [], {}
+    return "\n\n".join(dossier_blocks), guides_used, guides_map
+
+
+def _scout_models_and_loras(
+    prompt,
+    arch,
+    checkpoints,
+    loras,
+    user_ckpt="",
+    user_lora_entries=None,
+    chat_context=None,
+    research_brief="",
+    llm_base="http://127.0.0.1:8080/v1",
+    job_id=None,
+):
+    """Pass 1 of the Looped Director: pick the optimal checkpoint + 0-3 LoRAs FIRST so their
+    verified CivitAI/metadata guides can inform the prompt and ComfyUI node wiring in Pass 2."""
+    t0 = time.time()
+    locked_loras = [e[0] for e in (user_lora_entries or []) if e and e[0]]
+    need_ckpt = (not user_ckpt) and len(checkpoints or []) > 1
+    need_loras = (not locked_loras) and bool(loras)
+    if not need_ckpt and not need_loras:
+        return {
+            "checkpoint": user_ckpt or (checkpoints[0] if checkpoints else ""),
+            "loras": locked_loras,
+            "intent": "",
+            "ran_scout": False,
+            "secs": 0.0,
+        }
+
+    if job_id:
+        flux_job_update(job_id, stage="upsampling", pct=3, label="🔁 Looped Director (Pass 1/2): Selecting checkpoint & LoRAs…")
+
+    ckpt_lookup = {c.replace("/", "\\").lower(): c for c in (checkpoints or [])}
+    ckpt_stem_lookup = {Path(c).stem.lower(): c for c in (checkpoints or [])}
+    lora_lookup = {l.replace("/", "\\").lower(): l for l in (loras or [])}
+    lora_stem_lookup = {Path(l).stem.lower(): l for l in (loras or [])}
+
+    cached_brief_map = {}
+    try:
+        import model_guide_tools
+        for ln in (loras or [])[:55]:
+            cg = model_guide_tools.get_cached_guide("loras", ln)
+            if cg and cg.get("director_brief"):
+                cached_brief_map[ln] = str(cg["director_brief"])[:110]
+    except Exception:
+        pass
+
+    ctx_snip = ""
+    if isinstance(chat_context, list) and chat_context:
+        turns = []
+        for t in chat_context[-4:]:
+            if isinstance(t, dict) and str(t.get("content") or "").strip():
+                turns.append(f"[{str(t.get('role') or 'user').upper()}]: {str(t['content']).strip()[:240]}")
+        ctx_snip = "\n".join(turns)
+
+    lora_lines = [
+        (f"{l}  # {cached_brief_map[l]}" if l in cached_brief_map else l)
+        for l in (loras or [])[:55]
+    ]
+    sys_msg = (
+        f"You are Pass 1 (Model & LoRA Scout) of a 2-pass ComfyUI Creative Director ({arch}).\n"
+        "Pick the single best checkpoint and 0 to 3 complementary LoRAs for the user's request. "
+        "Only select LoRAs that genuinely enhance style, character, pose, anatomy, or mood (return [] if none fit cleanly). "
+        "Pair LoRAs only with compatible base architectures (e.g. Illustrious LoRAs with Illustrious checkpoints).\n"
+        "Return ONLY one compact JSON object (no markdown fences):\n"
+        "{\"checkpoint\": \"<exact filename or empty>\", \"loras\": [\"<exact_lora_name>\"], \"intent\": \"<short 1-sentence reason>\"}"
+    )
+    parts = []
+    if str(research_brief or "").strip():
+        parts.append("RESEARCH BRIEF:\n" + str(research_brief).strip()[:1200])
+    if ctx_snip:
+        parts.append("RECENT CHAT:\n" + ctx_snip)
+    if user_ckpt:
+        parts.append(f"LOCKED CHECKPOINT (keep exact): {user_ckpt}")
+    elif checkpoints:
+        parts.append("AVAILABLE CHECKPOINTS:\n" + "\n".join(checkpoints[:35]))
+    if locked_loras:
+        parts.append("LOCKED LORAS (keep exact): " + ", ".join(locked_loras))
+    elif lora_lines:
+        parts.append("AVAILABLE LORAS:\n" + "\n".join(lora_lines))
+    parts.append(f"USER REQUEST:\n{str(prompt or '').strip()}\nReturn ONLY the JSON object.")
+    user_msg = "\n\n".join(parts)
+
+    picked_ckpt = user_ckpt or (checkpoints[0] if len(checkpoints or []) == 1 else "")
+    picked_loras = list(locked_loras)
+    intent = ""
+    for base in (llm_base, "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=3) as mr:
+                mid = ((json.load(mr).get("data") or [{}])[0]).get("id") or "local"
+            payload = json.dumps({
+                "model": mid,
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+                "temperature": 0.35,
+                "max_tokens": 300,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            req = urllib.request.Request(base.rstrip("/") + "/chat/completions", payload, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as cr:
+                ch = (json.load(cr).get("choices") or [{}])[0]
+                txt = ((ch.get("message") or {}).get("content") or "").strip()
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            txt_clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I).strip()
+            idx = txt_clean.find("{")
+            if idx < 0:
+                continue
+            obj, _ = json.JSONDecoder().raw_decode(txt_clean[idx:])
+            if not isinstance(obj, dict):
+                continue
+            if not user_ckpt and isinstance(obj.get("checkpoint"), str) and obj["checkpoint"].strip():
+                ck_raw = obj["checkpoint"].strip().replace("/", "\\")
+                ck_hit = ckpt_lookup.get(ck_raw.lower()) or ckpt_stem_lookup.get(Path(ck_raw).stem.lower())
+                if ck_hit:
+                    picked_ckpt = ck_hit
+            if not locked_loras and isinstance(obj.get("loras"), list):
+                out_l = []
+                for item in obj["loras"][:3]:
+                    ln, _, _ = _split_lora_spec_ex(str(item or "").strip(), default=1.0, lo=-10.0, hi=10.0)
+                    ln = ln.replace("/", "\\")
+                    lhit = lora_lookup.get(ln.lower()) or lora_stem_lookup.get(Path(ln).stem.lower())
+                    if lhit and lhit not in out_l:
+                        out_l.append(lhit)
+                picked_loras = out_l
+            intent = str(obj.get("intent") or "").strip()[:140]
+            break
+        except Exception:
+            continue
+    return {
+        "checkpoint": picked_ckpt,
+        "loras": picked_loras,
+        "intent": intent,
+        "ran_scout": True,
+        "secs": round(time.time() - t0, 2),
+    }
+
+
 def direct_remote_sdxl_prompt(
     prompt,
     checkpoints,
@@ -2344,6 +3026,8 @@ def direct_remote_sdxl_prompt(
     ref_rels=None,
     use_cross_chat=False,
     research_brief="",
+    looped_director=True,
+    job_id=None,
     llm_base="http://127.0.0.1:8080/v1",
 ):
     """Full-Toolset LLM Director for the remote RTX 5070 Ti ComfyUI peer.
@@ -2441,6 +3125,40 @@ def direct_remote_sdxl_prompt(
     locked_lora_entries = [(h, s) for h, s, a in user_lora_entries if not a]
     auto_lora_entries = [h for h, s, a in user_lora_entries if a]
 
+    loop_meta = {}
+    scout_ckpt = ""
+    scout_loras = []
+    loop_dossier = ""
+    guides_used = []
+    if looped_director:
+        scout = _scout_models_and_loras(
+            raw, "illustrious/sdxl", checkpoints, short_loras or loras,
+            user_ckpt=user_ckpt,
+            user_lora_entries=user_lora_entries or None,
+            chat_context=chat_context,
+            research_brief=research_brief,
+            llm_base=llm_base,
+            job_id=job_id,
+        )
+        scout_ckpt = scout.get("checkpoint") or ""
+        scout_loras = list(scout.get("loras") or []) if not user_lora_entries else []
+        eff_ckpt_for_guide = user_ckpt or scout_ckpt
+        eff_loras_for_guide = [h for h, _, _ in user_lora_entries] if user_lora_entries else scout_loras
+        loop_dossier, guides_used, _ = _load_looped_model_context(
+            eff_ckpt_for_guide, eff_loras_for_guide, llm_base=llm_base, job_id=job_id,
+        )
+        loop_meta = {
+            "looped": True,
+            "scouted_loras": scout_loras,
+            "guides_used": guides_used,
+            "scout_intent": scout.get("intent") or "",
+            "scout_secs": scout.get("secs") or 0.0,
+        }
+        if job_id:
+            flux_job_update(job_id, stage="upsampling", pct=8, label=f"🔁 Looped Director (Pass 2/2): Enriching prompt & wiring ComfyUI ({len(guides_used)} guide(s))…")
+        if (not user_ckpt) and scout_ckpt:
+            parts.append(f"PASS 1 CHOSEN CHECKPOINT (keep unless guide flags incompatibility): {scout_ckpt}" + (f" — {scout['intent']}" if scout.get("intent") else ""))
+
     if auto_lora_entries:
         ul_lines = ["USER-SELECTED LORAS (MUST use these exact LoRAs):"]
         for h, s in locked_lora_entries:
@@ -2453,6 +3171,12 @@ def direct_remote_sdxl_prompt(
         parts.append("\n".join(ul_lines))
     elif user_lora:
         parts.append(f"LOCKED LORA (keep user's; return empty loras array): {user_lora}")
+    elif looped_director and scout_loras:
+        parts.append(
+            "PASS 1 CHOSEN LORAS (return \"<exact_lora>:<weight>\" for each in JSON `loras`, choosing weights from the dossier below; "
+            "you may drop one ONLY if its guide flags incompatibility with the checkpoint or scene):\n"
+            + "\n".join(f"- {ln}" for ln in scout_loras)
+        )
     elif short_loras:
         parts.append("AVAILABLE LORAS (shortlist relevant to request):\n" + "\n".join(short_loras))
     if user_vae:
@@ -2463,27 +3187,34 @@ def direct_remote_sdxl_prompt(
     if upscalers and not user_upscaler:
         fast_ups = [u for u in upscalers if not any(slow in u.lower() for slow in ("dat", "swinir", "yandereneoxl", "8x"))]
         parts.append("AVAILABLE UPSCALERS:\n" + "\n".join((fast_ups or upscalers)[:12]))
-    # Run-once CivitAI & sidecar instruction guides (locked models auto-research once; shortlisted read from cache)
-    try:
-        import model_guide_tools
-        guide_lines = []
-        if user_ckpt:
-            cg = model_guide_tools.ensure_model_guide("checkpoints", user_ckpt, llm_base=llm_base)
-            if cg and cg.get("ok") and cg.get("director_brief"):
-                guide_lines.append(f"- [CKPT] `{user_ckpt}`: {cg['director_brief']}")
-        if user_lora_entries:
-            for lhit, _, _ in user_lora_entries:
-                lg = model_guide_tools.ensure_model_guide("loras", lhit, llm_base=llm_base)
-                if lg and lg.get("ok") and lg.get("director_brief"):
-                    guide_lines.append(f"- [LoRA] `{lhit}`: {lg['director_brief']}")
-        guide_lines.extend(model_guide_tools.get_cached_briefs("checkpoints", checkpoints[:30], max_items=6))
-        guide_lines.extend(model_guide_tools.get_cached_briefs("loras", short_loras, max_items=8))
-        if guide_lines:
-            # Deduplicate preserving order
-            dedup = list(dict.fromkeys(guide_lines))[:14]
-            parts.append("MODEL INSTRUCTION GUIDES (follow these verified CivitAI/metadata weights, trigger words, and best practices):\n" + "\n".join(dedup))
-    except Exception:
-        pass
+    if loop_dossier:
+        parts.append(
+            "LOOPED DIRECTOR — VERIFIED MODEL & LORA DOSSIER (Pass 2 instructions: weave exact trigger words naturally into `caption`, "
+            "add complementary visual details/styling/composition cues informed by these LoRA guides, add pitfall guards to `negative`, "
+            "and wire sampler/scheduler/CFG/CLIP skip/VAE/ADetailer to match this exact model stack!):\n"
+            + loop_dossier[:5200]
+        )
+    else:
+        # Non-looped fallback: Run-once CivitAI & sidecar instruction guides (locked models auto-research once; shortlisted read from cache)
+        try:
+            import model_guide_tools
+            guide_lines = []
+            if user_ckpt:
+                cg = model_guide_tools.ensure_model_guide("checkpoints", user_ckpt, llm_base=llm_base)
+                if cg and cg.get("ok") and cg.get("director_brief"):
+                    guide_lines.append(f"- [CKPT] `{user_ckpt}`: {cg['director_brief']}")
+            if user_lora_entries:
+                for lhit, _, _ in user_lora_entries:
+                    lg = model_guide_tools.ensure_model_guide("loras", lhit, llm_base=llm_base)
+                    if lg and lg.get("ok") and lg.get("director_brief"):
+                        guide_lines.append(f"- [LoRA] `{lhit}`: {lg['director_brief']}")
+            guide_lines.extend(model_guide_tools.get_cached_briefs("checkpoints", checkpoints[:30], max_items=6))
+            guide_lines.extend(model_guide_tools.get_cached_briefs("loras", short_loras, max_items=8))
+            if guide_lines:
+                dedup = list(dict.fromkeys(guide_lines))[:14]
+                parts.append("MODEL INSTRUCTION GUIDES (follow these verified CivitAI/metadata weights, trigger words, and best practices):\n" + "\n".join(dedup))
+        except Exception:
+            pass
     parts.append(f"USER REQUEST:\n{raw}\nReturn the JSON object.")
     user_msg = "\n\n".join(parts)
 
@@ -2622,10 +3353,12 @@ def direct_remote_sdxl_prompt(
                         tw["regions"] = clean_regs
             if obj.get("note"):
                 tw["note"] = str(obj["note"]).strip()[:90]
+            if loop_meta:
+                tw.update(loop_meta)
             return cap, neg, round(time.time() - t0, 2), mid, tw
         except Exception:
             continue
-    return raw, SDXL_DEFAULT_NEGATIVE, round(time.time() - t0, 2), None, {}
+    return raw, SDXL_DEFAULT_NEGATIVE, round(time.time() - t0, 2), None, dict(loop_meta)
 
 
 def direct_remote_dit_prompt(
@@ -2644,6 +3377,8 @@ def direct_remote_dit_prompt(
     ref_rels=None,
     use_cross_chat=False,
     research_brief="",
+    looped_director=True,
+    job_id=None,
     llm_base="http://127.0.0.1:8080/v1",
 ):
     """Dedicated LLM Director for non-SDXL remote 5070 Ti DiT architectures (`anima` and `krea2`).
@@ -2725,6 +3460,39 @@ def direct_remote_dit_prompt(
     locked_lora_entries = [(h, s) for h, s, a in user_lora_entries if not a]
     auto_lora_entries = [h for h, s, a in user_lora_entries if a]
 
+    loop_meta = {}
+    scout_model = ""
+    scout_loras = []
+    loop_dossier = ""
+    if looped_director:
+        scout = _scout_models_and_loras(
+            raw, arch, model_ids, compat_loras,
+            user_ckpt=user_model,
+            user_lora_entries=user_lora_entries or None,
+            chat_context=chat_context,
+            research_brief=research_brief,
+            llm_base=llm_base,
+            job_id=job_id,
+        )
+        scout_model = scout.get("checkpoint") or ""
+        scout_loras = list(scout.get("loras") or []) if not user_lora_entries else []
+        eff_model_g = user_model or scout_model
+        eff_loras_g = [h for h, _, _ in user_lora_entries] if user_lora_entries else scout_loras
+        loop_dossier, guides_used, _ = _load_looped_model_context(
+            eff_model_g, eff_loras_g, llm_base=llm_base, job_id=job_id,
+        )
+        loop_meta = {
+            "looped": True,
+            "scouted_loras": scout_loras,
+            "guides_used": guides_used,
+            "scout_intent": scout.get("intent") or "",
+            "scout_secs": scout.get("secs") or 0.0,
+        }
+        if job_id:
+            flux_job_update(job_id, stage="upsampling", pct=8, label=f"🔁 Looped Director (Pass 2/2): Enriching {arch} prompt ({len(guides_used)} guide(s))…")
+        if (not user_model) and scout_model:
+            parts.append(f"PASS 1 CHOSEN MODEL (keep exact): {scout_model}")
+
     if auto_lora_entries:
         ul_lines = ["USER-SELECTED COMPATIBLE LORAS:"]
         for h, s in locked_lora_entries:
@@ -2734,26 +3502,34 @@ def direct_remote_dit_prompt(
         parts.append("\n".join(ul_lines))
     elif locked_lora_entries:
         parts.append("LOCKED COMPATIBLE LORAS (return empty loras array): " + ", ".join(f"{h}:{s:.2f}" for h, s in locked_lora_entries))
+    elif looped_director and scout_loras:
+        parts.append("PASS 1 CHOSEN COMPATIBLE LORAS (return \"<exact_lora>:<weight>\" in JSON `loras`):\n" + "\n".join(f"- {ln}" for ln in scout_loras))
     elif compat_loras:
         parts.append("AVAILABLE COMPATIBLE LORAS:\n" + "\n".join(compat_loras[:35]))
     else:
         parts.append(f"AVAILABLE COMPATIBLE LORAS: none installed for {arch} (return empty loras array).")
 
-    try:
-        import model_guide_tools
-        guide_lines = []
-        if user_model:
-            cg = model_guide_tools.ensure_model_guide("checkpoints", user_model, llm_base=llm_base)
-            if cg and cg.get("ok") and cg.get("director_brief"):
-                guide_lines.append(f"- [MODEL] `{user_model}`: {cg['director_brief']}")
-        for lhit, _, _ in user_lora_entries:
-            lg = model_guide_tools.ensure_model_guide("loras", lhit, llm_base=llm_base)
-            if lg and lg.get("ok") and lg.get("director_brief"):
-                guide_lines.append(f"- [LoRA] `{lhit}`: {lg['director_brief']}")
-        if guide_lines:
-            parts.append("MODEL INSTRUCTION GUIDES:\n" + "\n".join(dict.fromkeys(guide_lines)))
-    except Exception:
-        pass
+    if loop_dossier:
+        parts.append(
+            "LOOPED DIRECTOR — VERIFIED MODEL & LORA DOSSIER (weave trigger words & complementary detail naturally into `caption`, "
+            "set LoRA weights and pipeline params accordingly):\n" + loop_dossier[:4500]
+        )
+    else:
+        try:
+            import model_guide_tools
+            guide_lines = []
+            if user_model:
+                cg = model_guide_tools.ensure_model_guide("checkpoints", user_model, llm_base=llm_base)
+                if cg and cg.get("ok") and cg.get("director_brief"):
+                    guide_lines.append(f"- [MODEL] `{user_model}`: {cg['director_brief']}")
+            for lhit, _, _ in user_lora_entries:
+                lg = model_guide_tools.ensure_model_guide("loras", lhit, llm_base=llm_base)
+                if lg and lg.get("ok") and lg.get("director_brief"):
+                    guide_lines.append(f"- [LoRA] `{lhit}`: {lg['director_brief']}")
+            if guide_lines:
+                parts.append("MODEL INSTRUCTION GUIDES:\n" + "\n".join(dict.fromkeys(guide_lines)))
+        except Exception:
+            pass
     parts.append(f"USER REQUEST:\n{raw}\nReturn the JSON object.")
     user_msg = "\n\n".join(parts)
 
@@ -2835,10 +3611,12 @@ def direct_remote_dit_prompt(
                 tw["scheduler"] = sch
             if obj.get("note"):
                 tw["note"] = str(obj["note"]).strip()[:90]
+            if loop_meta:
+                tw.update(loop_meta)
             return cap, neg, round(time.time() - t0, 2), mid, tw
         except Exception:
             continue
-    return raw, def_neg, round(time.time() - t0, 2), None, {}
+    return raw, def_neg, round(time.time() - t0, 2), None, dict(loop_meta)
 
 
 def flux_models(family=None):
@@ -2855,6 +3633,22 @@ def flux_models(family=None):
     loras = sorted(p.name for p in lora_dir.glob("*.safetensors")) if lora_dir.is_dir() else []
     up_dir = COMFY_DIR / "models" / "upscale_models"
     upscalers = sorted(p.name for p in up_dir.iterdir() if p.is_file() and p.suffix.lower() in (".pth", ".safetensors", ".pt")) if up_dir.is_dir() else []
+    det_dir = COMFY_DIR / "models" / "ultralytics"
+    detectors = []
+    if det_dir.is_dir():
+        for sub in ("bbox", "segm"):
+            sd = det_dir / sub
+            if sd.is_dir():
+                detectors.extend(sorted(f"{sub}/{p.name}" for p in sd.iterdir() if p.is_file() and p.suffix.lower() in (".pt", ".pth")))
+    sam_dir = COMFY_DIR / "models" / "sams"
+    sam_models = sorted(p.name for p in sam_dir.iterdir() if p.is_file() and p.suffix.lower() in (".pth", ".safetensors")) if sam_dir.is_dir() else []
+    impact_installed = (COMFY_DIR / "custom_nodes" / "ComfyUI-Impact-Pack").is_dir()
+    impact_extra = {
+        "detectors": detectors,
+        "sam_models": sam_models,
+        "has_facedetailer": bool(impact_installed and detectors),
+        "has_impact_upscale": bool(impact_installed),
+    }
     want_fam = (str(family or "").strip().lower() or None)
     available = []
     chosen = None
@@ -2871,7 +3665,7 @@ def flux_models(family=None):
             "ready": True, "variant": label, "family": fam, "unet": unet, "clip": clip, "vae": use_vae,
             "default_steps": def_steps, "default_cfg": def_cfg,
             "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
-            "available": available, "missing": [], "remote": rem,
+            "available": available, "missing": [], "remote": rem, **impact_extra,
         }
     missing = []
     if not any((dm / u).is_file() for _, u, _, _, _, f in FLUX_PRESETS if want_fam is None or f == want_fam):
@@ -2884,7 +3678,7 @@ def flux_models(family=None):
         "ready": False, "variant": "", "family": want_fam or "", "unet": None, "clip": None, "vae": zimg_vae if want_fam == "zimage" else (krea_vae if want_fam == "krea2" else flux_vae),
         "default_steps": 9 if want_fam == "zimage" else (8 if want_fam == "krea2" else (16 if want_fam != "flux2" else 4)), "default_cfg": 1.0,
         "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
-        "available": available, "missing": missing, "remote": rem,
+        "available": available, "missing": missing, "remote": rem, **impact_extra,
     }
 
 
@@ -2928,6 +3722,8 @@ def flux_generate(
     negative_prompt="",
     locked_layout=None,
     research_brief="",
+    looped_director=True,
+    vision_tag=True,
 ):
     """Run FLUX 3 Image Klein (default), Krea 2 Turbo (12B), FLUX.2 Klein, or Remote RTX 5070 Ti Illustrious/SDXL
     (with its 300+ LoRA catalog & 32 checkpoints, auto-falling back to local FLUX 3 if offline) via ComfyUI API.
@@ -3052,7 +3848,7 @@ def flux_generate(
                     user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(), user_vae=locked_vae,
                     user_upscaler=str(upscaler or "").strip(), user_post_pass=user_post_pass,
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
-                    research_brief=research_brief,
+                    research_brief=research_brief, looped_director=bool(looped_director), job_id=job_id,
                 )
                 director_tweaks = tw or {}
                 if (not user_locked_ckpt) and director_tweaks.get("checkpoint"):
@@ -3246,6 +4042,8 @@ def flux_generate(
             dn_parts.extend([gpu_lbl, ckpt_short])
             if resolved_loras:
                 dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else "") + " (" + ", ".join(f"{Path(x[0]).stem[:22]}:{x[1]:g}" for x in resolved_loras) + ")")
+            if director_tweaks.get("guides_used"):
+                dn_parts.append(f"🔁 Looped ({len(director_tweaks['guides_used'])} guide(s))")
             dn_parts.append(" ".join(tools_used))
             if director_tweaks.get("note"):
                 dn_parts.append(director_tweaks["note"])
@@ -3420,10 +4218,15 @@ def flux_generate(
                 "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
                 "director_note": director_note, "negative_prompt": neg_prompt,
+                "looped_director": {
+                    "enabled": bool(looped_director),
+                    "guides_used": list(director_tweaks.get("guides_used") or []),
+                    "scouted_loras": list(director_tweaks.get("scouted_loras") or []),
+                    "scout_intent": str(director_tweaks.get("scout_intent") or ""),
+                },
                 "secs": round(total_secs, 2), "grid_path": None, "consistency": None,
             }
-            if job_id:
-                flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+            _finalize_flux_output(out, meta, prompt, vision_tag=bool(vision_tag), job_id=job_id)
             return out, total_secs, meta
         else:
             fallback_prefix = "5070 Ti offline → local FLUX 3"
@@ -3494,7 +4297,7 @@ def flux_generate(
                     user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
                     user_model=chosen_model, user_lora=str(lora or "").strip(),
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
-                    research_brief=research_brief,
+                    research_brief=research_brief, looped_director=bool(looped_director), job_id=job_id,
                 )
                 director_tweaks = tw or {}
                 if (not user_locked_model) and director_tweaks.get("model"):
@@ -3588,6 +4391,8 @@ def flux_generate(
             dn_parts = ([route_note] if route_note else []) + [gpu_lbl, f"{dit_label} ({model_short})"]
             if resolved_loras:
                 dn_parts.append(f"+{len(resolved_loras)} LoRA" + ("s" if len(resolved_loras) > 1 else ""))
+            if director_tweaks.get("guides_used"):
+                dn_parts.append(f"🔁 Looped ({len(director_tweaks['guides_used'])} guide(s))")
             dn_parts.append(f"{sampler_name}/{scheduler_name} {st}st CFG={c:g}")
             if director_tweaks.get("note"):
                 dn_parts.append(director_tweaks["note"])
@@ -3673,10 +4478,15 @@ def flux_generate(
                 "loras": applied_loras, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
                 "director_note": director_note, "negative_prompt": neg_prompt,
+                "looped_director": {
+                    "enabled": bool(looped_director),
+                    "guides_used": list(director_tweaks.get("guides_used") or []),
+                    "scouted_loras": list(director_tweaks.get("scouted_loras") or []),
+                    "scout_intent": str(director_tweaks.get("scout_intent") or ""),
+                },
                 "secs": round(total_secs, 2), "grid_path": None, "consistency": None,
             }
-            if job_id:
-                flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+            _finalize_flux_output(out, meta, prompt, vision_tag=bool(vision_tag), job_id=job_id)
             return out, total_secs, meta
         else:
             fallback_prefix = f"5070 Ti {dit_label} unavailable → local FLUX 3"
@@ -3766,8 +4576,14 @@ def flux_generate(
             user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None or is_krea2 or is_zimage),
             fast=(fast_mode if is_flux3 else None), chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
             research_brief=research_brief,
+            avail_loras=list(info.get("loras") or []),
+            user_lora=str(lora or "").strip(),
+            looped_director=bool(looped_director),
+            job_id=job_id,
         )
         director_tweaks = tw or {}
+        if (not str(lora or "").strip()) and director_tweaks.get("loras"):
+            lora = ",".join(director_tweaks["loras"])
         if (not user_set_size) and director_tweaks.get("width") and director_tweaks.get("height"):
             w, h = int(director_tweaks["width"]), int(director_tweaks["height"])
         if is_flux3 and (not user_set_steps) and (steps is None) and (not fast_mode) and director_tweaks.get("steps"):
@@ -3806,6 +4622,8 @@ def flux_generate(
         dn_parts.append(f"{st} steps")
     if is_flux3 and abs(eff_alpha - 16.0) >= 0.25:
         dn_parts.append(f"α={eff_alpha:g}")
+    if director_tweaks.get("guides_used"):
+        dn_parts.append(f"🔁 Looped ({len(director_tweaks['guides_used'])} guide(s))")
     if director_tweaks.get("note"):
         dn_parts.append(director_tweaks["note"])
     if dn_parts:
@@ -4127,6 +4945,12 @@ def flux_generate(
         "upsample_model": upsample_model,
         "upsample_secs": upsample_secs,
         "director_note": director_note,
+        "looped_director": {
+            "enabled": bool(looped_director),
+            "guides_used": list(director_tweaks.get("guides_used") or []),
+            "scouted_loras": list(director_tweaks.get("scouted_loras") or []),
+            "scout_intent": str(director_tweaks.get("scout_intent") or ""),
+        },
         "secs": round(total_secs, 2),
         "grid_path": str(grid_out) if grid_out else None,
         "consistency": best_overall["rep"],
@@ -4146,8 +4970,7 @@ def flux_generate(
         meta["height"] = up_meta["height"]
         meta["upscaled"] = up_meta
         meta["secs"] = round(total_secs, 2)
-    if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    _finalize_flux_output(out, meta, prompt, vision_tag=bool(vision_tag), job_id=job_id)
     # Keep fast models (e.g. Z-Image Turbo) hot in RAM when commit headroom is healthy,
     # but if a heavy model (e.g. Krea 2 under a fixed 90 GB pagefile) leaves <5 GB Windows
     # commit free, stop idle ComfyUI directly (avoiding POST /free ROCm VRAM corruption)
@@ -4272,6 +5095,177 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     return out, secs, {"scale": sc, "model": up_model, "hires": bool(hires), "width": tw, "height": th, "secs": round(secs, 2)}
 
 
+def _local_impact_backbone(wf, prompt_txt, neg_txt):
+    """Wire a fast local Z13 backbone (Z-Image Turbo preferred, SDXL Base fallback) into `wf`.
+    Returns (family_tag, model_label, model_ref, clip_ref, vae_ref, pos_ref, neg_ref, steps, cfg, sampler, scheduler, cfg_min)."""
+    zimg = flux_models(family="zimage")
+    if zimg.get("ready"):
+        wf["1"] = {"class_type": "UNETLoader", "inputs": {"unet_name": zimg["unet"], "weight_dtype": "default"}}
+        wf["1s"] = {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 3.0}}
+        wf["2"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": zimg["clip"], "type": "lumina2", "device": "default"}}
+        wf["3v"] = {"class_type": "VAELoader", "inputs": {"vae_name": zimg["vae"]}}
+        wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_txt, "clip": ["2", 0]}}
+        wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
+        return ("zimage", "Z-Image Turbo", ["1s", 0], ["2", 0], ["3v", 0], ["4", 0], ["5", 0], 9, 1.0, "res_multistep", "simple", 1.0)
+    sdxl_path = COMFY_DIR / "models" / "checkpoints" / "sd_xl_base_1.0.safetensors"
+    if sdxl_path.is_file():
+        wf["1"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": sdxl_path.name}}
+        wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt_txt, "clip": ["1", 1]}}
+        wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": neg_txt, "clip": ["1", 1]}}
+        return ("sdxl_local", "SDXL Base 1.0", ["1", 0], ["1", 1], ["1", 2], ["4", 0], ["5", 0], 16, 5.5, "euler_ancestral", "normal", 4.0)
+    raise RuntimeError("No local Z13 backbone found for Impact Pack (install Z-Image Turbo or sd_xl_base_1.0.safetensors).")
+
+
+def local_adetailer(
+    image_path,
+    out_path,
+    mode="face+hands",
+    prompt="",
+    negative="",
+    denoise=None,
+    seed=None,
+    job_id=None,
+):
+    """Run ComfyUI-Impact-Pack ADetailer locally on the Z13 (8060S) using Z-Image Turbo + YOLO + SAM."""
+    global _LAST_FLUX_FAMILY
+    import random
+    from PIL import Image
+    import creative_tools
+    src = Path(image_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Source image not found: {image_path}")
+    info = flux_models(family="zimage")
+    if not info.get("has_facedetailer"):
+        raise RuntimeError("Local Z13 Impact Pack / YOLO detectors are not installed.")
+    creative_tools._ensure_comfy()
+    if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != "zimage":
+        creative_tools._restart_comfy()
+    _LAST_FLUX_FAMILY = "zimage"
+
+    im0 = Image.open(src)
+    w0, h0 = im0.size
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    stamp = int(time.time() * 1000)
+    in_name = _upload(src, f"lmr_zad_in_{stamp}{src.suffix or '.png'}")
+    p_txt = str(prompt or "").strip() or "clean detailed face, crisp eyes, natural hands with five fingers, sharp natural texture"
+    neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    wf = {"3": {"class_type": "LoadImage", "inputs": {"image": in_name}}}
+    _, m_lbl, m_ref, c_ref, v_ref, p_ref, n_ref, nsteps, cfg_v, smp, sch, cfg_min = _local_impact_backbone(wf, p_txt, neg_txt)
+    final_ref, applied = _attach_facedetailer(
+        wf, ["3", 0], m_ref, c_ref, v_ref, p_ref, n_ref,
+        mode=mode, detectors=info.get("detectors") or [], sam_models=info.get("sam_models") or [],
+        seed=sd, cfg=cfg_v, sampler_name=smp, scheduler_name=sch, denoise=denoise,
+        cfg_min=cfg_min, steps_override=nsteps,
+    )
+    if not applied:
+        raise RuntimeError(f"No matching local ADetailer detectors found for mode '{mode}'.")
+    wf["13"] = {"class_type": "SaveImage", "inputs": {"images": final_ref, "filename_prefix": f"lmrunner/zad_{stamp}"}}
+    if job_id:
+        flux_job_update(job_id, variant=f"Z13 · ADetailer ({'+'.join(applied)})", width=w0, height=h0,
+                        max_steps=nsteps * len(applied), stage="loading", pct=8,
+                        label=f"Running Z13 ADetailer ({'+'.join(applied)}) via {m_lbl}…")
+    imgs, secs = _run(wf, timeout=360, job_id=job_id, stage_prefix=f"Z13 ADetailer ({'+'.join(applied)})")
+    if not imgs:
+        raise RuntimeError("Local ADetailer workflow produced no output")
+    src_out = COMFY_DIR / "output" / imgs[0].get("subfolder", "") / imgs[0]["filename"]
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(src_out, out)
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, {
+        "mode": "+".join(applied),
+        "checkpoint": m_lbl,
+        "width": w0,
+        "height": h0,
+        "seed": sd,
+        "secs": round(secs, 2),
+        "variant": f"Z13 · ADetailer ({'+'.join(applied)})",
+    }
+
+
+def local_impact_upscale(
+    image_path,
+    out_path,
+    scale=2.0,
+    iterations=2,
+    prompt="",
+    negative="",
+    upscaler="",
+    denoise=0.28,
+    seed=None,
+    job_id=None,
+):
+    """Run Impact Pack IterativeImageUpscale locally on Z13 (8060S) with Z-Image Turbo + Real-ESRGAN."""
+    global _LAST_FLUX_FAMILY
+    import random
+    from PIL import Image
+    import creative_tools
+    src = Path(image_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Source image not found: {image_path}")
+    info = flux_models(family="zimage")
+    if not info.get("has_impact_upscale"):
+        raise RuntimeError("Local Z13 ComfyUI-Impact-Pack is not installed.")
+    creative_tools._ensure_comfy()
+    if _LAST_FLUX_FAMILY and _LAST_FLUX_FAMILY != "zimage":
+        creative_tools._restart_comfy()
+    _LAST_FLUX_FAMILY = "zimage"
+
+    im0 = Image.open(src)
+    w0, h0 = im0.size
+    fac = max(1.2, min(4.0, float(scale or 2.0)))
+    iters = max(3 if fac >= 3.0 else 2, min(4, int(iterations or 2)))
+    chosen_up = _pick_upscaler(anime=any(k in str(prompt or "").lower() for k in ("anime", "manga", "cel", "toon")), preferred=upscaler)
+    sd = int(seed) if (seed is not None and int(seed) >= 0) else random.randint(1, 2**48 - 1)
+    stamp = int(time.time() * 1000)
+    in_name = _upload(src, f"lmr_zimpup_{stamp}{src.suffix or '.png'}")
+    p_txt = str(prompt or "").strip() or "crisp high-resolution photograph, sharp fine detail, natural textures, clean edges"
+    neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    wf = {"3": {"class_type": "LoadImage", "inputs": {"image": in_name}}}
+    _, m_lbl, m_ref, _c_ref, v_ref, p_ref, n_ref, nsteps, cfg_v, smp, sch, _ = _local_impact_backbone(wf, p_txt, neg_txt)
+    wf["6"] = {"class_type": "DenoiseScheduleHookProvider", "inputs": {
+        "schedule_for_iteration": "simple", "target_denoise": max(0.14, float(denoise) - 0.10),
+    }}
+    pks_inp = {
+        "scale_method": "lanczos", "model": m_ref, "vae": v_ref,
+        "seed": sd, "steps": nsteps, "cfg": cfg_v,
+        "sampler_name": smp, "scheduler": sch,
+        "positive": p_ref, "negative": n_ref,
+        "denoise": float(denoise), "use_tiled_vae": True, "tile_size": 512,
+        "pk_hook_opt": ["6", 0],
+    }
+    if chosen_up:
+        wf["7"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": chosen_up}}
+        pks_inp["upscale_model_opt"] = ["7", 0]
+    wf["8"] = {"class_type": "PixelKSampleUpscalerProvider", "inputs": pks_inp}
+    wf["9"] = {"class_type": "IterativeImageUpscale", "inputs": {
+        "pixels": ["3", 0], "upscale_factor": fac, "steps": iters, "temp_prefix": "",
+        "upscaler": ["8", 0], "vae": v_ref, "step_mode": "geometric", "vae_compression": 8,
+    }}
+    wf["13"] = {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": f"lmrunner/zimpup_{stamp}"}}
+    if job_id:
+        flux_job_update(job_id, variant=f"Z13 · Impact {fac:g}× ({iters}-step)", width=int(w0 * fac), height=int(h0 * fac),
+                        max_steps=nsteps * iters, stage="upscaling", pct=6,
+                        label=f"Running Z13 Impact Iterative {fac:g}× via {m_lbl}…")
+    imgs, secs = _run(wf, timeout=420, job_id=job_id, stage_prefix=f"Z13 Impact {fac:g}×")
+    if not imgs:
+        raise RuntimeError("Local Impact Iterative Upscale produced no output")
+    src_out = COMFY_DIR / "output" / imgs[0].get("subfolder", "") / imgs[0]["filename"]
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(src_out, out)
+    with Image.open(out) as im_out:
+        ow, oh = im_out.size
+    if job_id:
+        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+    return out, secs, {
+        "scale": fac, "iterations": iters, "model": chosen_up or "latent",
+        "checkpoint": m_lbl, "width": ow, "height": oh, "secs": round(secs, 2),
+        "variant": f"Z13 · Impact {fac:g}×",
+    }
+
+
 def remote_adetailer(
     image_path,
     out_path,
@@ -4284,9 +5278,13 @@ def remote_adetailer(
     denoise=None,
     seed=None,
     job_id=None,
+    target="auto",
 ):
     """Run on-demand ADetailer (ComfyUI-Impact-Pack FaceDetailer + YOLO + SAM) on the remote RTX 5070 Ti peer
-    for ANY existing workspace image (works on FLUX 3, Krea 2, or Illustrious renders!). Returns (Path, secs, meta)."""
+    or local Z13 (8060S). Returns (Path, secs, meta)."""
+    tgt = str(target or "auto").strip().lower()
+    if tgt == "local":
+        return local_adetailer(image_path, out_path, mode=mode, prompt=prompt, negative=negative, denoise=denoise, seed=seed, job_id=job_id)
     import random
     from PIL import Image
     src = Path(image_path)
@@ -4294,6 +5292,8 @@ def remote_adetailer(
         raise FileNotFoundError(f"Source image not found: {image_path}")
     rem = remote_comfy_status(force=True, timeout=3.0)
     if not rem.get("online"):
+        if tgt == "auto" and flux_models().get("has_facedetailer"):
+            return local_adetailer(image_path, out_path, mode=mode, prompt=prompt, negative=negative, denoise=denoise, seed=seed, job_id=job_id)
         raise RuntimeError("Remote 5070 Ti ComfyUI is offline; ADetailer requires the 5070 Ti peer.")
     if not rem.get("has_facedetailer"):
         raise RuntimeError("FaceDetailer / Impact Pack is not available on the remote ComfyUI peer.")
@@ -4400,10 +5400,13 @@ def remote_impact_upscale(
     denoise=0.34,
     seed=None,
     job_id=None,
+    target="auto",
 ):
     """Progressive multi-step Impact Pack IterativeImageUpscale on the remote RTX 5070 Ti
-    (PixelKSampleUpscalerProvider + DenoiseScheduleHookProvider + fast RealESRGAN + tiled VAE).
-    Returns (Path, secs, meta)."""
+    or local Z13 (8060S). Returns (Path, secs, meta)."""
+    tgt = str(target or "auto").strip().lower()
+    if tgt == "local":
+        return local_impact_upscale(image_path, out_path, scale=scale, iterations=iterations, prompt=prompt, negative=negative, upscaler=upscaler, denoise=min(0.32, float(denoise or 0.28)), seed=seed, job_id=job_id)
     import random
     from PIL import Image
     src = Path(image_path)
@@ -4411,6 +5414,8 @@ def remote_impact_upscale(
         raise FileNotFoundError(f"Source image not found: {image_path}")
     rem = remote_comfy_status(force=True, timeout=3.0)
     if not rem.get("online"):
+        if tgt == "auto" and flux_models().get("has_impact_upscale"):
+            return local_impact_upscale(image_path, out_path, scale=scale, iterations=iterations, prompt=prompt, negative=negative, upscaler=upscaler, denoise=min(0.32, float(denoise or 0.28)), seed=seed, job_id=job_id)
         raise RuntimeError("Remote 5070 Ti ComfyUI is offline; Impact Iterative Upscale requires the 5070 Ti peer.")
     ckpts = rem.get("checkpoints") or []
     if not ckpts:
@@ -4419,8 +5424,8 @@ def remote_impact_upscale(
     base_url = rem["url"]
     im0 = Image.open(src)
     w0, h0 = im0.size
-    fac = max(1.2, min(2.5, float(scale or 2.0)))
-    iters = max(2, min(4, int(iterations or 2)))
+    fac = max(1.2, min(4.0, float(scale or 2.0)))
+    iters = max(3 if fac >= 3.0 else 2, min(4, int(iterations or 2)))
     chosen_ckpt = ""
     if str(checkpoint or "").strip():
         cq = str(checkpoint).strip().replace("/", "\\").lower()

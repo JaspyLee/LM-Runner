@@ -1250,6 +1250,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "items": comfy_tools.flux_history_list(limit=lim, rel=rel)})
             except Exception as e:
                 return self._send(500, {"ok": False, "items": [], "error": str(e)})
+        if parsed_req.path == "/flux/image-meta":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                proj = _resolve_proj_dir((qs.get("dir") or ["."])[0], self.headers)
+                raw_p = (qs.get("path") or qs.get("rel") or [""])[0].strip().lstrip("@")
+                if not raw_p or raw_p in (".", "./", "\\"):
+                    return self._send(400, {"ok": False, "error": "Provide an image path"})
+                if proj == WORKSPACE.resolve() and (raw_p.lower() == "flux" or raw_p.lower().startswith("flux/")):
+                    target = _ws_path(raw_p)
+                else:
+                    target = (proj / raw_p).resolve()
+                    if target != proj and proj not in target.parents:
+                        return self._send(403, {"ok": False, "error": "Path escapes workspace"})
+                if not target.is_file():
+                    return self._send(404, {"ok": False, "error": f"Image not found: {raw_p}"})
+                meta = comfy_tools.read_image_metadata(target)
+                rel = raw_p.replace("\\", "/")
+                hist = comfy_tools.flux_history_list(limit=1, rel=rel)
+                if hist:
+                    meta["history"] = hist[0]
+                meta["rel"] = rel
+                return self._send(200 if meta.get("ok") else 500, meta)
+            except ValueError:
+                return self._send(403, {"ok": False, "error": "Path escapes workspace"})
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/queue":
             try:
                 import comfy_tools
@@ -1689,6 +1716,8 @@ class Handler(BaseHTTPRequestHandler):
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
+                looped_director = True if req.get("looped_director") is None else bool(req.get("looped_director"))
+                vision_tag = True if req.get("vision_tag") is None else bool(req.get("vision_tag"))
                 fast = req.get("fast")
                 alpha = req.get("alpha")
                 alpha = float(alpha) if alpha not in (None, "", 0) else None
@@ -1733,6 +1762,7 @@ class Handler(BaseHTTPRequestHandler):
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
                     checkpoint=checkpoint, adetailer=adetailer, vae=vae, controlnet=controlnet,
                     negative_prompt=negative_prompt, locked_layout=locked_layout, research_brief=research_brief,
+                    looped_director=looped_director, vision_tag=vision_tag,
                 )
                 rel = _ws_rel(saved)
                 grid_rel = None
@@ -1754,6 +1784,8 @@ class Handler(BaseHTTPRequestHandler):
                         "user_prompt": prompt,
                         "director_prompt": meta.get("upsampled_prompt") or prompt,
                         "director_note": meta.get("director_note"),
+                        "vision_caption": meta.get("vision_caption"),
+                        "vision_model": meta.get("vision_model"),
                         "upsample_model": meta.get("upsample_model"),
                         "variant": meta.get("variant"),
                         "width": meta.get("width"),
@@ -1840,14 +1872,16 @@ class Handler(BaseHTTPRequestHandler):
                 vae = str(req.get("vae") or "").strip()
                 upscaler = str(req.get("upscaler") or "").strip()
                 denoise = float(req.get("denoise") or 0.34)
+                target = str(req.get("target") or "auto").strip().lower()
                 chat_id = str(req.get("chat_id") or "").strip()
                 job_id = str(req.get("job_id") or "").strip() or f"iu_{int(time.time()*1000)}"
-                comfy_tools.flux_job_init(job_id, variant=f"5070 Ti · Impact {scale:g}×", prompt=prompt, chat_id=chat_id)
+                lbl_mach = "Z13" if target == "local" else "5070 Ti"
+                comfy_tools.flux_job_init(job_id, variant=f"{lbl_mach} · Impact {scale:g}×", prompt=prompt, chat_id=chat_id)
                 stamp = int(time.time() * 1000)
                 out = _ws_path(f"flux/{src.stem}_imp{int(scale)}x_{stamp % 10000}.png")
                 saved, secs, meta = comfy_tools.remote_impact_upscale(
                     src, out, scale=scale, iterations=iterations, prompt=prompt,
-                    checkpoint=checkpoint, vae=vae, upscaler=upscaler, denoise=denoise, job_id=job_id,
+                    checkpoint=checkpoint, vae=vae, upscaler=upscaler, denoise=denoise, job_id=job_id, target=target,
                 )
                 rel = _ws_rel(saved)
                 res_payload = {
@@ -1883,14 +1917,16 @@ class Handler(BaseHTTPRequestHandler):
                 vae = str(req.get("vae") or "").strip()
                 denoise = req.get("denoise")
                 denoise = float(denoise) if denoise not in (None, "", 0) else None
+                target = str(req.get("target") or "auto").strip().lower()
                 chat_id = str(req.get("chat_id") or "").strip()
                 job_id = str(req.get("job_id") or "").strip() or f"ad_{int(time.time()*1000)}"
-                comfy_tools.flux_job_init(job_id, variant=f"5070 Ti · ADetailer ({mode})", prompt=prompt, chat_id=chat_id)
+                lbl_mach = "Z13" if target == "local" else "5070 Ti"
+                comfy_tools.flux_job_init(job_id, variant=f"{lbl_mach} · ADetailer ({mode})", prompt=prompt, chat_id=chat_id)
                 stamp = int(time.time() * 1000)
                 out = _ws_path(f"flux/{src.stem}_ad_{stamp % 10000}.png")
                 saved, secs, meta = comfy_tools.remote_adetailer(
                     src, out, mode=mode, prompt=prompt, negative=negative,
-                    checkpoint=checkpoint, lora=lora, vae=vae, denoise=denoise, job_id=job_id,
+                    checkpoint=checkpoint, lora=lora, vae=vae, denoise=denoise, job_id=job_id, target=target,
                 )
                 rel = _ws_rel(saved)
                 res_payload = {
@@ -1906,6 +1942,43 @@ class Handler(BaseHTTPRequestHandler):
                         comfy_tools.flux_job_update(job_id, stage="error", done=True, error=f"{type(e).__name__}: {e}")
                 except Exception:
                     pass
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/vision-caption":
+            try:
+                import comfy_tools
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 200000 else b"{}")
+                proj = _resolve_proj_dir(req.get("dir") or ".", self.headers)
+                raw_p = str(req.get("path") or req.get("rel") or "").strip().lstrip("@")
+                if not raw_p or raw_p in (".", "./", "\\"):
+                    return self._send(400, {"ok": False, "error": "Provide image path"})
+                if proj == WORKSPACE.resolve() and (raw_p.lower() == "flux" or raw_p.lower().startswith("flux/")):
+                    target = _ws_path(raw_p)
+                else:
+                    target = (proj / raw_p).resolve()
+                    if target != proj and proj not in target.parents:
+                        return self._send(403, {"ok": False, "error": "Path escapes workspace"})
+                if not target.is_file():
+                    return self._send(404, {"ok": False, "error": f"Image not found: {raw_p}"})
+                res = comfy_tools.vision_caption_and_tag_image(
+                    target,
+                    original_prompt=str(req.get("prompt") or ""),
+                    director_prompt=str(req.get("director_prompt") or ""),
+                    negative_prompt=str(req.get("negative_prompt") or ""),
+                )
+                md = comfy_tools.read_image_metadata(target)
+                rel = raw_p.replace("\\", "/")
+                hist = comfy_tools.flux_history_list(limit=1, rel=rel)
+                if hist:
+                    md["history"] = hist[0]
+                md["rel"] = rel
+                out_payload = dict(res)
+                out_payload["metadata"] = md
+                out_payload["rel"] = rel
+                return self._send(200 if res.get("ok") or res.get("skipped") else 500, out_payload)
+            except ValueError:
+                return self._send(403, {"ok": False, "error": "Path escapes workspace"})
+            except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/flux/upscale":
             try:

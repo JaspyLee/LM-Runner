@@ -1135,6 +1135,18 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docImgStage.zoomed { overflow: auto; -webkit-overflow-scrolling: touch; display: flex; align-items: flex-start; justify-content: flex-start; padding: 10px; }
 #docImgStage.zoomed #docImgFull { position: static; max-width: none; max-height: none; margin: auto; border-radius: 6px; box-shadow: 0 10px 34px rgba(0,0,0,.45); cursor: zoom-out; }
 #docImgInfo { padding: 5px 10px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; background: color-mix(in srgb, var(--panel) 45%, transparent); flex: none; min-width: 0; overflow: hidden; }
+#docImgInfoBtn.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+#docImgMetaDrawer { border-top: 1px solid var(--line); background: var(--panel); max-height: 220px; overflow-y: auto; padding: 9px 12px; font-size: 11.5px; display: flex; flex-direction: column; gap: 7px; flex: none; }
+#docImgMetaDrawer[hidden] { display: none; }
+#docImgMetaDrawer .dim-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#docImgMetaDrawer .dim-head b { font-size: 11.5px; flex: 1 1 auto; }
+#docImgMetaDrawer .dim-btn { padding: 3px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 11px; cursor: pointer; }
+#docImgMetaDrawer .dim-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+#docImgMetaDrawer .dim-btn:disabled { opacity: .5; cursor: default; }
+#docImgMetaDrawer .dim-box { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; white-space: pre-wrap; word-break: break-word; line-height: 1.42; color: var(--text); }
+#docImgMetaDrawer .dim-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 3px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#docImgMetaDrawer .dim-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+#docImgMetaDrawer .dim-pill { padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); font-size: 10.5px; color: var(--muted); }
 #docImgPath { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #docImgMeta { flex: none; white-space: nowrap; }
 #docImgStrip { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; flex: none; background: color-mix(in srgb, var(--panel) 55%, transparent); }
@@ -1456,11 +1468,13 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
             <button type="button" id="docImgEnhanceBtn" class="dimg-btn" aria-expanded="false" title="Upscale, refine, or run ADetailer based on available GPUs">⚡ Enhance <span class="dimg-caret">▾</span></button>
             <div id="docImgEnhanceDrop" class="dimg-drop" hidden></div>
           </div>
+          <button type="button" id="docImgInfoBtn" aria-expanded="false" title="View PNG metadata, Vision description, and re-scan with Vision LLM">🏷️ Info</button>
           <a id="docImgDl" download title="Download full-resolution image">⬇</a>
           <a id="docImgRaw" target="_blank" rel="noopener" title="Open full image in new tab">↗</a>
           <button type="button" id="docImgDel" title="Delete this image from disk">🗑</button>
         </div>
         <div id="docImgStage"><img id="docImgFull" alt="Workspace image"></div>
+        <div id="docImgMetaDrawer" hidden></div>
         <div id="docImgInfo"><span id="docImgPath">—</span><span id="docImgMeta">—</span></div>
         <div id="docImgStrip"></div>
       </div>
@@ -2609,16 +2623,42 @@ function paint(el, m, live) {
       };
       bar.append(meta, dl);
       if (g.rel && !g.psdRel && !g.charId && !g.outfitId) {
-        bar.append(mkCardMenu('✎ Use ▾', 'Edit this image in Imagine, /studio, or ask the vision model', () => [
+        bar.append(mkCardMenu('✎ Use ▾', 'Edit this image in Imagine, /studio, ask the vision model, or tag PNG metadata', () => [
           { label: (cfg.comfy && cfg.comfy.imagineMode) ? '🎨 Edit in Direct Imagine' : '✎ Edit Ref (/imagine)', sub: 'img2img', run: () => attachImgToComposer('imagine') },
           { label: '🎭 Mask Edit (/studio)', sub: 'SAM 2', run: () => attachImgToComposer('studio') },
           { label: '👁️ Ask Vision Model', sub: 'chat', run: () => attachImgToComposer('vision') },
+          { label: '🏷️ Vision Tag PNG', sub: 'metadata', run: async (trigBtn) => {
+            const origTxt = trigBtn.textContent; trigBtn.disabled = true; trigBtn.textContent = '⏳ Tagging…';
+            try {
+              const r = await fetch(BRIDGE + '/flux/vision-caption', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: g.rel, prompt: g.prompt || '', director_prompt: g.upsampledPrompt || g.prompt || '' }),
+              });
+              const d = await r.json();
+              if (d.ok && d.caption) {
+                g.visionCaption = d.caption; g.visionModel = d.model || null; g.visionSecs = d.secs || null;
+                save(); renderAll(true);
+              } else {
+                trigBtn.textContent = d.skipped ? '⚠ Text-only LLM' : '⚠ Err';
+                setTimeout(() => { trigBtn.textContent = origTxt; trigBtn.disabled = false; }, 2200);
+              }
+            } catch {
+              trigBtn.textContent = '⚠ Err';
+              setTimeout(() => { trigBtn.textContent = origTxt; trigBtn.disabled = false; }, 2200);
+            }
+          } },
         ]));
       }
       if (g.upsampledPrompt || g.prompt) {
         const cpBtn = document.createElement('button'); cpBtn.type = 'button'; cpBtn.textContent = '📋 Prompt'; cpBtn.title = 'Copy the exact Director prompt used for this image';
         cpBtn.onclick = () => flash(cpBtn, g.upsampledPrompt || g.prompt || '');
         bar.append(cpBtn);
+      }
+      if (g.visionCaption) {
+        const vcBtn = document.createElement('button'); vcBtn.type = 'button'; vcBtn.textContent = '👁️ Caption';
+        vcBtn.title = 'Vision PNG metadata description (click to copy):\n' + g.visionCaption;
+        vcBtn.onclick = () => flash(vcBtn, g.visionCaption);
+        bar.append(vcBtn);
       }
       if (g.psdRel) {
         const pSrc = BRIDGE + '/ws-download?path=' + encodeURIComponent(g.psdRel);
@@ -2714,69 +2754,85 @@ function paint(el, m, live) {
           variant: hires ? 'FLUX Refine 2×' : ('ESRGAN ' + scale + '×'), label: 'Starting upscale…', maxSteps: hires ? 4 : 1,
           makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, width: j.width, height: j.height, secs: j.secs, variant: hires ? 'FLUX Refine 2×' : ('ESRGAN ' + (j.scale || scale) + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo, { upscale: j.scale || scale, hires: !!hires }) : null }),
         });
-        const doImpactUp = (trigBtn, scale) => runPostOp(trigBtn, {
+        const doImpactUp = (trigBtn, scale, target = 'auto') => runPostOp(trigBtn, {
           idPrefix: 'iu', endpoint: '/flux/impact-upscale',
-          body: { rel: g.rel, scale, iterations: 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', vae: curVae },
-          variant: '5070 Ti · Impact ' + scale + '×', label: 'Starting Impact Iterative ' + scale + '× on 5070 Ti…', maxSteps: 24,
-          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'Impact Iterative ' + scale + '× (' + (j.model || 'ESRGAN').split(/[\\/]/).pop() + ')', width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('5070 Ti · Impact ' + scale + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo) : null }),
+          body: { rel: g.rel, scale, iterations: scale >= 3 ? 3 : 2, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', vae: curVae, target },
+          variant: (target === 'local' ? 'Z13' : '5070 Ti') + ' · Impact ' + scale + '×',
+          label: 'Starting Impact Iterative ' + scale + '× on ' + (target === 'local' ? 'Z13' : '5070 Ti') + '…',
+          maxSteps: scale >= 3 ? 27 : 24,
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'Impact Iterative ' + scale + '× (' + (j.model || 'ESRGAN').split(/[\\/]/).pop() + ')', width: j.width, height: j.height, secs: j.secs, variant: j.variant || ((target === 'local' ? 'Z13' : '5070 Ti') + ' · Impact ' + scale + '×'), upscaled: true, fluxOpts: fo ? Object.assign({}, fo) : null }),
         });
-        const doDetail = (trigBtn, mode, shortLbl) => runPostOp(trigBtn, {
+        const doDetail = (trigBtn, mode, shortLbl, target = 'auto') => runPostOp(trigBtn, {
           idPrefix: 'ad', endpoint: '/flux/detail',
-          body: { rel: g.rel, mode, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', lora: fo.lora || '', vae: curVae },
-          variant: '5070 Ti · ADetailer (' + (shortLbl || mode) + ')', label: 'Starting ADetailer (' + (shortLbl || mode) + ') on 5070 Ti…', maxSteps: (mode === 'face+hands' || mode === 'all') ? 36 : 18,
-          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'ADetailer (' + j.mode + ') · ' + (j.checkpoint ? j.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : '5070 Ti'), width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('ADetailer (' + (shortLbl || mode) + ')'), fluxOpts: fo ? Object.assign({}, fo) : null }),
+          body: { rel: g.rel, mode, prompt: g.upsampledPrompt || g.prompt || '', checkpoint: fo.checkpoint || '', lora: fo.lora || '', vae: curVae, target },
+          variant: (target === 'local' ? 'Z13' : '5070 Ti') + ' · ADetailer (' + (shortLbl || mode) + ')',
+          label: 'Starting ADetailer (' + (shortLbl || mode) + ') on ' + (target === 'local' ? 'Z13' : '5070 Ti') + '…',
+          maxSteps: (mode === 'face+hands' || mode === 'all') ? 24 : 14,
+          makeEntry: j => ({ rel: j.rel, prompt: g.prompt || '', upsampledPrompt: g.upsampledPrompt || null, directorNote: 'ADetailer (' + j.mode + ') · ' + (j.checkpoint ? j.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') : (target === 'local' ? 'Z13' : '5070 Ti')), width: j.width, height: j.height, secs: j.secs, variant: j.variant || ('ADetailer (' + (shortLbl || mode) + ')'), fluxOpts: fo ? Object.assign({}, fo) : null }),
         });
         bar.append(
           mkCardMenu('🔍 Upscale ▾', 'Machine-aware upscale & refine options', () => {
             const rem = _comfyAssets.remote || {};
             const remOnline = !!rem.online;
+            const locImpact = !!_comfyAssets.has_impact_upscale;
             const isRemCard = isRemoteFamily(fo.model_family) || /5070/i.test(g.variant || '') || (isRemoteFamily(comfyCfg().family) && remOnline);
             const remItems = [
               { header: 'RTX 5070 Ti (Impact Pack)' },
-              { label: '🚀 Impact Iterative 2×', sub: '5070 Ti · detail', run: b => doImpactUp(b, 2) },
-              { label: '🚀 Impact Iterative 4×', sub: '5070 Ti · 4K', run: b => doImpactUp(b, 4) },
+              { label: '🚀 Impact Iterative 2×', sub: '5070 Ti · detail', run: b => doImpactUp(b, 2, 'remote') },
+              { label: '🚀 Impact Iterative 4×', sub: '5070 Ti · 4K', run: b => doImpactUp(b, 4, 'remote') },
             ];
             const locItems = [
               { header: 'Local Z13 (8060S)' },
+              ...(locImpact ? [
+                { label: '🚀 Impact Iterative 2×', sub: 'Z13 · detail', run: b => doImpactUp(b, 2, 'local') },
+                { label: '🚀 Impact Iterative 4×', sub: 'Z13 · 4K', run: b => doImpactUp(b, 4, 'local') },
+              ] : []),
               { label: '🔍 2× Real-ESRGAN', sub: 'Z13 · fast', run: b => doUpscale(b, 2, false) },
               { label: '✨ 2× FLUX 3 Hires Refine', sub: 'Z13 · hires', run: b => doUpscale(b, 2, true) },
               { label: '🔍 4× Real-ESRGAN', sub: 'Z13 · 4K', run: b => doUpscale(b, 4, false) },
             ];
             if (remOnline) return isRemCard ? [...remItems, ...locItems] : [...locItems, ...remItems];
-            return [...locItems, { header: 'RTX 5070 Ti (Offline)' }, { label: '⚪ Impact Iterative 2× / 4×', sub: '5070 Ti offline · not on Z13', disabled: true }];
+            return locImpact ? locItems : [...locItems, { header: 'RTX 5070 Ti (Offline)' }, { label: '⚪ Impact Iterative 2× / 4×', sub: '5070 Ti offline', disabled: true }];
           }),
-          mkCardMenu('👤 Detail ▾', 'Run Impact ADetailer using any model in your 5070 Ti ultralytics folder', () => {
+          mkCardMenu('👤 Detail ▾', 'Run Impact ADetailer on 5070 Ti or local Z13', () => {
             const rem = _comfyAssets.remote || {};
-            const dets = rem.detectors || [];
-            if (!(rem.online && rem.has_facedetailer)) {
+            const remReady = !!(rem.online && rem.has_facedetailer && (rem.detectors || []).length);
+            const locReady = !!(_comfyAssets.has_facedetailer && (_comfyAssets.detectors || []).length);
+            if (!remReady && !locReady) {
               return [
-                { header: 'RTX 5070 Ti · Impact ADetailer' },
-                { label: '⚪ ADetailer unavailable', sub: rem.online ? 'no detectors installed' : '5070 Ti offline · not on Z13', disabled: true },
+                { header: 'Impact ADetailer' },
+                { label: '⚪ ADetailer unavailable', sub: 'No detectors ready on 5070 Ti or Z13', disabled: true },
               ];
             }
-            const items = [
-              { header: 'RTX 5070 Ti · Impact ADetailer' },
-              { label: '🙌 Face + Hands', sub: 'preset', run: b => doDetail(b, 'face+hands', 'face+hands') },
-              { label: '✨ All Installed', sub: dets.length ? (dets.length + ' models') : 'all', run: b => doDetail(b, 'all', 'all') },
-              { label: '🧩 Tile SEGS', sub: 'micro-detail', run: b => doDetail(b, 'tile', 'tile') },
-            ];
-            const bbox = dets.filter(d => !/^segm\//i.test(d) && !/-seg\b/i.test(d));
-            const segm = dets.filter(d => /^segm\//i.test(d) || /-seg\b/i.test(d));
-            if (bbox.length) {
-              items.push({ header: 'ultralytics/bbox (' + bbox.length + ')' });
-              for (const d of bbox) {
-                const nm = d.replace(/^bbox\//i, '');
-                items.push({ label: (/hand/i.test(nm) ? '✋ ' : (/face/i.test(nm) ? '👤 ' : '🎯 ')) + nm, sub: 'bbox', title: d, run: b => doDetail(b, d, nm.replace(/\.pt$/i, '')) });
+            const buildDetItems = (hdr, dets, target) => {
+              const items = [
+                { header: hdr },
+                { label: '🙌 Face + Hands', sub: target === 'local' ? 'Z13' : '5070 Ti', run: b => doDetail(b, 'face+hands', 'face+hands', target) },
+                { label: '✨ All Installed', sub: dets.length + ' models', run: b => doDetail(b, 'all', 'all', target) },
+                { label: '🧩 Tile SEGS', sub: 'micro-detail', run: b => doDetail(b, 'tile', 'tile', target) },
+              ];
+              const bbox = dets.filter(d => !/-seg\b/i.test(d));
+              const segm = dets.filter(d => /-seg\b/i.test(d));
+              if (bbox.length) {
+                items.push({ header: (target === 'local' ? 'Z13' : '5070 Ti') + ' · bbox (' + bbox.length + ')' });
+                for (const d of bbox) {
+                  const nm = d.replace(/^(?:bbox|segm)\//i, '');
+                  items.push({ label: (/hand/i.test(nm) ? '✋ ' : (/face/i.test(nm) ? '👤 ' : '🎯 ')) + nm, sub: 'bbox', title: d, run: b => doDetail(b, d, nm.replace(/\.pt$/i, ''), target) });
+                }
               }
-            }
-            if (segm.length) {
-              items.push({ header: 'ultralytics/segm (' + segm.length + ')' });
-              for (const d of segm) {
-                const nm = d.replace(/^segm\//i, '');
-                items.push({ label: '🧍 ' + nm, sub: 'segm', title: d, run: b => doDetail(b, d, nm.replace(/\.pt$/i, '')) });
+              if (segm.length) {
+                items.push({ header: (target === 'local' ? 'Z13' : '5070 Ti') + ' · segm (' + segm.length + ')' });
+                for (const d of segm) {
+                  const nm = d.replace(/^(?:bbox|segm)\//i, '');
+                  items.push({ label: '🧍 ' + nm, sub: 'segm', title: d, run: b => doDetail(b, d, nm.replace(/\.pt$/i, ''), target) });
+                }
               }
-            }
-            return items;
+              return items;
+            };
+            const isRemCard = isRemoteFamily(fo.model_family) || /5070/i.test(g.variant || '') || (isRemoteFamily(comfyCfg().family) && remReady);
+            const rItems = remReady ? buildDetItems('RTX 5070 Ti · Impact ADetailer', rem.detectors || [], 'remote') : [];
+            const lItems = locReady ? buildDetItems('Local Z13 · Impact ADetailer', _comfyAssets.detectors || [], 'local') : [];
+            return isRemCard ? [...rItems, ...lItems] : [...lItems, ...rItems];
           })
         );
       }
@@ -4662,6 +4718,8 @@ function comfyDefaults() {
     bestOf: 1,
     postPass: 'none',   // 'none' | '2x' | 'refine' | '4x'
     director: true,
+    loopedDirector: true, // Pass 1 picks checkpoint/LoRAs -> loads guides -> Pass 2 enriches prompt & wires ComfyUI
+    visionCaption: true,  // Scan generated PNG with active LLM vision layer & embed reorganized Description metadata
     checkpoint: '',     // optional remote 5070 Ti checkpoint override ('' = Director auto-picks)
     vae: 'auto',        // 'auto' (prefers sharpspectrumvaexl_v1) | 'baked' | '<vae>.safetensors'
     adetailer: 'auto',  // 'auto' | 'face+hands' | 'all' | 'tile' | 'none' | comma-separated exact model paths
@@ -4851,7 +4909,7 @@ function syncComfyBtn() {
   syncModeStrip();
   if (typeof syncDocImgHardwarePills === 'function') syncDocImgHardwarePills();
 }
-let _comfyAssets = { loras: [], upscalers: [], available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0, remote: null };
+let _comfyAssets = { loras: [], upscalers: [], detectors: [], has_facedetailer: false, has_impact_upscale: false, available: [], comfy_up: false, vram_free_gb: null, dedicated_gb: null, running: 0, remote: null };
 let _smModelsMeta = { ok: false, categories: {} };
 let _cmLoraFilter = '';
 let _cmTab = 'studio';        // 'studio' | 'browser'
@@ -4997,6 +5055,9 @@ async function loadComfyStudioInfo(forceRemote = false) {
       if (!st) return;
       _comfyAssets.loras = st.loras || [];
       _comfyAssets.upscalers = st.upscalers || [];
+      _comfyAssets.detectors = st.detectors || [];
+      _comfyAssets.has_facedetailer = !!st.has_facedetailer;
+      _comfyAssets.has_impact_upscale = !!st.has_impact_upscale;
       _comfyAssets.available = st.available || [];
       _comfyAssets.comfy_up = !!st.comfy_up;
       if (st.remote && !_comfyAssets.remote) _comfyAssets.remote = st.remote;
@@ -5143,10 +5204,11 @@ function renderComfyMenu() {
       id: x, name: x.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''),
       folder: x.includes('\\') ? x.split('\\')[0] : mbFam.label, src: '5070 Ti',
     }));
+    const adSrcDets = (rem.online && remDets.length) ? remDets : (_comfyAssets.detectors || []);
     const allAds = [
-      ...remDets.map(d => ({
+      ...adSrcDets.map(d => ({
         id: d, name: d.replace(/^(?:bbox|segm)\//i, '').replace(/\.pt$/i, ''),
-        folder: /^segm\//i.test(d) ? 'segm (mask)' : 'bbox + SAM',
+        folder: (/-seg\b/i.test(d) ? 'segm (mask)' : 'bbox + SAM') + ((rem.online && remDets.length) ? ' · 5070 Ti' : ' · Z13'),
         icon: /hand/i.test(d) ? '✋' : (/face/i.test(d) ? '👤' : (/person|seg/i.test(d) ? '🧍' : '🎯')),
       })),
       { id: 'tile', name: 'Tile SEGS', folder: 'micro-detail pass', icon: '🧩' },
@@ -5515,9 +5577,11 @@ function renderComfyMenu() {
           ? '<input type="text" id="cmLoraStr" class="is-auto" value="∞" readonly style="width:66px" title="Director decides LoRA weight (uncheck to enter a fixed value)">'
           : '<input type="number" id="cmLoraStr" min="-10" max="10" step="0.05" value="' + cmLoraNum + '" style="width:66px" title="LoRA strength (-10.0 to +10.0; negative inverts/suppresses the LoRA; supports ±7 sliders)">') +
         '</div></div>' +
-      '<div><div class="cm-lbl"><span id="cmUpLbl">' + upTargetLbl + ' Upscaler (' + upList.length + ')</span><span>LLM Director</span></div>' +
-        '<div style="display:flex;gap:4px"><select id="cmUp">' + upOpts + '</select>' +
-        '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle single-pass LLM Director & prompt/LoRA selection" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button></div></div>' +
+      '<div><div class="cm-lbl"><span id="cmUpLbl">' + upTargetLbl + ' Upscaler (' + upList.length + ')</span><span>Director &amp; Vision</span></div>' +
+        '<div style="display:flex;gap:4px;flex-wrap:wrap"><select id="cmUp" style="flex:1 1 110px">' + upOpts + '</select>' +
+        '<button type="button" class="cm-pill' + (c.director ? ' on' : '') + '" id="cmDir" title="Toggle LLM Director & prompt/LoRA selection" style="white-space:nowrap">' + (c.director ? '✨ Dir' : 'Raw') + '</button>' +
+        '<button type="button" class="cm-pill' + (c.director && c.loopedDirector !== false ? ' on' : '') + '" id="cmLoopDir" title="Looped Director: Pass 1 selects checkpoint & LoRAs, loads CivitAI guides, Pass 2 enriches prompt & wires ComfyUI"' + (c.director ? '' : ' disabled style="opacity:.45;white-space:nowrap"') + ' style="white-space:nowrap">🔁 Looped</button>' +
+        '<button type="button" class="cm-pill' + (c.visionCaption !== false ? ' on' : '') + '" id="cmVisTag" title="After generation, scan the image with the active LLM vision layer and write a reorganized image-model-friendly description into PNG metadata" style="white-space:nowrap">👁️ Vision Tag</button></div></div>' +
     '</div>' +
     queuedBarHtml +
     '<div class="cm-foot">' +
@@ -5624,6 +5688,8 @@ function renderComfyMenu() {
   };
   m.querySelector('#cmUp').onchange = (e) => { c.upscaler = e.target.value; saveCfg(); };
   m.querySelector('#cmDir').onclick = () => { c.director = !c.director; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  if (m.querySelector('#cmLoopDir')) m.querySelector('#cmLoopDir').onclick = () => { if (!c.director) return; c.loopedDirector = !(c.loopedDirector !== false); saveCfg(); renderComfyMenu(); };
+  if (m.querySelector('#cmVisTag')) m.querySelector('#cmVisTag').onclick = () => { c.visionCaption = !(c.visionCaption !== false); saveCfg(); renderComfyMenu(); };
   m.querySelector('#cmReset').onclick = () => { const ls = c.lastSeed; cfg.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); saveCfg(); syncComfyBtn(); renderComfyMenu(); };
   m.querySelector('#cmFreeVram').onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true; b.textContent = '⏳ Freeing…';
@@ -5709,7 +5775,7 @@ function openImageLightbox(g, m) {
 
 function parseImagineCommand(arg) {
   const cm = comfyCfg();
-  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = comfyLoraSpec(cm), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = ((cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : (cm.adetailer || 'auto')), controlnet = cm.controlnet || '', upsample = (cm.director === false ? false : null), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = comfyLoraSpec(cm), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = ((cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : (cm.adetailer || 'auto')), controlnet = cm.controlnet || '', upsample = (cm.director === false ? false : null), looped_director = (cm.loopedDirector !== false), vision_tag = (cm.visionCaption !== false), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
   if (cm.aspect && cm.aspect !== 'auto' && COMFY_ASPECT_DIMS[cm.aspect]) {
     [width, height] = COMFY_ASPECT_DIMS[cm.aspect]; user_set_size = true;
   }
@@ -5754,6 +5820,10 @@ function parseImagineCommand(arg) {
   const vaeM = /(?:^|\s)--vae=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (vaeM) { vae = (vaeM[1] || vaeM[2] || vaeM[3] || '').trim(); prompt = prompt.replace(vaeM[0], ' '); }
   if (/(?:^|\s)--(?:raw|no-upsample)\b/i.test(prompt)) { upsample = false; prompt = prompt.replace(/(?:^|\s)--(?:raw|no-upsample)\b/ig, ' '); }
   else if (/(?:^|\s)--upsample\b/i.test(prompt)) { upsample = true; prompt = prompt.replace(/(?:^|\s)--upsample\b/ig, ' '); }
+  if (/(?:^|\s)--no-?loop-?dir\b/i.test(prompt)) { looped_director = false; prompt = prompt.replace(/(?:^|\s)--no-?loop-?dir\b/ig, ' '); }
+  else if (/(?:^|\s)--loop-?dir\b/i.test(prompt)) { looped_director = true; prompt = prompt.replace(/(?:^|\s)--loop-?dir\b/ig, ' '); }
+  if (/(?:^|\s)--no-?vision\b/i.test(prompt)) { vision_tag = false; prompt = prompt.replace(/(?:^|\s)--no-?vision\b/ig, ' '); }
+  else if (/(?:^|\s)--vision\b/i.test(prompt)) { vision_tag = true; prompt = prompt.replace(/(?:^|\s)--vision\b/ig, ' '); }
   const stM = /(?:^|\s)--steps=(\d+)\b/i.exec(prompt); if (stM) { steps = +stM[1]; fast = null; user_set_steps = true; prompt = prompt.replace(stM[0], ' '); }
   const alM = /(?:^|\s)--alpha=(\d+(?:\.\d+)?)\b/i.exec(prompt); if (alM) { alpha = +alM[1]; prompt = prompt.replace(alM[0], ' '); }
   const sdM = /(?:^|\s)--seed=(\d+)\b/i.exec(prompt); if (sdM) { seed = +sdM[1]; prompt = prompt.replace(sdM[0], ' '); }
@@ -5767,7 +5837,7 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--face\b/i.test(prompt)) { adetailer = 'face'; prompt = prompt.replace(/(?:^|\s)--face\b/ig, ' '); }
   if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
-  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, vae, adetailer, controlnet, upsample, fast, alpha, user_set_size, user_set_steps };
+  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, vae, adetailer, controlnet, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps };
 }
 const _localFluxJobs = new Set();
 const _insertedRemoteFluxJobs = new Set();
@@ -6152,7 +6222,7 @@ function rerollImage(g, m, mode = 'full') {
 }
 
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null, attachToMsg = null, targetChatOverride = null, researchBrief = '' } = {}) {
-  const { prompt, negative_prompt = '', width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', controlnet = '', upsample = null, fast = null, alpha = null, user_set_size = false, user_set_steps = false, locked_layout = null } = opts;
+  const { prompt, negative_prompt = '', width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', controlnet = '', upsample = null, looped_director = (comfyCfg().loopedDirector !== false), vision_tag = (comfyCfg().visionCaption !== false), fast = null, alpha = null, user_set_size = false, user_set_steps = false, locked_layout = null } = opts;
   const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'zimage' || isRemoteFamily(model_family) ? 1 : 10));
   const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
   const chatContext = buildFluxChatContext();
@@ -6204,7 +6274,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, negative_prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, research_brief: researchBrief || '', chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, controlnet, locked_layout, upsample, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
+      body: JSON.stringify({ prompt, negative_prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, research_brief: researchBrief || '', chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, controlnet, locked_layout, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -6214,6 +6284,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     let dirLines = [];
     if (j.director_note) dirLines.push(`*🤖 Director:* \`${j.director_note}\``);
     if (j.upsampled_prompt) dirLines.push(`*✨ Director prompt via \`${j.upsample_model || 'LLM'}\` (${j.upsample_secs || 0}s):* ${j.upsampled_prompt}`);
+    if (j.vision_caption) dirLines.push(`*👁️ Vision PNG metadata (\`${j.vision_model || 'LLM'}\`, ${j.vision_secs || 0}s):* ${j.vision_caption}`);
     if (j.consistency && j.consistency.winner) {
       const w = j.consistency.winner;
       const ocrFound = (w.detected_text || []).slice(0, 6).join(', ') || 'none';
@@ -6238,7 +6309,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       rescale_cfg: j.rescale_cfg ?? 0,
       freeu: !!j.freeu,
     };
-    const imgEntry = { rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, negativePrompt: j.negative_prompt || negative_prompt || '', directorNote: j.director_note || null, alpha: j.alpha ?? null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, layout: layoutSnap, fluxOpts: savedOpts };
+    const imgEntry = { rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled, prompt, upsampledPrompt: j.upsampled_prompt || null, negativePrompt: j.negative_prompt || negative_prompt || '', directorNote: j.director_note || null, visionCaption: j.vision_caption || null, visionModel: j.vision_model || null, visionSecs: j.vision_secs || null, loopedDirector: j.looped_director || null, alpha: j.alpha ?? null, width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant, layout: layoutSnap, fluxOpts: savedOpts };
     if (attachToMsg) {
       am.modelName = (am.modelName ? (am.modelName + ' → ') : '') + renderTag;
       if (am.beats && am.beats.length) {
@@ -10444,24 +10515,39 @@ function renderDocImgEnhanceDrop(drop) {
         label: '🚀 Impact Iterative 2×',
         sub: '5070 Ti · detail',
         disabled: _docImgEnhanceBusy,
-        run: () => runDocImgUpscale({ impact: true, scale: 2 }),
+        run: () => runDocImgUpscale({ impact: true, scale: 2, target: 'remote' }),
       }));
       drop.append(_mkDropBtn({
         label: '🚀 Impact Iterative 4×',
         sub: '5070 Ti · 4K',
         disabled: _docImgEnhanceBusy,
-        run: () => runDocImgUpscale({ impact: true, scale: 4 }),
+        run: () => runDocImgUpscale({ impact: true, scale: 4, target: 'remote' }),
       }));
     } else {
       drop.append(_mkDropBtn({
-        label: '⚪ Impact Iterative & ADetailer',
-        sub: '5070 Ti offline · not on Z13',
+        label: '⚪ RTX 5070 Ti offline',
+        sub: 'use Local Z13 options',
         disabled: true,
       }));
     }
   };
   const addLocSection = () => {
+    const locImpact = !!_comfyAssets.has_impact_upscale;
     drop.append(_mkDropHdr('Local Z13 (8060S)', hw.localUp ? 'Active' : 'Standby', 'local'));
+    if (locImpact) {
+      drop.append(_mkDropBtn({
+        label: '🚀 Impact Iterative 2×',
+        sub: 'Z13 · detail',
+        disabled: _docImgEnhanceBusy,
+        run: () => runDocImgUpscale({ impact: true, scale: 2, target: 'local' }),
+      }));
+      drop.append(_mkDropBtn({
+        label: '🚀 Impact Iterative 4×',
+        sub: 'Z13 · 4K',
+        disabled: _docImgEnhanceBusy,
+        run: () => runDocImgUpscale({ impact: true, scale: 4, target: 'local' }),
+      }));
+    }
     drop.append(_mkDropBtn({
       label: '🔍 2× Real-ESRGAN',
       sub: 'Z13 · fast',
@@ -10483,50 +10569,51 @@ function renderDocImgEnhanceDrop(drop) {
   };
   if (hw.usingRemote) { addRemSection(); drop.append(_mkDropSep()); addLocSection(); }
   else { addLocSection(); drop.append(_mkDropSep()); addRemSection(); }
-  if (hw.remOnline) {
-    drop.append(_mkDropSep());
-    drop.append(_mkDropHdr('ADetailer', hw.remHasDetailer ? `${hw.remDets.length || 'ready'} models` : 'No detectors', hw.remHasDetailer ? 'ok' : 'off'));
-  }
-  if (hw.remHasDetailer) {
+  const useRemAd = hw.usingRemote && hw.remHasDetailer;
+  const locHasAd = !!(_comfyAssets.has_facedetailer && (_comfyAssets.detectors || []).length);
+  const adTarget = useRemAd ? 'remote' : (locHasAd ? 'local' : (hw.remHasDetailer ? 'remote' : ''));
+  const adDets = adTarget === 'remote' ? hw.remDets : (adTarget === 'local' ? (_comfyAssets.detectors || []) : []);
+  const adLbl = adTarget === 'remote' ? '5070 Ti' : (adTarget === 'local' ? 'Z13' : 'Unavailable');
+  drop.append(_mkDropSep());
+  drop.append(_mkDropHdr('ADetailer (' + adLbl + ')', adTarget ? `${adDets.length || 'ready'} models` : 'No detectors', adTarget ? 'ok' : 'off'));
+  if (adTarget) {
     drop.append(_mkDropBtn({
       label: '🙌 Face + Hands',
-      sub: 'preset',
+      sub: adLbl,
       disabled: _docImgEnhanceBusy,
-      run: () => runDocImgDetail('face+hands', 'Face + Hands'),
+      run: () => runDocImgDetail('face+hands', 'Face + Hands', adTarget),
     }));
     drop.append(_mkDropBtn({
       label: '✨ All Installed',
-      sub: hw.remDets.length ? `${hw.remDets.length} models` : 'all',
+      sub: `${adDets.length} models`,
       disabled: _docImgEnhanceBusy,
-      run: () => runDocImgDetail('all', 'All'),
+      run: () => runDocImgDetail('all', 'All', adTarget),
     }));
     drop.append(_mkDropBtn({
       label: '🧩 Tile SEGS',
       sub: 'micro-detail',
       disabled: _docImgEnhanceBusy,
-      run: () => runDocImgDetail('tile', 'Tile'),
+      run: () => runDocImgDetail('tile', 'Tile', adTarget),
     }));
-    const bboxes = hw.remDets.filter(d => /^bbox\//i.test(d));
-    const segms = hw.remDets.filter(d => /^segm\//i.test(d));
-    const others = hw.remDets.filter(d => !/^(bbox|segm)\//i.test(d));
+    const bboxes = adDets.filter(d => !/-seg\b/i.test(d));
+    const segms = adDets.filter(d => /-seg\b/i.test(d));
     const addDetGroup = (hdr, arr) => {
       if (!arr.length) return;
       drop.append(_mkDropHdr(hdr));
       for (const det of arr) {
         const clean = det.replace(/^(bbox|segm)\//i, '').replace(/\.pt$/i, '');
         drop.append(_mkDropBtn({
-          label: '🎯 ' + clean,
-          sub: /^segm\//i.test(det) ? 'segm' : 'bbox',
+          label: (/hand/i.test(clean) ? '✋ ' : (/face/i.test(clean) ? '👤 ' : (/seg/i.test(det) ? '🧍 ' : '🎯 '))) + clean,
+          sub: /-seg\b/i.test(det) ? 'segm' : 'bbox',
           title: det,
           disabled: _docImgEnhanceBusy,
-          run: () => runDocImgDetail(det, clean),
+          run: () => runDocImgDetail(det, clean, adTarget),
         }));
       }
     };
-    addDetGroup('ultralytics / bbox', bboxes);
-    addDetGroup('ultralytics / segm', segms);
-    addDetGroup('Other Detectors', others);
-  } else if (hw.remOnline) {
+    addDetGroup(adLbl + ' / bbox', bboxes);
+    addDetGroup(adLbl + ' / segm', segms);
+  } else {
     drop.append(_mkDropBtn({
       label: '⚪ ADetailer unavailable',
       sub: 'no detectors installed',
@@ -10721,7 +10808,7 @@ function insertCurrentDocImageMd() {
   $('docStatus').textContent = 'Inserted ' + it.name + ' into editor';
   ed.focus();
 }
-async function runDocImgDetail(mode, label = '') {
+async function runDocImgDetail(mode, label = '', target = 'auto') {
   const list = docImgFiltered(), it = list[docImgIdx];
   if (!it || !it.ws_rel || _docImgEnhanceBusy) return;
   const btn = $('docImgEnhanceBtn');
@@ -10729,11 +10816,12 @@ async function runDocImgDetail(mode, label = '') {
   if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Detail…'; }
   const cm = comfyCfg();
   const detMode = mode || ((cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : 'face+hands');
-  $('docStatus').textContent = `Running 5070 Ti ADetailer (${label || detMode}) on ${it.name}…`;
+  const machLbl = target === 'local' ? 'Z13' : '5070 Ti';
+  $('docStatus').textContent = `Running ${machLbl} ADetailer (${label || detMode}) on ${it.name}…`;
   try {
     const r = await fetch(BRIDGE + '/flux/detail', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rel: it.ws_rel, mode: detMode, vae: cm.vae || 'auto' }),
+      body: JSON.stringify({ rel: it.ws_rel, mode: detMode, vae: cm.vae || 'auto', target }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -10747,7 +10835,7 @@ async function runDocImgDetail(mode, label = '') {
     if (btn) { btn.disabled = false; btn.innerHTML = '⚡ Enhance <span class="dimg-caret">▾</span>'; }
   }
 }
-async function runDocImgUpscale({ scale = 2, hires = false, impact = false } = {}) {
+async function runDocImgUpscale({ scale = 2, hires = false, impact = false, target = 'auto' } = {}) {
   const list = docImgFiltered(), it = list[docImgIdx];
   if (!it || !it.ws_rel || _docImgEnhanceBusy) return;
   const btn = $('docImgEnhanceBtn');
@@ -10756,10 +10844,11 @@ async function runDocImgUpscale({ scale = 2, hires = false, impact = false } = {
   const cm = comfyCfg();
   const endpoint = impact ? '/flux/impact-upscale' : '/flux/upscale';
   const body = impact
-    ? { rel: it.ws_rel, scale, iterations: 2, vae: cm.vae || 'auto' }
+    ? { rel: it.ws_rel, scale, iterations: scale >= 3 ? 3 : 2, vae: cm.vae || 'auto', target }
     : { rel: it.ws_rel, scale, hires: !!hires };
+  const machLbl = target === 'local' ? 'Z13' : '5070 Ti';
   $('docStatus').textContent = impact
-    ? `Running 5070 Ti Impact Iterative ${scale}× on ${it.name}…`
+    ? `Running ${machLbl} Impact Iterative ${scale}× on ${it.name}…`
     : ((hires ? 'Running Local FLUX Hires 2× on ' : `Upscaling ${scale}× locally: `) + it.name + '…');
   try {
     const r = await fetch(BRIDGE + endpoint, {
@@ -10932,9 +11021,11 @@ function renderDocImgViewer() {
   $('docImgRaw').href = fullUrl;
   const canEnhance = !!it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || '');
   if ($('docImgEnhanceWrap')) $('docImgEnhanceWrap').hidden = !canEnhance;
+  if ($('docImgInfoBtn')) $('docImgInfoBtn').disabled = !canEnhance;
   if ($('docImgCreateBtn')) $('docImgCreateBtn').disabled = false;
   if ($('docImgDel')) $('docImgDel').disabled = false;
   syncDocImgHardwarePills();
+  if ($('docImgMetaDrawer') && !$('docImgMetaDrawer').hidden) loadDocImgMetaDrawer(it);
   // Render compact bottom filmstrip
   strip.textContent = '';
   strip.hidden = list.length <= 1;
@@ -11295,6 +11386,107 @@ $('docImgZoomIn').onclick = () => { docImgZoom = Math.min(4, (docImgZoom <= 0 ? 
 $('docImgZoomOut').onclick = () => { const z = (docImgZoom <= 0 ? 1 : docImgZoom) / 1.25; docImgZoom = z < 0.35 ? 0 : z; applyDocImgZoom(); };
 $('docImgZoomFit').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
 $('docImgFull').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
+let _docImgMetaReqSeq = 0;
+async function loadDocImgMetaDrawer(it) {
+  const drawer = $('docImgMetaDrawer');
+  if (!drawer || !it || !it.ws_rel) return;
+  const seq = ++_docImgMetaReqSeq;
+  drawer.innerHTML = '<div style="color:var(--muted)">Loading PNG metadata…</div>';
+  try {
+    const r = await fetch(BRIDGE + '/flux/image-meta?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(it.ws_rel), { cache: 'no-store' });
+    const d = await r.json();
+    if (seq !== _docImgMetaReqSeq || drawer.hidden) return;
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    renderDocImgMetaDrawer(it, d);
+  } catch (e) {
+    if (seq !== _docImgMetaReqSeq || drawer.hidden) return;
+    drawer.innerHTML = '<div style="color:#f77">Metadata read failed: ' + esc(e.message || e) + '</div>';
+  }
+}
+function renderDocImgMetaDrawer(it, d) {
+  const drawer = $('docImgMetaDrawer'); if (!drawer) return;
+  const lm = d.lmrunner_meta || {};
+  const cs = d.comfy_summary || {};
+  const hist = d.history || {};
+  const visCap = d.vision_caption || d.description || '';
+  const origP = lm.original_prompt || hist.user_prompt || '';
+  const dirP = lm.director_prompt || hist.director_prompt || (cs.positive_prompts && cs.positive_prompts[0]) || '';
+  const ckpt = lm.model_info || (cs.checkpoints && cs.checkpoints[0]) || '';
+  const loras = (lm.loras && lm.loras.length) ? lm.loras : (cs.loras || []);
+  const pills = [
+    lm.variant || hist.variant || '',
+    ckpt ? ('Model: ' + ckpt.split(/[\\/]/).pop()) : '',
+    cs.seed != null ? ('Seed: ' + cs.seed) : (lm.seed != null ? ('Seed: ' + lm.seed) : ''),
+    cs.steps != null ? (cs.steps + ' steps') : '',
+    cs.cfg != null ? ('CFG ' + cs.cfg) : '',
+    cs.sampler_name ? (cs.sampler_name + (cs.scheduler ? '/' + cs.scheduler : '')) : '',
+    d.has_comfy_prompt ? '✓ Comfy prompt' : '',
+    d.has_comfy_workflow ? '✓ Comfy workflow' : '',
+    (d.raw_keys && d.raw_keys.length) ? ('Chunks: ' + d.raw_keys.join(', ')) : '',
+  ].filter(Boolean);
+  drawer.innerHTML =
+    '<div class="dim-head">' +
+      '<b>🏷️ Image Metadata — ' + esc(it.name || '') + '</b>' +
+      '<button type="button" class="dim-btn" id="docImgRescanVis" title="Scan image with active LLM vision layer and atomically rewrite/reorganize PNG Description metadata">👁️ ' + (visCap ? 'Re-scan Vision' : 'Scan with Vision') + '</button>' +
+      '<button type="button" class="dim-btn" id="docImgMetaClose" title="Close metadata drawer">✕</button>' +
+    '</div>' +
+    '<div><div class="dim-lbl"><span>👁️ Vision Description (PNG Description)</span>' +
+      (visCap ? '<span><button type="button" class="dim-btn" id="docImgCopyVis">📋 Copy</button> <button type="button" class="dim-btn" id="docImgUseVis">✨ Use as Prompt</button></span>' : '') +
+    '</div>' +
+    (visCap
+      ? '<div class="dim-box">' + esc(visCap) + '</div>'
+      : '<div class="dim-box" style="color:var(--muted)">No vision caption stored in this PNG yet. Click <b>Scan with Vision</b> to inspect and tag it.</div>') +
+    '</div>' +
+    (pills.length ? '<div class="dim-grid">' + pills.map(p => '<span class="dim-pill">' + esc(p) + '</span>').join('') + '</div>' : '') +
+    (loras.length ? '<div style="font-size:11px;color:var(--muted)"><b>LoRAs:</b> ' + esc(loras.join(', ')) + '</div>' : '') +
+    (dirP ? '<div><div class="dim-lbl"><span>Director / Workflow Prompt</span><button type="button" class="dim-btn" id="docImgCopyDir">📋 Copy</button></div><div class="dim-box">' + esc(dirP) + '</div></div>' : '') +
+    (origP && origP !== dirP ? '<div><div class="dim-lbl"><span>Original User Prompt</span></div><div class="dim-box" style="color:var(--muted)">' + esc(origP) + '</div></div>' : '');
+  const closeB = drawer.querySelector('#docImgMetaClose');
+  if (closeB) closeB.onclick = () => { drawer.hidden = true; if ($('docImgInfoBtn')) { $('docImgInfoBtn').classList.remove('on'); $('docImgInfoBtn').setAttribute('aria-expanded', 'false'); } };
+  const copyV = drawer.querySelector('#docImgCopyVis');
+  if (copyV) copyV.onclick = () => flash(copyV, visCap);
+  const useV = drawer.querySelector('#docImgUseVis');
+  if (useV) useV.onclick = () => {
+    const inp = $('input');
+    inp.value = ((cfg.comfy && cfg.comfy.imagineMode) ? '' : '/imagine ') + visCap;
+    grow(); if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); } inp.focus();
+  };
+  const copyD = drawer.querySelector('#docImgCopyDir');
+  if (copyD) copyD.onclick = () => flash(copyD, dirP);
+  const rescanB = drawer.querySelector('#docImgRescanVis');
+  if (rescanB) rescanB.onclick = async () => {
+    rescanB.disabled = true; rescanB.textContent = '⏳ Scanning…';
+    try {
+      const r = await fetch(BRIDGE + '/flux/vision-caption', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dir: activeProjectDir(), path: it.ws_rel, prompt: origP, director_prompt: dirP }),
+      });
+      const res = await r.json();
+      if (!r.ok) throw new Error(res.error || ('HTTP ' + r.status));
+      if (res.skipped) {
+        $('docStatus').textContent = 'Vision scan skipped: ' + (res.reason || 'text-only LLM');
+        rescanB.disabled = false; rescanB.textContent = '⚠ ' + (res.reason || 'Skipped').slice(0, 22);
+        return;
+      }
+      $('docStatus').textContent = `Vision PNG tagged (${res.model || 'LLM'}, ${res.secs || 0}s)` + (res.written_to_png ? ' · PNG updated' : '');
+      if (res.metadata) renderDocImgMetaDrawer(it, res.metadata);
+      else loadDocImgMetaDrawer(it);
+    } catch (e) {
+      $('docStatus').textContent = 'Vision scan failed: ' + (e.message || e);
+      rescanB.disabled = false; rescanB.textContent = '⚠ Err';
+    }
+  };
+}
+if ($('docImgInfoBtn')) $('docImgInfoBtn').onclick = () => {
+  const drawer = $('docImgMetaDrawer'), btn = $('docImgInfoBtn');
+  const list = docImgFiltered(), it = list[docImgIdx];
+  if (!drawer || !it || !it.ws_rel) return;
+  const willOpen = drawer.hidden;
+  drawer.hidden = !willOpen;
+  btn.classList.toggle('on', willOpen);
+  btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  if (willOpen) loadDocImgMetaDrawer(it);
+};
 if ($('docImgDel')) $('docImgDel').onclick = () => { const list = docImgFiltered(), it = list[docImgIdx]; if (it) deleteDocImages([it.rel]); };
 if ($('docImgBatchClear')) $('docImgBatchClear').onclick = () => { docImgSelected.clear(); docImgSelectMode = false; syncDocImgBatchBar(); renderDocImgGrid(); };
 if ($('docImgBatchDel')) $('docImgBatchDel').onclick = () => deleteDocImages([...docImgSelected]);

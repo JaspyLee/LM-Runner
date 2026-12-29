@@ -4859,6 +4859,8 @@ function comfyDefaults() {
     loraAuto: true,     // true = ∞ (let Director decide LoRA weight)
     selectedLoras: [],  // [{ name, strength, auto, tweakPct }] multi-checked LoRAs from Model Browser (up to 5)
     lastDirectorLoras: [], // [{ name, strength_model, strength_clip, role, locked, source, tweak_pct }] reflected in Studio tab
+    negativePrompt: '', // optional custom negative prompt (Director preserves & adds anatomy/quality guards + TIs)
+    selectedEmbeddings: [], // [{ id, name, polarity, weight }] multi-checked Textual Inversions from Model Browser
     controlnet: '',     // optional checked ControlNet model from Model Browser
     upscaler: '',
   };
@@ -4952,6 +4954,8 @@ function comfyCfg() {
   for (const k of Object.keys(def)) if (cfg.comfy[k] === undefined) cfg.comfy[k] = def[k];
   if (!Array.isArray(cfg.comfy.selectedLoras)) cfg.comfy.selectedLoras = [];
   if (!Array.isArray(cfg.comfy.selectedAdetailers)) cfg.comfy.selectedAdetailers = [];
+  if (!Array.isArray(cfg.comfy.selectedEmbeddings)) cfg.comfy.selectedEmbeddings = [];
+  if (cfg.comfy.negativePrompt === undefined) cfg.comfy.negativePrompt = '';
   if (cfg.comfy.loraAuto === undefined) cfg.comfy.loraAuto = true;
   if (!cfg.comfy.lora && !cfg.comfy.selectedLoras.length && Number(cfg.comfy.loraStrength) < 0) {
     cfg.comfy.loraStrength = 1.0;
@@ -4974,6 +4978,15 @@ function comfyLoraSpec(c) {
     return (x.auto ? `${x.name}:auto` : `${x.name}:${normLoraStr(x.strength).toFixed(2)}`) + tsuf;
   }).join(',');
 }
+function comfyEmbeddingsSpec(c) {
+  const list = Array.isArray(c && c.selectedEmbeddings) ? c.selectedEmbeddings : [];
+  return list.filter(x => x && x.id).map(x => {
+    const pfx = x.polarity === 'negative' ? '-' : (x.polarity === 'positive' ? '+' : '');
+    const w = Number(x.weight);
+    const wsuf = (Number.isFinite(w) && Math.abs(w - 1.0) >= 0.02) ? (':' + w.toFixed(2)) : '';
+    return pfx + x.id + wsuf;
+  }).join(',');
+}
 function comfyQueuedSummary(c) {
   const chips = [];
   if (c.checkpoint) chips.push({ kind: 'checkpoint', icon: '🎨', label: c.checkpoint.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''), remove: () => { c.checkpoint = ''; } });
@@ -4981,6 +4994,11 @@ function comfyQueuedSummary(c) {
     const tp = normLoraTweak(l.tweakPct);
     const tBadge = tp !== 0 ? (' ' + (tp > 0 ? '+' : '') + tp + '%') : '';
     chips.push({ kind: 'lora', icon: '✨', label: l.name.split(/[\\/]/).pop().replace(/\.safetensors$/i, '') + (l.auto ? ' :∞' : (' :' + normLoraStr(l.strength).toFixed(2))) + tBadge, remove: () => { c.selectedLoras = c.selectedLoras.filter(x => x.name !== l.name); c.lora = c.selectedLoras[0] ? c.selectedLoras[0].name : ''; c.loraAuto = c.selectedLoras[0] ? !!c.selectedLoras[0].auto : true; c.loraTweak = c.selectedLoras[0] ? normLoraTweak(c.selectedLoras[0].tweakPct) : 0; } });
+  }
+  for (const ti of (c.selectedEmbeddings || [])) {
+    const pfx = ti.polarity === 'negative' ? '-' : '+';
+    const nm = (ti.name || String(ti.id || '').split(/[\\/]/).pop()).replace(/\.(safetensors|pt|bin)$/i, '');
+    chips.push({ kind: 'embedding', icon: '🔤', label: pfx + nm, remove: () => { c.selectedEmbeddings = (c.selectedEmbeddings || []).filter(x => x.id !== ti.id); } });
   }
   if ((c.selectedAdetailers || []).length) {
     for (const d of c.selectedAdetailers) {
@@ -5571,10 +5589,32 @@ function renderComfyMenu() {
       id: u, name: u.replace(/\.(pth|safetensors|pt)$/i, ''),
       folder: (rem.upscalers || []).includes(u) ? '5070 Ti ESRGAN' : 'Local ESRGAN',
     }));
+    const remEmbCat = Array.isArray(rem.embeddings_catalog) && rem.embeddings_catalog.length
+      ? rem.embeddings_catalog
+      : (rem.embeddings || []).map(eid => ({ id: eid, stem: String(eid).split(/[\\/]/).pop(), keyword: String(eid).split(/[\\/]/).pop(), polarity: /neg|n3g|hand/i.test(eid) ? 'negative' : 'positive', recommended_weight: 1.0, summary: '5070 Ti Embedding' }));
+    const allEmbs = [
+      ...remEmbCat.map(e => ({
+        id: e.id,
+        name: e.keyword || e.stem || e.id,
+        folder: (e.polarity === 'negative' ? 'NEG · ' : (e.polarity === 'positive' ? 'POS · ' : 'TI · ')) + (e.recommended_weight && Math.abs(e.recommended_weight - 1) >= 0.02 ? ('w=' + e.recommended_weight + ' · ') : '') + '5070 Ti',
+        icon: e.polarity === 'negative' ? '⛔' : '✨',
+        polarity: e.polarity || 'either',
+        weight: e.recommended_weight || 1.0,
+        title: (e.comfy_token || e.id) + (e.summary ? (' — ' + e.summary) : ''),
+      })),
+      ...(_comfyAssets.embeddings || []).filter(le => !remEmbCat.some(r => r.id === le)).map(le => ({
+        id: le, name: String(le).split(/[\\/]/).pop().replace(/\.(safetensors|pt|bin)$/i, ''),
+        folder: (/neg|n3g|hand/i.test(le) ? 'NEG' : 'POS') + ' · Local Z13',
+        icon: /neg|n3g|hand/i.test(le) ? '⛔' : '✨',
+        polarity: /neg|n3g|hand/i.test(le) ? 'negative' : 'positive',
+        weight: 1.0,
+      })),
+    ];
 
     const subDefs = [
       { k: 'loras', lbl: '✨ LoRAs', items: allLoras, multi: true, icon: '✨' },
       { k: 'checkpoints', lbl: '🎨 Checkpoints', items: allCkpts, multi: false, icon: '🎨' },
+      { k: 'embeddings', lbl: '🔤 TIs', items: allEmbs, multi: true, icon: '🔤' },
       { k: 'adetailers', lbl: '👤 ADetailers', items: allAds, multi: true, icon: '👤' },
       { k: 'vaes', lbl: '💎 VAEs', items: allVaes, multi: false, icon: '💎' },
       { k: 'upscalers', lbl: '🔍 Upscalers', items: allUps, multi: false, icon: '🔍' },
@@ -5583,6 +5623,7 @@ function renderComfyMenu() {
     const isItemChecked = (subK, id) => {
       if (subK === 'loras') return (c.selectedLoras || []).some(x => x.name === id);
       if (subK === 'checkpoints') return c.checkpoint === id;
+      if (subK === 'embeddings') return (c.selectedEmbeddings || []).some(x => x.id === id);
       if (subK === 'adetailers') return (c.selectedAdetailers || []).includes(id) || (c.adetailer === id);
       if (subK === 'vaes') return c.vae === id;
       if (subK === 'upscalers') return c.upscaler === id;
@@ -5748,7 +5789,7 @@ function renderComfyMenu() {
     m.querySelector('#mbBackStudio').onclick = () => { _cmTab = 'studio'; renderComfyMenu(); };
     if (m.querySelector('#mbClassify')) m.querySelector('#mbClassify').onclick = () => openClassifyModal();
     m.querySelector('#mbClearAll').onclick = () => {
-      c.checkpoint = ''; c.selectedLoras = []; c.lora = ''; c.selectedAdetailers = []; c.adetailer = 'auto'; c.vae = 'auto'; c.upscaler = ''; c.controlnet = '';
+      c.checkpoint = ''; c.selectedLoras = []; c.lora = ''; c.selectedEmbeddings = []; c.selectedAdetailers = []; c.adetailer = 'auto'; c.vae = 'auto'; c.upscaler = ''; c.controlnet = '';
       saveCfg(); syncComfyBtn(); renderComfyMenu();
     };
     m.querySelectorAll('[data-qrm]').forEach(b => {
@@ -5835,6 +5876,14 @@ function renderComfyMenu() {
           if (c.checkpoint) {
             c.family = remoteFamilyForArch(classifyRemoteArch(id));
             pruneIncompatibleRemote(c, rem);
+          }
+        } else if (curSub.k === 'embeddings') {
+          if (!Array.isArray(c.selectedEmbeddings)) c.selectedEmbeddings = [];
+          const idx = c.selectedEmbeddings.findIndex(x => x.id === id);
+          if (idx >= 0) c.selectedEmbeddings.splice(idx, 1);
+          else {
+            const meta = allEmbs.find(x => x.id === id) || {};
+            c.selectedEmbeddings.push({ id, name: meta.name || id, polarity: meta.polarity || 'either', weight: meta.weight || 1.0 });
           }
         } else if (curSub.k === 'adetailers') {
           const curList = Array.isArray(c.selectedAdetailers) ? c.selectedAdetailers.slice() : [];
@@ -5932,6 +5981,9 @@ function renderComfyMenu() {
       pill('aspect', 'duo-cover', '📱 Cover') + pill('aspect', '16:9', '16:9') + pill('aspect', '9:16', '9:16') +
       pill('aspect', '3:2', '3:2') + pill('aspect', '2:3', '2:3') + pill('aspect', '4:3', '4:3') + pill('aspect', '21:9', '21:9') +
     '</div></div>' +
+    '<div class="cm-row"><div class="cm-lbl"><span>Negative Prompt</span><span>Director adds anatomy guards + TIs (' + (((rem.embeddings || []).length) + ((_comfyAssets.embeddings || []).length)) + ' avail)</span></div>' +
+      '<input type="text" id="cmNeg" placeholder="Auto (Director manages negative prompt + TIs like lazyneg, lazyhand)" value="' + esc(c.negativePrompt || '') + '" style="width:100%;font-size:11.5px;padding:4px 7px">' +
+    '</div>' +
     '<div class="cm-grid">' +
       '<div><div class="cm-lbl"><span>Steps</span><span id="cmStepsVal">' + (c.steps > 0 ? c.steps : 'Auto') + '</span></div>' +
         '<input type="range" id="cmSteps" min="0" max="40" step="1" value="' + (c.steps || 0) + '"></div>' +
@@ -6095,6 +6147,7 @@ function renderComfyMenu() {
     };
   }
   m.querySelector('#cmSeed').onchange = (e) => { c.seed = e.target.value.replace(/[^\d]/g, ''); e.target.value = c.seed; saveCfg(); };
+  if (m.querySelector('#cmNeg')) m.querySelector('#cmNeg').onchange = (e) => { c.negativePrompt = (e.target.value || '').trim(); saveCfg(); };
   m.querySelector('#cmLockLast').onclick = () => { if (c.lastSeed != null) { c.seed = String(c.lastSeed); saveCfg(); renderComfyMenu(); } };
   m.querySelector('#cmRandSeed').onclick = () => { c.seed = ''; saveCfg(); renderComfyMenu(); };
   m.querySelector('#cmPost').onchange = (e) => { c.postPass = e.target.value; saveCfg(); syncComfyBtn(); };
@@ -6338,7 +6391,7 @@ function openImageLightbox(g, m) {
 
 function parseImagineCommand(arg) {
   const cm = comfyCfg();
-  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = comfyLoraSpec(cm), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = ((cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : (cm.adetailer || 'auto')), controlnet = cm.controlnet || '', upsample = (cm.director === false ? false : null), looped_director = (cm.loopedDirector !== false), vision_tag = (cm.visionCaption !== false), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
+  let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = comfyLoraSpec(cm), negative_prompt = (cm.negativePrompt || '').trim(), embeddings = comfyEmbeddingsSpec(cm), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = ((cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : (cm.adetailer || 'auto')), controlnet = cm.controlnet || '', upsample = (cm.director === false ? false : null), looped_director = (cm.loopedDirector !== false), vision_tag = (cm.visionCaption !== false), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
   if (cm.aspect && cm.aspect !== 'auto' && COMFY_ASPECT_DIMS[cm.aspect]) {
     [width, height] = COMFY_ASPECT_DIMS[cm.aspect]; user_set_size = true;
   }
@@ -6393,6 +6446,8 @@ function parseImagineCommand(arg) {
   const boM = /(?:^|\s)--best=(\d+)\b/i.exec(prompt); if (boM) { best_of = Math.max(1, Math.min(4, +boM[1])); prompt = prompt.replace(boM[0], ' '); }
   const txM = /(?:^|\s)--text=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (txM) { expected_text = (txM[1] || txM[2] || txM[3] || '').trim(); prompt = prompt.replace(txM[0], ' '); }
   const lrM = /(?:^|\s)--lora=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (lrM) { lora = (lrM[1] || lrM[2] || lrM[3] || '').trim(); prompt = prompt.replace(lrM[0], ' '); }
+  const negM = /(?:^|\s)--(?:neg|negative)=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (negM) { negative_prompt = (negM[1] || negM[2] || negM[3] || '').trim(); prompt = prompt.replace(negM[0], ' '); }
+  const tiM = /(?:^|\s)--(?:ti|emb|embedding|embeddings)=(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(prompt); if (tiM) { embeddings = (tiM[1] || tiM[2] || tiM[3] || '').trim(); prompt = prompt.replace(tiM[0], ' '); }
   if (/(?:^|\s)--no-?adetailer\b/i.test(prompt)) { adetailer = 'none'; prompt = prompt.replace(/(?:^|\s)--no-?adetailer\b/ig, ' '); }
   else if (/(?:^|\s)--(?:impact-all|all-detail)\b/i.test(prompt)) { adetailer = 'all'; prompt = prompt.replace(/(?:^|\s)--(?:impact-all|all-detail)\b/ig, ' '); }
   else if (/(?:^|\s)--person\b/i.test(prompt)) { adetailer = 'person+face'; prompt = prompt.replace(/(?:^|\s)--person\b/ig, ' '); }
@@ -6400,7 +6455,7 @@ function parseImagineCommand(arg) {
   else if (/(?:^|\s)--face\b/i.test(prompt)) { adetailer = 'face'; prompt = prompt.replace(/(?:^|\s)--face\b/ig, ' '); }
   if (/(?:^|\s)--strict\b/i.test(prompt)) { strict = true; prompt = prompt.replace(/(?:^|\s)--strict\b/ig, ' '); }
   prompt = prompt.replace(/\s{2,}/g, ' ').trim();
-  return { prompt, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, vae, adetailer, controlnet, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps };
+  return { prompt, negative_prompt, embeddings, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler, model_family, checkpoint, vae, adetailer, controlnet, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps };
 }
 const _localFluxJobs = new Set();
 const _insertedRemoteFluxJobs = new Set();
@@ -6756,6 +6811,7 @@ function rerollImage(g, m, mode = 'full') {
       vae: layout.vae || 'auto',
       adetailer: layout.adetailer || 'none',
       lora: liveLoraSpec,
+      embeddings: comfyEmbeddingsSpec(cmNow) || layout.embeddings || '',
       controlnet: layout.controlnet || '',
       alpha: layout.alpha ?? null,
       upsample: false,
@@ -6779,6 +6835,7 @@ function rerollImage(g, m, mode = 'full') {
       vae: layout.vae || 'auto',
       adetailer: layout.adetailer || 'none',
       lora: liveLoraSpec,
+      embeddings: comfyEmbeddingsSpec(cmNow) || layout.embeddings || '',
       controlnet: layout.controlnet || '',
       alpha: layout.alpha ?? null,
       upsample: true,
@@ -6798,7 +6855,7 @@ function rerollImage(g, m, mode = 'full') {
 }
 
 async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVersions = null, attachToMsg = null, targetChatOverride = null, researchBrief = '' } = {}) {
-  const { prompt, negative_prompt = '', width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', controlnet = '', upsample = null, looped_director = (comfyCfg().loopedDirector !== false), vision_tag = (comfyCfg().visionCaption !== false), fast = null, alpha = null, user_set_size = false, user_set_steps = false, locked_layout = null } = opts;
+  const { prompt, negative_prompt = '', embeddings = '', width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', controlnet = '', upsample = null, looped_director = (comfyCfg().loopedDirector !== false), vision_tag = (comfyCfg().visionCaption !== false), fast = null, alpha = null, user_set_size = false, user_set_steps = false, locked_layout = null } = opts;
   const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'zimage' || isRemoteFamily(model_family) ? 1 : 10));
   const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
   const chatContext = buildFluxChatContext();
@@ -6850,7 +6907,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
-      body: JSON.stringify({ prompt, negative_prompt, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, research_brief: researchBrief || '', chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, controlnet, locked_layout, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
+      body: JSON.stringify({ prompt, negative_prompt, embeddings, width, height, steps, seed, images: refs, ref_rels: refRels, chat_context: chatContext, research_brief: researchBrief || '', chat_title: (targetChat && targetChat.title) || '', save_history: !!cfg.fluxCrossChat, use_cross_chat: !!cfg.fluxCrossChat, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, controlnet, locked_layout, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps, job_id: jobId, chat_id: targetChat ? targetChat.id : '' }),
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -6886,6 +6943,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       vae: j.vae || vae || 'auto',
       adetailer: j.adetailer || (adetailer === 'auto' ? 'none' : adetailer) || 'none',
       lora: Array.isArray(j.loras) ? j.loras.join(',') : (lora || ''),
+      embeddings: embeddings || '',
       controlnet: j.controlnet || controlnet || '',
       sampler: j.sampler || '',
       scheduler: j.scheduler || '',

@@ -173,6 +173,8 @@ def remote_comfy_status(force=False, timeout=2.5):
         "upscalers": [],
         "detectors": [],
         "sam_models": [],
+        "embeddings": [],
+        "embeddings_catalog": [],
         "has_facedetailer": False,
         "checked_at": int(now),
     }
@@ -218,6 +220,17 @@ def remote_comfy_status(force=False, timeout=2.5):
             except Exception:
                 pass
         res["has_facedetailer"] = bool(res["detectors"])
+        try:
+            embs = json.load(urllib.request.urlopen(f"{url}/embeddings", timeout=max(timeout, 4.0)))
+            if isinstance(embs, list):
+                res["embeddings"] = [str(e).strip() for e in embs if str(e or "").strip()]
+        except Exception:
+            pass
+        if res["embeddings"]:
+            try:
+                res["embeddings_catalog"] = remote_embeddings_catalog(url, res["embeddings"], timeout=max(timeout, 5.0))
+            except Exception:
+                res["embeddings_catalog"] = []
         if res["has_facedetailer"]:
             try:
                 fd_oi = json.load(urllib.request.urlopen(f"{url}/object_info/FaceDetailer", timeout=max(timeout, 4.0)))
@@ -267,6 +280,7 @@ def remote_comfy_status(force=False, timeout=2.5):
                 "models": [{"id": x, "loader": "ckpt"} for x in sdxl_models],
                 "model_ids": sdxl_models,
                 "loras": sdxl_loras,
+                "embeddings": res["embeddings"],
                 "clip": "baked",
                 "vae": "sdxl",
                 "missing": [],
@@ -316,10 +330,316 @@ _SM_META_EXTS = (".cm-info.json", ".civitai.info", ".json")
 _SM_CAT_ROOTS = {
     "checkpoints": ["/sm-models/StableDiffusion/"],
     "loras": ["/sm-models/Lora/"],
+    "embeddings": ["/sm-models/Embeddings/"],
     "adetailers": ["/sm-models/Ultralytics/", "/sm-models/AfterDetailer/"],
     "vaes": ["/sm-models/VAE/"],
     "upscalers": ["/sm-models/ESRGAN/", "/sm-models/RealESRGAN/"],
 }
+
+_TI_CACHE_LOCK = threading.Lock()
+_TI_CATALOG_CACHE = {"ts": 0.0, "url": "", "data": []}
+_TI_NEG_NAME_RE = re.compile(r"(?:neg(?:ative)?|n3g|badhand|lazyhand|lazywet|unaesthetic|easyneg|deepneg|ng_deep|worst|bad[-_ ]?prompt|bad[-_ ]?artist)", re.I)
+_TI_POS_NAME_RE = re.compile(r"(?:pos(?:itive)?|p0s|lazyreal|lazynsfw|lazypos|detail|quality|aesthetic|score)", re.I)
+_TI_NEG_DESC_RE = re.compile(r"(?:add (?:this )?(?:to|into) (?:your )?negatives?|in the negative prompt|negative prompt section|use (?:this )?(?:embedding )?in (?:the )?negative|negative embedding)", re.I)
+_TI_POS_DESC_RE = re.compile(r"(?:in the (?:positive )?prompt section|positive prompt|add (?:this )?to (?:your )?positive|positive embedding)", re.I)
+_TI_WEIGHT_HINT_RE = re.compile(r"\b(0?\.[2-9]|1\.[0-3])\s*(?:or\s*(?:even\s*)?(?:less|lower)|とか|以下|weight|strength)", re.I)
+_TI_CIVIT_ID_RE = re.compile(r"_\d{5,}$")
+
+
+def _ti_strip_html(raw):
+    import html as _html
+    s = re.sub(r"<\s*br\s*/?>", " ", str(raw or ""), flags=re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", _html.unescape(s)).strip()
+
+
+def _classify_ti_entry(emb_id, sidecar_obj=None):
+    """Build a structured Textual Inversion metadata entry with polarity, preset keywords & weight hint."""
+    norm_id = str(emb_id or "").strip().replace("/", "\\")
+    comfy_rel = norm_id.replace("\\", "/")
+    stem = Path(norm_id).stem
+    base_kw = _TI_CIVIT_ID_RE.sub("", stem).strip("._- ")
+    obj = sidecar_obj if isinstance(sidecar_obj, dict) else {}
+
+    keywords = []
+    for cand in (list(obj.get("TrainedWords") or []) + [base_kw, stem]):
+        c = str(cand or "").strip()
+        if c and c.lower() not in [k.lower() for k in keywords]:
+            keywords.append(c)
+    title = str(obj.get("ModelName") or base_kw or stem).strip()
+    base_model = str(obj.get("BaseModel") or "").strip()
+    nsfw = bool(obj.get("Nsfw"))
+    ver_desc = _ti_strip_html(obj.get("VersionDescription") or "")
+    mod_desc = _ti_strip_html(obj.get("ModelDescription") or "")
+    open_desc = (ver_desc + " " + mod_desc[:360]).strip()
+    stem_check = f"{stem} {base_kw} {ver_desc[:180]}"
+
+    # Polarity classification: explicit stem/keyword wins over shared pack descriptions
+    if _TI_NEG_NAME_RE.search(stem) or _TI_NEG_NAME_RE.search(base_kw):
+        polarity = "negative"
+    elif _TI_POS_NAME_RE.search(stem) or _TI_POS_NAME_RE.search(base_kw):
+        polarity = "positive"
+    elif "lazyloli" in stem.lower():
+        polarity = "either"
+    elif _TI_NEG_DESC_RE.search(ver_desc):
+        polarity = "negative"
+    elif _TI_POS_DESC_RE.search(ver_desc):
+        polarity = "positive"
+    elif ("negative" in title.lower() and "positive" not in title.lower()) or (
+        _TI_NEG_DESC_RE.search(mod_desc[:240]) and not _TI_POS_DESC_RE.search(mod_desc[:240])
+    ):
+        polarity = "negative"
+    elif ("positive" in title.lower() and "negative" not in title.lower()) or (
+        _TI_POS_DESC_RE.search(mod_desc[:240]) and not _TI_NEG_DESC_RE.search(mod_desc[:240])
+    ):
+        polarity = "positive"
+    else:
+        polarity = "either"
+
+    # Parse optional recommended weight (e.g. SimplePositiveXLv3 recommends ~0.6)
+    rec_weight = 1.0
+    wm = _TI_WEIGHT_HINT_RE.search(ver_desc + " " + mod_desc[:400])
+    if wm:
+        try:
+            wv = float(wm.group(1))
+            if 0.2 <= wv <= 1.3:
+                rec_weight = round(wv, 2)
+        except Exception:
+            pass
+
+    # Build a crisp one-line summary for the Director
+    low_s = (stem + " " + base_kw + " " + open_desc[:160]).lower()
+    if "lazyhand" in low_s:
+        summary = "Hand-fix negative embedding (use with lazyneg when hands/fingers matter)"
+    elif "lazywet" in low_s:
+        summary = "Negative embedding to remove unwanted wet/shiny skin texture"
+    elif "lazyneg" in low_s:
+        summary = "Illustrious/NoobAI quality negative preset (low quality, bad anatomy, watermarks)"
+    elif "lazypos" in low_s:
+        summary = "Illustrious/NoobAI quality positive preset (masterpiece, aesthetic, ultra-detailed)"
+    elif "lazyreal" in low_s:
+        summary = "Photorealistic / semi-real positive preset for realism checkpoints"
+    elif "lazynsfw" in low_s:
+        summary = "NSFW/explicit scene enhancer positive preset (only for explicit NSFW requests)"
+    elif "lazyloli" in low_s:
+        summary = "Specialty embedding (skip unless explicitly requested)"
+    elif "simplepositivexl" in low_s:
+        summary = "Subtle Illustrious 2 positive detail boost (best at weight ~0.6)"
+    elif "waiil25pos" in low_s:
+        summary = "Semi-realistic anime / 2.5D style positive preset"
+    elif "stable_yogis_illustrious_negatives" in low_s:
+        summary = "All-purpose Illustrious negative quality preset"
+    elif "stable_yogis_illustrious_positives" in low_s:
+        summary = "All-purpose Illustrious positive quality preset"
+    elif "illusn3g" in low_s:
+        summary = "Illustrious negative score preset"
+    elif "illusp0s" in low_s:
+        summary = "Illustrious positive score preset"
+    else:
+        summary = (ver_desc or mod_desc or title)[:120].strip()
+
+    return {
+        "id": norm_id,
+        "comfy_token": f"embedding:{comfy_rel}",
+        "stem": stem,
+        "keyword": keywords[0] if keywords else base_kw,
+        "keywords": keywords,
+        "polarity": polarity,
+        "recommended_weight": rec_weight,
+        "base_model": base_model,
+        "title": title,
+        "summary": summary,
+        "nsfw": nsfw,
+    }
+
+
+def remote_embeddings_catalog(base_url, emb_ids, force=False, timeout=5.0):
+    """Fetch and cache structured metadata for all Textual Inversions installed on the 5070 Ti."""
+    import urllib.parse
+    from concurrent.futures import ThreadPoolExecutor
+    url = _norm_comfy_url(base_url or "")
+    now = time.time()
+    emb_list = [str(e).strip() for e in (emb_ids or []) if str(e or "").strip()]
+    if not url or not emb_list:
+        return []
+    with _TI_CACHE_LOCK:
+        if (not force) and _TI_CATALOG_CACHE["url"] == url and (now - _TI_CATALOG_CACHE["ts"]) < 300.0 and len(_TI_CATALOG_CACHE["data"]) == len(emb_list):
+            return list(_TI_CATALOG_CACHE["data"])
+
+    def _fetch_one(eid):
+        rel = eid.replace("\\", "/").lstrip("/")
+        sidecar = None
+        for ext in (".cm-info.json", ".civitai.info", ".json"):
+            sc_url = f"{url}/sm-models/Embeddings/{urllib.parse.quote(rel + ext, safe='/')}"
+            try:
+                req = urllib.request.Request(sc_url, headers={"User-Agent": "LM-Runner/1.0"})
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    sidecar = json.loads(r.read().decode("utf-8", errors="replace"))
+                    break
+            except Exception:
+                continue
+        return _classify_ti_entry(eid, sidecar)
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        cat = list(ex.map(_fetch_one, emb_list))
+    with _TI_CACHE_LOCK:
+        _TI_CATALOG_CACHE.update({"ts": now, "url": url, "data": cat})
+    return list(cat)
+
+
+def _fmt_ti_token(entry, weight=None):
+    tok = entry["comfy_token"]
+    w = entry.get("recommended_weight", 1.0) if weight is None else float(weight)
+    if abs(w - 1.0) < 0.02:
+        return tok
+    return f"({tok}:{w:.2g})"
+
+
+def _lookup_ti_entry(raw_spec, by_key):
+    """Parse '[+|-]<ti_name_or_kw>[:weight]' and match in by_key lookup dict.
+    Returns (entry_or_None, explicit_polarity_or_None, weight_or_None)."""
+    s = str(raw_spec or "").strip()
+    if not s:
+        return None, None, None
+    exp_pol = None
+    if s[0] == "+":
+        exp_pol = "positive"
+        s = s[1:].strip()
+    elif s[0] == "-":
+        exp_pol = "negative"
+        s = s[1:].strip()
+    if s.lower().startswith("embedding:"):
+        s = s[10:].strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    w = None
+    lp, sep, ls = s.rpartition(":")
+    if sep and lp.strip():
+        try:
+            fv = float(ls.strip())
+            if 0.05 <= fv <= 2.0:
+                w = round(fv, 2)
+                s = lp.strip()
+        except Exception:
+            pass
+    low = s.replace("/", "\\").lower()
+    hit = by_key.get(low) or by_key.get(s.lower()) or by_key.get(Path(s).stem.lower())
+    return hit, exp_pol, w
+
+
+def _apply_textual_inversions(pos_prompt, neg_prompt, ti_catalog, director_pos_tis=None, director_neg_tis=None, user_tis=None):
+    """Upgrade preset TI keywords in positive/negative prompts to valid ComfyUI `embedding:<rel>`
+    tokens and inject Director-/user-selected TIs into their respective polarity fields."""
+    pos = str(pos_prompt or "").strip()
+    neg = str(neg_prompt or "").strip()
+    catalog = list(ti_catalog or [])
+    if not catalog:
+        return pos, neg, {"positive": [], "negative": []}
+
+    by_key = {}
+    kw_pairs = []  # (keyword, entry)
+    for ent in catalog:
+        eid = ent["id"]
+        by_key[eid.lower()] = ent
+        by_key[eid.replace("\\", "/").lower()] = ent
+        by_key[ent["stem"].lower()] = ent
+        for kw in (ent.get("keywords") or []):
+            kl = str(kw).strip().lower()
+            if kl:
+                by_key.setdefault(kl, ent)
+                if len(kl) >= 4:
+                    kw_pairs.append((kw, ent))
+    kw_pairs.sort(key=lambda kv: len(kv[0]), reverse=True)
+
+    def _upgrade_text(txt):
+        if not txt:
+            return txt
+        # 1) Upgrade bare embedding:<short> -> embedding:<full_rel>
+        def _repl_emb(m):
+            raw_tok = m.group(1)
+            ent = by_key.get(raw_tok.replace("/", "\\").lower()) or by_key.get(Path(raw_tok).stem.lower())
+            return ent["comfy_token"] if ent else m.group(0)
+        out = re.sub(r"\bembedding:([^\s,()]+)", _repl_emb, txt, flags=re.I)
+
+        # 2) Upgrade weighted preset keyword (kw:0.6) -> (embedding:full:0.6) and standalone bare keyword
+        for kw, ent in kw_pairs:
+            esc_kw = re.escape(kw)
+            tok = ent["comfy_token"]
+            # Weighted form first: (lazypos:0.8) -> (embedding:Illustrious/lazypos:0.8)
+            out = re.sub(
+                rf"\(\s*(?!embedding:){esc_kw}\s*:\s*([0-9]*\.?[0-9]+)\s*\)",
+                lambda m, t=tok: f"({t}:{m.group(1)})",
+                out,
+                flags=re.I,
+            )
+            # Standalone bare preset keyword (skip if already prefixed by embedding: or path slash)
+            repl_str = _fmt_ti_token(ent)
+            out = re.sub(
+                rf"(?<![\w:/\\]){esc_kw}(?![\w/\\])",
+                repl_str,
+                out,
+                flags=re.I,
+            )
+        return out
+
+    pos = _upgrade_text(pos)
+    neg = _upgrade_text(neg)
+
+    def _present_ids(txt):
+        low = str(txt or "").lower()
+        found = set()
+        for ent in catalog:
+            if ent["comfy_token"].lower() in low:
+                found.add(ent["id"].lower())
+        return found
+
+    pos_present = _present_ids(pos)
+    neg_present = _present_ids(neg)
+    pos_to_add = []
+    neg_to_add = []
+
+    def _queue_ti(ent, target_pol, weight=None):
+        eid_l = ent["id"].lower()
+        if target_pol == "negative":
+            if eid_l in neg_present:
+                return
+            neg_present.add(eid_l)
+            neg_to_add.append(_fmt_ti_token(ent, weight=weight))
+        else:
+            if eid_l in pos_present:
+                return
+            pos_present.add(eid_l)
+            pos_to_add.append(_fmt_ti_token(ent, weight=weight))
+
+    # User-specified TIs (explicit +/- or auto-routed by polarity)
+    u_list = [x.strip() for x in (user_tis.split(",") if isinstance(user_tis, str) else list(user_tis or [])) if str(x or "").strip()]
+    for raw_u in u_list:
+        ent, exp_pol, uw = _lookup_ti_entry(raw_u, by_key)
+        if not ent:
+            continue
+        tgt = exp_pol or ("negative" if ent["polarity"] == "negative" else "positive")
+        _queue_ti(ent, tgt, weight=uw)
+
+    # Director-suggested positive & negative TIs (strictly enforce polarity safety!)
+    for raw_dp in (director_pos_tis or []):
+        ent, _, dw = _lookup_ti_entry(raw_dp, by_key)
+        if not ent or ent["polarity"] == "negative":
+            continue
+        _queue_ti(ent, "positive", weight=dw)
+    for raw_dn in (director_neg_tis or []):
+        ent, _, dw = _lookup_ti_entry(raw_dn, by_key)
+        if not ent or ent["polarity"] == "positive":
+            continue
+        _queue_ti(ent, "negative", weight=dw)
+
+    if pos_to_add:
+        pos = ", ".join(pos_to_add + ([pos] if pos else []))
+    if neg_to_add:
+        neg = ", ".join(neg_to_add + ([neg] if neg else []))
+
+    applied_pos = [ent["id"] for ent in catalog if ent["id"].lower() in _present_ids(pos)]
+    applied_neg = [ent["id"] for ent in catalog if ent["id"].lower() in _present_ids(neg)]
+    return pos, neg, {"positive": applied_pos, "negative": applied_neg}
 
 
 def _sm_list_dir(base_url, rel_url_path, timeout=8.0):
@@ -3720,6 +4040,7 @@ def direct_remote_sdxl_prompt(
     vaes=None,
     upscalers=None,
     controlnets=None,
+    embeddings_catalog=None,
     has_ref=False,
     has_facedetailer=False,
     user_adetailer="",
@@ -3731,6 +4052,8 @@ def direct_remote_sdxl_prompt(
     user_lora="",
     user_vae="",
     user_upscaler="",
+    user_negative="",
+    user_embeddings="",
     user_post_pass=False,
     chat_context=None,
     ref_rels=None,
@@ -3797,9 +4120,15 @@ def direct_remote_sdxl_prompt(
         + ("   - `adetailer`: one of \"none\", \"face\", \"face+hands\", \"person+face\", \"all\" (Impact Pack YOLO+SAM detailer on 5070 Ti: use \"face\" on portraits/characters, \"face+hands\" when gestures matter, \"person+face\" or \"all\" for full-body characters, \"none\" for landscapes/objects)\n"
            "   - `noise_hook`: boolean (true adds Impact NoiseInjectionDetailerHook for natural micro-texture during ADetailer)\n"
            "   - `regions`: OPTIONAL array of 2 objects `[{\"side\":\"left\",\"prompt\":\"...\"},{\"side\":\"right\",\"prompt\":\"...\"}]` (or top/bottom) ONLY when the user explicitly wants 2 distinct characters/subjects side-by-side so Impact RegionalSampler prevents color/outfit bleed; omit or empty array for single-subject scenes!\n" if (has_facedetailer and not user_adetailer) else "")
-        + "   - `upscaler`: leave empty unless user requested upscale\n\n"
-        "Return ONLY one compact JSON object (no markdown fences, no commentary) with keys:\n"
-        "caption, negative, checkpoint, loras, aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
+        + ("   - `upscaler`: leave empty unless user requested upscale\n"
+           + ("6) Textual Inversions (Embeddings folder):\n"
+              "   - `positive_tis`: 0 to 2 preset keywords chosen STRICTLY from AVAILABLE TEXTUAL INVERSIONS below with polarity POSITIVE matching the scene/style (never invent unlisted names!).\n"
+              "   - `negative_tis`: 1 to 2 preset keywords chosen STRICTLY from AVAILABLE TEXTUAL INVERSIONS below with polarity NEGATIVE (include `lazyhand` if listed when people/hands appear).\n"
+              "   - Do NOT put negative TIs in `caption`/`positive_tis` or positive TIs in `negative`/`negative_tis`, and skip `lazyloli` unless explicitly requested or `lazynsfw` unless explicitly NSFW.\n\n" if embeddings_catalog else "\n"))
+        + "Return ONLY one compact JSON object (no markdown fences, no commentary) with keys:\n"
+        "caption, negative, checkpoint, loras"
+        + (", positive_tis, negative_tis" if embeddings_catalog else "")
+        + ", aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
         + (" - MUST be \"keep\"" if user_set_size else "")
         + "), steps (24..36), cfg (4.5..7.5), sampler, scheduler, clip_skip, vae, pag_scale, rescale_cfg, freeu"
         + (", denoise, controlnet, cn_strength" if has_ref else "")
@@ -3904,6 +4233,16 @@ def direct_remote_sdxl_prompt(
     if upscalers and not user_upscaler:
         fast_ups = [u for u in upscalers if not any(slow in u.lower() for slow in ("dat", "swinir", "yandereneoxl", "8x"))]
         parts.append("AVAILABLE UPSCALERS:\n" + "\n".join((fast_ups or upscalers)[:12]))
+    if embeddings_catalog:
+        ti_lines = []
+        for ent in embeddings_catalog[:24]:
+            w_tag = f", w={ent['recommended_weight']:g}" if abs(float(ent.get('recommended_weight', 1.0)) - 1.0) >= 0.02 else ""
+            ti_lines.append(f"- `{ent['keyword']}` [{ent['polarity'].upper()}{w_tag}]: {ent.get('summary') or ent.get('title') or ''}")
+        parts.append("AVAILABLE TEXTUAL INVERSIONS (Embeddings folder — place POSITIVE in `positive_tis` and NEGATIVE in `negative_tis`):\n" + "\n".join(ti_lines))
+    if user_embeddings:
+        parts.append(f"USER-SELECTED TEXTUAL INVERSIONS (keep & respect polarity): {user_embeddings}")
+    if user_negative:
+        parts.append(f"USER NEGATIVE CONSTRAINTS (preserve every term in `negative` alongside anatomy/quality guards): {user_negative}")
     if loop_dossier:
         parts.append(
             "LOOPED DIRECTOR — VERIFIED MODEL & LORA DOSSIER (Pass 2 instructions: weave exact trigger words naturally into `caption`, "
@@ -4076,6 +4415,10 @@ def direct_remote_sdxl_prompt(
                     ]
                     if len(clean_regs) >= 2:
                         tw["regions"] = clean_regs
+            if isinstance(obj.get("positive_tis"), list):
+                tw["positive_tis"] = [str(x).strip() for x in obj["positive_tis"][:3] if str(x or "").strip()]
+            if isinstance(obj.get("negative_tis"), list):
+                tw["negative_tis"] = [str(x).strip() for x in obj["negative_tis"][:3] if str(x or "").strip()]
             if obj.get("note"):
                 tw["note"] = str(obj["note"]).strip()[:90]
             if loop_meta:
@@ -4341,6 +4684,10 @@ def direct_remote_dit_prompt(
             sch = str(obj.get("scheduler") or "").strip().lower()
             if sch in _SDXL_SCHEDULERS:
                 tw["scheduler"] = sch
+            if isinstance(obj.get("positive_tis"), list):
+                tw["positive_tis"] = [str(x).strip() for x in obj["positive_tis"][:3] if str(x or "").strip()]
+            if isinstance(obj.get("negative_tis"), list):
+                tw["negative_tis"] = [str(x).strip() for x in obj["negative_tis"][:3] if str(x or "").strip()]
             if obj.get("note"):
                 tw["note"] = str(obj["note"]).strip()[:90]
             if loop_meta:
@@ -4363,6 +4710,12 @@ def flux_models(family=None):
     workflows = sorted(p.name for p in wf_dir.glob("*.json") if ("flux" in p.name.lower() or "krea" in p.name.lower() or "zimage" in p.name.lower() or "z_image" in p.name.lower())) if wf_dir.is_dir() else []
     lora_dir = COMFY_DIR / "models" / "loras"
     loras = sorted(p.name for p in lora_dir.glob("*.safetensors")) if lora_dir.is_dir() else []
+    emb_dir = COMFY_DIR / "models" / "embeddings"
+    embeddings = sorted(
+        p.relative_to(emb_dir).as_posix()
+        for p in emb_dir.rglob("*")
+        if p.is_file() and p.suffix.lower() in (".safetensors", ".pt", ".bin")
+    ) if emb_dir.is_dir() else []
     up_dir = COMFY_DIR / "models" / "upscale_models"
     upscalers = sorted(p.name for p in up_dir.iterdir() if p.is_file() and p.suffix.lower() in (".pth", ".safetensors", ".pt")) if up_dir.is_dir() else []
     det_dir = COMFY_DIR / "models" / "ultralytics"
@@ -4396,7 +4749,7 @@ def flux_models(family=None):
         return {
             "ready": True, "variant": label, "family": fam, "unet": unet, "clip": clip, "vae": use_vae,
             "default_steps": def_steps, "default_cfg": def_cfg,
-            "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
+            "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "embeddings": embeddings, "upscalers": upscalers,
             "available": available, "missing": [], "remote": rem, **impact_extra,
         }
     missing = []
@@ -4409,7 +4762,7 @@ def flux_models(family=None):
     return {
         "ready": False, "variant": "", "family": want_fam or "", "unet": None, "clip": None, "vae": zimg_vae if want_fam == "zimage" else (krea_vae if want_fam == "krea2" else flux_vae),
         "default_steps": 9 if want_fam == "zimage" else (8 if want_fam == "krea2" else (16 if want_fam != "flux2" else 4)), "default_cfg": 1.0,
-        "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "upscalers": upscalers,
+        "comfy_up": up(), "comfy_url": COMFY, "workflows": workflows, "loras": loras, "embeddings": embeddings, "upscalers": upscalers,
         "available": available, "missing": missing, "remote": rem, **impact_extra,
     }
 
@@ -4452,6 +4805,7 @@ def flux_generate(
     vae="",
     controlnet="",
     negative_prompt="",
+    embeddings="",
     locked_layout=None,
     research_brief="",
     looped_director=True,
@@ -4540,6 +4894,8 @@ def flux_generate(
             rem_cns = rem.get("controlnets") or []
             rem_dets = rem.get("detectors") or []
             rem_sams = rem.get("sam_models") or []
+            rem_embs = rem.get("embeddings") or []
+            rem_emb_cat = rem.get("embeddings_catalog") or (remote_embeddings_catalog(base_url, rem_embs) if rem_embs else [])
             rem_has_ad = bool(rem.get("has_facedetailer"))
             chosen_ckpt = ""
             if str(checkpoint or "").strip():
@@ -4575,10 +4931,12 @@ def flux_generate(
                                     stage="upsampling", label=f"LLM Director planning full 5070 Ti pipeline ({len(rem_loras)} LoRAs" + (", ADetailer" if rem_has_ad else "") + ")…", pct=4)
                 cap, neg, up_s, up_mid, tw = direct_remote_sdxl_prompt(
                     prompt, ckpts, rem_loras, vaes=rem_vaes, upscalers=rem_upscalers, controlnets=rem_cns,
+                    embeddings_catalog=rem_emb_cat,
                     has_ref=bool(refs), has_facedetailer=rem_has_ad, user_adetailer=user_ad, width=w, height=h,
                     user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
                     user_ckpt=chosen_ckpt, user_lora=str(lora or "").strip(), user_vae=locked_vae,
-                    user_upscaler=str(upscaler or "").strip(), user_post_pass=user_post_pass,
+                    user_upscaler=str(upscaler or "").strip(), user_negative=str(negative_prompt or "").strip(),
+                    user_embeddings=str(embeddings or "").strip(), user_post_pass=user_post_pass,
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
                     research_brief=research_brief, looped_director=bool(looped_director), job_id=job_id,
                 )
@@ -4598,9 +4956,27 @@ def flux_generate(
                 if up_mid and cap:
                     effective_prompt = cap
                     neg_prompt = neg or SDXL_DEFAULT_NEGATIVE
+                    user_neg_clean = str(negative_prompt or "").strip()
+                    if user_neg_clean and user_neg_clean.lower() not in neg_prompt.lower():
+                        neg_prompt = f"{neg_prompt}, {user_neg_clean}"
                     upsampled_prompt = cap
                     upsample_secs = up_s
                     upsample_model = up_mid
+
+            # Upgrade any preset TI keywords in positive/negative prompts to ComfyUI `embedding:<rel>` tokens
+            # and inject Director-/user-selected TIs into their respective polarity fields
+            applied_tis = {"positive": [], "negative": []}
+            if rem_emb_cat:
+                effective_prompt, neg_prompt, applied_tis = _apply_textual_inversions(
+                    effective_prompt,
+                    neg_prompt,
+                    rem_emb_cat,
+                    director_pos_tis=(director_tweaks.get("positive_tis") if do_dir else None),
+                    director_neg_tis=(director_tweaks.get("negative_tis") if do_dir else None),
+                    user_tis=embeddings,
+                )
+                if upsampled_prompt is not None:
+                    upsampled_prompt = effective_prompt
 
             if not chosen_ckpt:
                 chosen_ckpt = next((x for x in ckpts if "hassaku" in x.lower() or "waiillustrious" in x.lower() or "jibmix" in x.lower()), ckpts[0])
@@ -4772,6 +5148,9 @@ def flux_generate(
                 tools_used.append(f"Regional({len(reg_list)})")
             if eff_adetailer not in ("", "none", "off"):
                 tools_used.append(f"ADetailer({eff_adetailer}{'+Noise' if use_noise_hook else ''})")
+            if applied_tis.get("positive") or applied_tis.get("negative"):
+                ti_tags = [f"+{Path(x).stem.split('_')[0]}" for x in applied_tis.get("positive") or []] + [f"-{Path(x).stem.split('_')[0]}" for x in applied_tis.get("negative") or []]
+                tools_used.append(f"TI({','.join(ti_tags)})")
 
             dn_parts = []
             if route_note:
@@ -4965,7 +5344,7 @@ def flux_generate(
                 "controlnet": canny_cn or None, "upscaled": upscaled_meta,
                 "adetailer": ("+".join(ad_applied) if ad_applied else None),
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
-                "loras": applied_loras, "lora_plan": lora_plan, "upsampled_prompt": upsampled_prompt,
+                "loras": applied_loras, "lora_plan": lora_plan, "embeddings": applied_tis, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
                 "director_note": director_note, "negative_prompt": neg_prompt,
                 "looped_director": {
@@ -5228,7 +5607,7 @@ def flux_generate(
                 "pag_scale": None, "rescale_cfg": None, "freeu": False,
                 "controlnet": None, "upscaled": upscaled_meta, "adetailer": None,
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
-                "loras": applied_loras, "lora_plan": lora_plan, "upsampled_prompt": upsampled_prompt,
+                "loras": applied_loras, "lora_plan": lora_plan, "embeddings": applied_tis, "upsampled_prompt": upsampled_prompt,
                 "upsample_model": upsample_model, "upsample_secs": upsample_secs,
                 "director_note": director_note, "negative_prompt": neg_prompt,
                 "looped_director": {
@@ -6109,6 +6488,10 @@ def remote_adetailer(
 
     p_txt = str(prompt or "").strip() or "masterpiece, best quality, detailed face, clear eyes, natural hands, sharp focus"
     neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    rem_embs_ad = rem.get("embeddings") or []
+    rem_emb_cat_ad = rem.get("embeddings_catalog") or (remote_embeddings_catalog(base_url, rem_embs_ad) if rem_embs_ad else [])
+    if rem_emb_cat_ad:
+        p_txt, neg_txt, _ = _apply_textual_inversions(p_txt, neg_txt, rem_emb_cat_ad)
     use_clip_skip_ad = not (chosen_ckpt.replace("/", "\\").lower().startswith("realism\\") and "illustrious" not in chosen_ckpt.lower() and "noob" not in chosen_ckpt.lower())
     wf = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": chosen_ckpt}},
@@ -6246,6 +6629,10 @@ def remote_impact_upscale(
 
     p_txt = str(prompt or "").strip() or "masterpiece, best quality, ultra detailed, crisp sharp textures"
     neg_txt = str(negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    rem_embs_u = rem.get("embeddings") or []
+    rem_emb_cat_u = rem.get("embeddings_catalog") or (remote_embeddings_catalog(base_url, rem_embs_u) if rem_embs_u else [])
+    if rem_emb_cat_u:
+        p_txt, neg_txt, _ = _apply_textual_inversions(p_txt, neg_txt, rem_emb_cat_u)
     use_clip_skip_u = not (chosen_ckpt.replace("/", "\\").lower().startswith("realism\\") and "illustrious" not in chosen_ckpt.lower() and "noob" not in chosen_ckpt.lower())
     clip_ref_u = ["2", 0] if use_clip_skip_u else ["1", 1]
     wf = {

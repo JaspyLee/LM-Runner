@@ -1727,6 +1727,7 @@ class Handler(BaseHTTPRequestHandler):
                 vae = str(req.get("vae") or "").strip()
                 controlnet = str(req.get("controlnet") or "").strip()
                 negative_prompt = str(req.get("negative_prompt") or "").strip()
+                embeddings = str(req.get("embeddings") or "").strip()
                 locked_layout = req.get("locked_layout") if isinstance(req.get("locked_layout"), dict) else None
                 upsample = req.get("upsample")
                 if upsample is not None:
@@ -1768,7 +1769,7 @@ class Handler(BaseHTTPRequestHandler):
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
                     checkpoint=checkpoint, adetailer=adetailer, vae=vae, controlnet=controlnet,
-                    negative_prompt=negative_prompt, locked_layout=locked_layout, research_brief=research_brief,
+                    negative_prompt=negative_prompt, embeddings=embeddings, locked_layout=locked_layout, research_brief=research_brief,
                     looped_director=looped_director, vision_tag=vision_tag,
                 )
                 rel = _ws_rel(saved)

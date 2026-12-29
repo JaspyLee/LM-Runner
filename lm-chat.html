@@ -460,6 +460,13 @@ body.noside #side { margin-left: -260px; }
 #classifyDlg .cl-conf.high { background: rgba(62,230,168,.18); color: #3ee6a8; }
 #classifyDlg .cl-conf.medium { background: rgba(245,158,11,.18); color: #f59e0b; }
 #classifyDlg .cl-conf.low { background: rgba(244,63,94,.18); color: #fb7185; }
+#classifyDlg .cl-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+#classifyDlg .cl-upd-real { background: rgba(62,230,168,.18); color: #3ee6a8; }
+#classifyDlg .cl-upd-other { background: rgba(245,158,11,.18); color: #f59e0b; }
+#classifyDlg .cl-upd-sib { background: rgba(168,85,247,.18); color: #c084fc; }
+#classifyDlg .cl-upd-ok { background: rgba(148,163,184,.18); color: #cbd5e1; }
+#classifyDlg .cl-upd-none { background: rgba(100,116,139,.18); color: var(--muted); }
+#comfyMenu .mb-upd-badge { position: absolute; top: 5px; left: 26px; z-index: 2; padding: 1px 5px; border-radius: 99px; background: rgba(16,185,129,.92); color: #052e16; font-size: 9.5px; font-weight: 800; pointer-events: none; }
 #classifyDlg .cl-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
 #comfyMenu .cm-head b { font-size: 13.5px; color: var(--text); }
 #comfyMenu .cm-stat { font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); white-space: nowrap; }
@@ -5217,23 +5224,155 @@ async function openModelMetaModal(cat, id, fallbackName) {
     $('mmBody').innerHTML = '<div class="err">Failed to load metadata: ' + esc(e.message || String(e)) + '</div>';
   }
 }
-let _clState = { status: null, result: null, target: 'remote', scope: 'both', useLlm: true, busy: false };
-async function openClassifyModal() {
+let _clState = { tab: 'folders', status: null, result: null, target: 'remote', scope: 'both', useLlm: true, busy: false, updScope: 'all', updLimit: 50, updForce: false, updFilter: 'all', updBusy: false, updResult: null };
+let _civitUpdateMap = new Map(); // lowercase normalized model path/stem -> update item
+function _indexCivitUpdates(items) {
+  _civitUpdateMap = new Map();
+  for (const it of (items || [])) {
+    if (!it || !it.path) continue;
+    const norm = String(it.path).replace(/\\/g, '/').toLowerCase();
+    _civitUpdateMap.set(norm, it);
+    const stem = norm.split('/').pop().replace(/\.(safetensors|ckpt|pt)$/i, '');
+    if (stem && !_civitUpdateMap.has('stem:' + stem)) _civitUpdateMap.set('stem:' + stem, it);
+  }
+}
+function _lookupCivitUpdate(cat, id) {
+  if (!_civitUpdateMap.size || !id) return null;
+  const s = String(id).replace(/\\/g, '/').toLowerCase();
+  const pfx = cat === 'loras' ? 'lora/' : (cat === 'checkpoints' ? 'stablediffusion/' : (cat === 'embeddings' ? 'embeddings/' : ''));
+  return _civitUpdateMap.get(s) || _civitUpdateMap.get(pfx + s) || _civitUpdateMap.get('stem:' + s.split('/').pop().replace(/\.(safetensors|ckpt|pt)$/i, '')) || null;
+}
+async function openClassifyModal(initialTab = null) {
   const dlg = $('classifyDlg'); if (!dlg) return;
+  if (initialTab) _clState.tab = initialTab;
   if ($('clClose')) $('clClose').onclick = () => dlg.close();
   if (!dlg.open) dlg.showModal();
   _clState.result = null;
   $('clBody').innerHTML = '<div style="color:var(--muted)">Scanning folders and classifier status…</div>';
   try {
-    const r = await fetch(BRIDGE + '/flux/classify-status?target=' + encodeURIComponent(_clState.target), { cache: 'no-store' });
-    _clState.status = await r.json();
+    const [sr, ur] = await Promise.all([
+      fetch(BRIDGE + '/flux/classify-status?target=' + encodeURIComponent(_clState.target), { cache: 'no-store' }).then(r => r.json()).catch(e => ({ ok: false, error: String(e) })),
+      fetch(BRIDGE + '/flux/civitai-updates', { cache: 'no-store' }).then(r => r.json()).catch(() => null),
+    ]);
+    _clState.status = sr;
+    if (ur && ur.ok && ur.has_cache) {
+      _clState.updResult = ur;
+      _indexCivitUpdates(ur.items);
+    }
   } catch (e) {
     _clState.status = { ok: false, error: String(e.message || e) };
   }
   renderClassifyModal();
 }
+function _clListingBadge(t) {
+  if (t === 'hybrid_multi_and_numerical') return '<span class="cl-conf cl-upd-sib" title="Page combines multiple models/architectures AND numerical version upgrades">⚡ Hybrid</span>';
+  if (t === 'numerical_progression') return '<span class="cl-conf high" title="Single model progressing numerically (v1 → v2 → v3)">📈 Numerical</span>';
+  if (t === 'multi_model_pack') return '<span class="cl-conf cl-upd-other" title="Multiple distinct models/presets bundled in one CivitAI listing">📦 Pack</span>';
+  if (t === 'multi_architecture') return '<span class="cl-conf medium" title="Same model published across multiple architectures (e.g. Pony/Illustrious/Flux)">🔀 Multi-Arch</span>';
+  if (t === 'single_version') return '<span class="cl-conf cl-upd-ok">1️⃣ Single</span>';
+  return '<span class="cl-conf cl-upd-none">⚪ None</span>';
+}
+function _clUpdStatusBadge(st) {
+  if (st === 'real_update') return { cls: 'cl-upd-real', txt: '⬆ Real Update' };
+  if (st === 'other_architecture_upload') return { cls: 'cl-upd-other', txt: '🔀 Other Arch' };
+  if (st === 'new_sibling_upload') return { cls: 'cl-upd-sib', txt: '📦 Pack Sibling' };
+  if (st === 'same_version_variant') return { cls: 'cl-upd-ok', txt: '≈ Same Version' };
+  if (st === 'up_to_date') return { cls: 'cl-upd-ok', txt: '✅ Up to Date' };
+  return { cls: 'cl-upd-none', txt: '⚪ No Page' };
+}
+async function runCivitaiUpdateAudit() {
+  _clState.updBusy = true;
+  renderClassifyModal();
+  const sm = $('clStatusMsg'); if (sm) sm.textContent = 'Querying 5070 Ti sidecars & CivitAI model pages (hybrid track-aware)…';
+  try {
+    const r = await fetch(BRIDGE + '/flux/civitai-updates', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: _clState.updScope, force: _clState.updForce, limit: _clState.updLimit }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    _clState.updResult = d;
+    _indexCivitUpdates(d.items);
+  } catch (e) {
+    if ($('clStatusMsg')) $('clStatusMsg').textContent = 'Update audit failed: ' + (e.message || e);
+  } finally {
+    _clState.updBusy = false;
+    renderClassifyModal();
+    if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+  }
+}
 function renderClassifyModal() {
   const body = $('clBody'); if (!body) return;
+  const tabsHtml =
+    '<div class="cl-tabs">' +
+      '<button type="button" class="cm-pill' + (_clState.tab === 'folders' ? ' on' : '') + '" data-cltab="folders">📁 Folder Classifier &amp; Refiler</button>' +
+      '<button type="button" class="cm-pill' + (_clState.tab === 'updates' ? ' on' : '') + '" data-cltab="updates">🔄 CivitAI Update Audit</button>' +
+    '</div>';
+  if (_clState.tab === 'updates') {
+    const ur = _clState.updResult || {};
+    const items = Array.isArray(ur.items) ? ur.items : [];
+    const sum = ur.summary || {};
+    const byS = sum.by_update_status || {};
+    const fKey = _clState.updFilter || 'all';
+    const filtered = fKey === 'all' ? items : items.filter(it => it.update_status === fKey);
+    const pillDef = [
+      ['all', 'All', items.length],
+      ['real_update', '⬆ Real Updates', byS.real_update || 0],
+      ['other_architecture_upload', '🔀 Other Arch', byS.other_architecture_upload || 0],
+      ['new_sibling_upload', '📦 Pack Sibling', byS.new_sibling_upload || 0],
+      ['same_version_variant', '≈ Same Ver', byS.same_version_variant || 0],
+      ['up_to_date', '✅ Up to Date', byS.up_to_date || 0],
+      ['no_civitai_page', '⚪ No Page', byS.no_civitai_page || 0],
+    ];
+    const pillsHtml = items.length
+      ? ('<div style="display:flex;flex-wrap:wrap;gap:5px">' + pillDef.map(([k, lbl, cnt]) =>
+          '<button type="button" class="cm-pill' + (fKey === k ? ' on' : '') + '" data-cluf="' + k + '" style="font-size:11px;padding:3px 8px">' + lbl + ' (' + cnt + ')</button>'
+        ).join('') + '</div>')
+      : '';
+    const tblHtml = items.length
+      ? ('<div class="cl-tbl-wrap"><table><thead><tr>' +
+          '<th>Model</th><th>Installed</th><th>Listing Type</th><th>Update Status</th>' +
+        '</tr></thead><tbody>' +
+        filtered.map(it => {
+          const stB = _clUpdStatusBadge(it.update_status);
+          const link = it.civitai_url ? (' <a href="' + esc(it.civitai_url) + '" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none" title="Open CivitAI page">↗</a>') : '';
+          const typeIco = it.category === 'loras' ? '✨' : (it.category === 'embeddings' ? '🔤' : '🎨');
+          return '<tr>' +
+            '<td style="max-width:250px;word-break:break-word"><b>' + typeIco + ' ' + esc(it.civitai_name || it.name) + '</b>' + link + '<div style="font-size:10px;color:var(--muted)">' + esc(it.path) + '</div></td>' +
+            '<td style="white-space:nowrap;font-size:11px">' + esc(it.installed_base_model || '?') + '<div style="font-size:10px;color:var(--muted)">' + esc(it.installed_version_name || 'unversioned') + '</div></td>' +
+            '<td style="white-space:nowrap">' + _clListingBadge(it.listing_type) + '<div style="font-size:10px;color:var(--muted)">' + (it.version_count || 0) + ' ver</div></td>' +
+            '<td style="max-width:240px"><span class="cl-conf ' + stB.cls + '">' + stB.txt + '</span><div style="font-size:10.5px;color:var(--muted);margin-top:2px">' + esc(it.update_label || '') + '</div></td>' +
+          '</tr>';
+        }).join('') +
+        '</tbody></table></div>')
+      : '<div style="padding:18px;text-align:center;color:var(--muted);border:1px solid var(--line);border-radius:10px;background:var(--bg)">No CivitAI update audit cached yet. Click <b>🔍 Run CivitAI Update Audit</b> to scan your 5070 Ti models.</div>';
+    body.innerHTML = tabsHtml +
+      '<div class="cl-bar">' +
+        '<select id="clUpdScope" style="font-size:11.5px;padding:4px 7px">' +
+          '<option value="all"' + (_clState.updScope === 'all' ? ' selected' : '') + '>All (LoRAs + Ckpts + TIs)</option>' +
+          '<option value="loras"' + (_clState.updScope === 'loras' ? ' selected' : '') + '>LoRAs only</option>' +
+          '<option value="checkpoints"' + (_clState.updScope === 'checkpoints' ? ' selected' : '') + '>Checkpoints only</option>' +
+          '<option value="embeddings"' + (_clState.updScope === 'embeddings' ? ' selected' : '') + '>TIs / Embeddings only</option>' +
+        '</select>' +
+        '<select id="clUpdLimit" style="font-size:11.5px;padding:4px 7px">' +
+          '<option value="50"' + (_clState.updLimit === 50 ? ' selected' : '') + '>First 50 (fast)</option>' +
+          '<option value="150"' + (_clState.updLimit === 150 ? ' selected' : '') + '>First 150</option>' +
+          '<option value="0"' + (_clState.updLimit === 0 ? ' selected' : '') + '>All models</option>' +
+        '</select>' +
+        '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer"><input type="checkbox" id="clUpdForce"' + (_clState.updForce ? ' checked' : '') + '> Force refresh</label>' +
+        '<button type="button" class="cm-pill on" id="clUpdRunBtn"' + (_clState.updBusy ? ' disabled' : '') + '>' + (_clState.updBusy ? '⏳ Auditing…' : '🔍 Run CivitAI Update Audit') + '</button>' +
+      '</div>' +
+      pillsHtml +
+      '<div id="clStatusMsg" style="font-size:11.5px;color:var(--muted)">' + (sum.audited ? ('Audited ' + sum.audited + ' of ' + (sum.total_pool || sum.audited) + ' models across ' + (sum.unique_civitai_pages || 0) + ' CivitAI pages (' + (sum.secs || 0) + 's).') : '') + '</div>' +
+      tblHtml;
+    body.querySelectorAll('[data-cltab]').forEach(b => { b.onclick = () => { _clState.tab = b.dataset.cltab; renderClassifyModal(); }; });
+    body.querySelectorAll('[data-cluf]').forEach(b => { b.onclick = () => { _clState.updFilter = b.dataset.cluf; renderClassifyModal(); }; });
+    if ($('clUpdScope')) $('clUpdScope').onchange = () => { _clState.updScope = $('clUpdScope').value; };
+    if ($('clUpdLimit')) $('clUpdLimit').onchange = () => { _clState.updLimit = +$('clUpdLimit').value; };
+    if ($('clUpdForce')) $('clUpdForce').onchange = () => { _clState.updForce = $('clUpdForce').checked; };
+    if ($('clUpdRunBtn')) $('clUpdRunBtn').onclick = runCivitaiUpdateAudit;
+    return;
+  }
   const st = _clState.status || {};
   const res = _clState.result;
   const fL = (st.folders && st.folders.loras) || [];
@@ -5298,7 +5437,7 @@ function renderClassifyModal() {
         '</div>' +
       '</div>')
     : '';
-  body.innerHTML =
+  body.innerHTML = tabsHtml +
     '<div class="cl-bar">' +
       '<select id="clTarget" style="font-size:11.5px;padding:4px 7px">' +
         '<option value="remote"' + (_clState.target === 'remote' ? ' selected' : '') + '>5070 Ti (Illustrious)</option>' +
@@ -5319,6 +5458,7 @@ function renderClassifyModal() {
     '<div id="clStatusMsg" style="font-size:11.5px;color:var(--muted)"></div>' +
     tblHtml +
     footHtml;
+  body.querySelectorAll('[data-cltab]').forEach(b => { b.onclick = () => { _clState.tab = b.dataset.cltab; renderClassifyModal(); }; });
   const tg = $('clTarget'); if (tg) tg.onchange = () => { _clState.target = tg.value; openClassifyModal(); };
   const sc = $('clScope'); if (sc) sc.onchange = () => { _clState.scope = sc.value; };
   const ul = $('clUseLlm'); if (ul) ul.onchange = () => { _clState.useLlm = ul.checked; };
@@ -5409,6 +5549,9 @@ async function loadComfyStudioInfo(forceRemote = false) {
   const pMeta = fetch(BRIDGE + '/flux/remote-models-meta' + (forceRemote ? '?force=1' : ''), { cache: 'no-store' })
     .then(r => r.ok ? r.json() : null).catch(() => null)
     .then(meta => { if (meta && meta.ok) { _smModelsMeta = meta; reRenderIfOpen(); } });
+  const pUpd = fetch(BRIDGE + '/flux/civitai-updates', { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(u => { if (u && u.ok && u.has_cache) { _indexCivitUpdates(u.items); reRenderIfOpen(); } });
   const pSt = fetch(BRIDGE + '/flux/status', { cache: 'no-store' })
     .then(r => r.ok ? r.json() : null).catch(() => null)
     .then(st => {
@@ -5687,6 +5830,10 @@ function renderComfyMenu() {
           const smHit = smLookupAsset(curSub.k, it.id);
           const prevSrc = (smHit && smHit.preview) ? (BRIDGE + '/flux/sm-proxy?path=' + encodeURIComponent(smHit.preview)) : '';
           const hasMeta = !!(smHit && ((smHit.meta && smHit.meta.length) || smHit.preview));
+          const updHit = _lookupCivitUpdate(curSub.k, it.id);
+          const updBadgeHtml = (updHit && updHit.is_real_update)
+            ? ('<span class="mb-upd-badge" title="' + esc(updHit.update_label || 'True update available') + '">⬆</span>')
+            : '';
           const lObj = curSub.k === 'loras' && chk ? (c.selectedLoras || []).find(x => x.name === it.id) : null;
           const lAuto = !!(lObj && lObj.auto);
           const lVal = normLoraStr(lObj ? lObj.strength : 1.0).toFixed(2);
@@ -5707,6 +5854,7 @@ function renderComfyMenu() {
             return '<div class="mb-card' + (chk ? ' sel' : '') + '" data-mbid="' + esc(it.id) + '" title="' + esc(it.id) + '">' +
               '<div class="mb-thumb">' +
                 '<input type="checkbox" class="mb-chk-ov"' + (chk ? ' checked' : '') + ' aria-label="Select ' + esc(it.name) + '">' +
+                updBadgeHtml +
                 (prevSrc ? ('<img src="' + esc(prevSrc) + '" alt="' + esc(it.name) + '" loading="lazy">') : ('<span style="font-size:26px;opacity:.85">' + ico + '</span>')) +
                 '<button type="button" class="mb-info-btn" data-stop="1" data-mbinfo="' + esc(it.id) + '" data-mbname="' + esc(it.name) + '" title="' + (hasMeta ? 'Inspect model metadata & trigger words' : 'Inspect model info') + '">ⓘ</button>' +
               '</div>' +

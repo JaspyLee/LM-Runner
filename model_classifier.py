@@ -39,7 +39,9 @@ if str(Path(__file__).parent) not in sys.path:
 import lm_paths
 
 STATE_FILE: Path = lm_paths.JSON_DIR / "model_classifier_state.json"
+UPDATE_AUDIT_FILE: Path = lm_paths.JSON_DIR / "civitai_update_audit.json"
 _STATE_LOCK = threading.Lock()
+_UPDATE_LOCK = threading.Lock()
 _MOVE_PROBE_CACHE: dict[str, Any] = {"ts": 0.0, "url": "", "supported": False}
 _AUTO_SCAN_STATE: dict[str, Any] = {"last_ts": 0.0, "running": False}
 _AUTO_SCAN_LOCK = threading.Lock()
@@ -1127,3 +1129,668 @@ def maybe_trigger_auto_scan(debounce_secs: float = 45.0) -> None:
                 _AUTO_SCAN_STATE["running"] = False
 
     threading.Thread(target=_worker, daemon=True).start()
+
+
+# --- Track-Based CivitAI Listing-Type & True-Update Auditor ---
+# Distinguishes pure numerical progression, multi-model packs, multi-architecture pages,
+# AND hybrid pages that combine multiple models/architectures with numerical version lines.
+
+_ARCH_TOKEN_RE = re.compile(
+    r"^(?:il|ill|illustrious|xl|sdxl|pony|pdxl|noob|noobai|nai|flux|f1|f1d|flx|sd15|sd1\.?5|sd2|sd21|"
+    r"sd3|sd35|anima|krea|krea2|wan|v15|beta|alpha|release|version|ver|rev|build|edition|final|mix|model|lora)$",
+    re.I,
+)
+_VARIANT_TOKEN_RE = re.compile(
+    r"^(?:[ab]|fp16|bf16|fp8|fp32|int8|q4|q5|q6|q8|lite|full|pruned|ema|baked|vae|novae|no[-_]?vae|clip|inpaint|turbo|lightning|dmd2|lcm)$",
+    re.I,
+)
+_VER_NUM_RE = re.compile(r"(?:^|[\s_\-.])(?:v|ver|rev|r|t|b)?(\d+(?:\.\d+){0,2})(?:$|[\s_\-.])", re.I)
+
+
+def _norm_arch_family(base_model: str) -> str:
+    b = str(base_model or "").strip().lower()
+    if not b:
+        return "unknown"
+    if "illustrious" in b:
+        return "illustrious"
+    if "noob" in b:
+        return "noobai"
+    if "pony" in b:
+        return "pony"
+    if "krea" in b:
+        return "krea2"
+    if "anima" in b:
+        return "anima"
+    if "flux" in b:
+        return "flux"
+    if "wan" in b:
+        return "wan"
+    if "sd 3" in b or "sd3" in b:
+        return "sd3"
+    if "sd 2" in b or "sd2" in b:
+        return "sd21"
+    if "sd 1" in b or "sd1" in b:
+        return "sd15"
+    if "sdxl" in b or "xl" in b:
+        return "sdxl"
+    return re.sub(r"[^a-z0-9]+", "_", b).strip("_") or "other"
+
+
+def _parse_version_identity(ver_name: str, primary_file: str = "") -> dict[str, Any]:
+    """Extract (version_tuple, variant_tag, sub_identity) from a CivitAI version name."""
+    raw = str(ver_name or "").strip()
+    if not raw and primary_file:
+        raw = Path(primary_file).stem
+
+    # Normalize separators for tokenization while keeping decimal versions intact
+    s = re.sub(r"[()\[\]{},/\\|]+", " ", raw)
+    # Split joined tags like "ILv18.0B" or "v18B" -> "IL v18.0 B"
+    s = re.sub(r"(?<=[A-Za-z])(v\d+(?:\.\d+)*)", r" \1", s, flags=re.I)
+    s = re.sub(r"(\bv\d+(?:\.\d+)*)([ab])\b", r"\1 \2", s, flags=re.I)
+    # Tokenize on whitespace, underscores, hyphens
+    raw_toks = [t for t in re.split(r"[\s_\-]+", s) if t]
+
+    ver_tuple: tuple[int, ...] = ()
+    variant_tags: list[str] = []
+    core_toks: list[str] = []
+
+    for i, tok in enumerate(raw_toks):
+        tl = tok.lower()
+        # Explicit version token: v18.0, v2.1, v3, rev2, t1, ver1.5, r1
+        mv = re.fullmatch(r"(?:v|ver\.?|rev\.?|r|t)(\d+(?:\.\d+){0,2})", tl)
+        if mv and not ver_tuple:
+            parts = [int(x) for x in mv.group(1).split(".")]
+            # Strip trailing zero padding only for comparison convenience? Keep canonical padded tuple inside compare helper
+            ver_tuple = tuple(parts)
+            continue
+        # Bare decimal/integer version token (e.g. "18.0", "2.5", "11.1", or trailing "2")
+        if not ver_tuple and re.fullmatch(r"\d+\.\d+(?:\.\d+)?", tl):
+            ver_tuple = tuple(int(x) for x in tl.split("."))
+            continue
+        if not ver_tuple and re.fullmatch(r"\d{1,3}", tl) and (i == len(raw_toks) - 1 or (i > 0 and raw_toks[i - 1].lower() in ("v", "ver", "version", "rev", "r", "il", "xl", "pony", "noob", "flux"))):
+            ver_tuple = (int(tl),)
+            continue
+        # Trailing standalone variant marker (e.g. "A"/"B" in "IL v18.0 A", "fp16", "bf16", "baked")
+        if _VARIANT_TOKEN_RE.fullmatch(tl):
+            if len(tl) == 1 and not ver_tuple:
+                # Single-letter core name without a version number stays part of identity
+                core_toks.append(tl)
+            else:
+                variant_tags.append(tl)
+            continue
+        # Strip pure architecture / boilerplate words
+        if _ARCH_TOKEN_RE.fullmatch(tl):
+            continue
+        core_toks.append(tl)
+
+    # Clean sub_identity: empty string means "main model unnamed / pure versioned release" (e.g. "v2.1", "IL v18.0 B")
+    sub_id = "_".join(core_toks).strip("_")
+    # Treat pure version-only leftovers like "1.0" as main model
+    if re.fullmatch(r"[\d.]+", sub_id):
+        sub_id = ""
+    return {
+        "raw": raw,
+        "version_tuple": ver_tuple,
+        "variant_tag": " ".join(variant_tags),
+        "sub_identity": sub_id,
+    }
+
+
+def _cmp_ver_tuples(a: tuple[int, ...] | list[int], b: tuple[int, ...] | list[int]) -> int:
+    """Compare numeric version tuples normalizing trailing zeros: (18,) == (18, 0) < (18, 1)."""
+    if not a and not b:
+        return 0
+    ln = max(len(a), len(b))
+    pa = list(a) + [0] * (ln - len(a))
+    pb = list(b) + [0] * (ln - len(b))
+    return (pa > pb) - (pa < pb)
+
+
+def classify_civitai_listing(model_data: dict[str, Any]) -> dict[str, Any]:
+    """Classify a CivitAI /api/v1/models/{id} response into orthogonal tracks:
+      - single_version
+      - numerical_progression
+      - multi_model_pack
+      - multi_architecture
+      - hybrid_multi_and_numerical (BOTH multiple models/architectures AND numerical upgrades)
+    """
+    mid = model_data.get("id")
+    mname = str(model_data.get("name") or "").strip()
+    mtype = str(model_data.get("type") or "").strip()
+    nsfw = bool(model_data.get("nsfw"))
+    raw_vers = list(model_data.get("modelVersions") or [])
+
+    # Build normalized version rows sorted newest-first by createdAt (falling back to API order)
+    parsed_vers: list[dict[str, Any]] = []
+    for idx, v in enumerate(raw_vers):
+        if not isinstance(v, dict):
+            continue
+        vid = v.get("id")
+        vname = str(v.get("name") or "").strip()
+        bm = str(v.get("baseModel") or "").strip()
+        created = str(v.get("createdAt") or "").strip()
+        pfiles = [f.get("name") for f in (v.get("files") or []) if isinstance(f, dict) and f.get("type") in ("Model", "Archive", None) and f.get("name")]
+        pfile = str(pfiles[0] or "") if pfiles else ""
+        pid = _parse_version_identity(vname, primary_file=pfile)
+        arch = _norm_arch_family(bm)
+        parsed_vers.append({
+            "version_id": vid,
+            "name": vname,
+            "base_model": bm,
+            "arch_family": arch,
+            "created_at": created,
+            "primary_file": pfile,
+            "version_tuple": list(pid["version_tuple"]),
+            "variant_tag": pid["variant_tag"],
+            "sub_identity": pid["sub_identity"],
+            "api_order": idx,
+        })
+
+    # Sort newest-first by created_at (tie-break by api_order ascending)
+    parsed_vers.sort(key=lambda x: (x["created_at"] or "", -x["api_order"]), reverse=True)
+
+    # Group into tracks keyed by (arch_family, sub_identity)
+    tracks_map: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for pv in parsed_vers:
+        tk = (pv["arch_family"], pv["sub_identity"])
+        tracks_map.setdefault(tk, []).append(pv)
+
+    # Determine canonical sub-identities & architectures
+    sub_ids_nonempty = sorted({pv["sub_identity"] for pv in parsed_vers if pv["sub_identity"]})
+    all_sub_ids = sorted({pv["sub_identity"] for pv in parsed_vers})
+    archs = sorted({pv["arch_family"] for pv in parsed_vers if pv["arch_family"] != "unknown"})
+
+    # Check if ANY individual (arch, sub_id) track progresses numerically (2+ distinct version tuples)
+    track_has_num = False
+    tracks_out: list[dict[str, Any]] = []
+    for (arch, sub_id), tvers in tracks_map.items():
+        uniq_vt: list[tuple[int, ...]] = []
+        for tv in tvers:
+            vt = tuple(tv["version_tuple"])
+            if vt and not any(_cmp_ver_tuples(vt, ex) == 0 for ex in uniq_vt):
+                uniq_vt.append(vt)
+        is_num_track = len(uniq_vt) >= 2
+        if is_num_track:
+            track_has_num = True
+        # Latest inside track: prefer highest version_tuple if numeric, else newest created_at
+        if any(tv["version_tuple"] for tv in tvers):
+            t_sorted = sorted(
+                tvers,
+                key=lambda x: (tuple(x["version_tuple"]) + (0,) * (4 - len(x["version_tuple"])), x["created_at"] or "", -x["api_order"]),
+                reverse=True,
+            )
+        else:
+            t_sorted = list(tvers)
+        tracks_out.append({
+            "arch_family": arch,
+            "sub_identity": sub_id,
+            "count": len(tvers),
+            "is_numerical": is_num_track,
+            "latest_version_id": t_sorted[0]["version_id"],
+            "latest_name": t_sorted[0]["name"],
+            "latest_created_at": t_sorted[0]["created_at"],
+            "version_tuples": [list(vt) for vt in sorted(uniq_vt)],
+        })
+
+    # Also detect simple linear cross-arch migration (e.g. SimplePositiveXL: v1 SDXL -> v2 SDXL -> v3 Illustrious)
+    has_multiple_models = len(sub_ids_nonempty) >= 2 or (len(sub_ids_nonempty) >= 1 and "" in all_sub_ids and len(all_sub_ids) >= 2)
+    linear_migration = False
+    if len(archs) >= 2 and not has_multiple_models:
+        # Check if all numeric versions strictly advance with no overlapping version numbers across different archs
+        ver_by_arch: dict[str, list[tuple[int, ...]]] = {}
+        all_have_ver = all(bool(pv["version_tuple"]) for pv in parsed_vers)
+        for pv in parsed_vers:
+            ver_by_arch.setdefault(pv["arch_family"], []).append(tuple(pv["version_tuple"]))
+        if all_have_ver:
+            # Overlap check: do two archs share the same major/exact version (e.g. Pony v1.0 & Illustrious v1.0)?
+            seen_vts: dict[tuple[int, ...], str] = {}
+            overlap = False
+            for pv in parsed_vers:
+                vt = tuple(pv["version_tuple"])
+                pad = tuple(list(vt) + [0] * (3 - len(vt)))
+                if pad in seen_vts and seen_vts[pad] != pv["arch_family"]:
+                    overlap = True
+                    break
+                seen_vts[pad] = pv["arch_family"]
+            # Check chronological interleaving (A -> B -> A)
+            seq_archs = [pv["arch_family"] for pv in parsed_vers]
+            runs = []
+            for a in seq_archs:
+                if not runs or runs[-1] != a:
+                    runs.append(a)
+            interleaved = len(runs) > len(set(runs))
+            if (not overlap) and (not interleaved):
+                linear_migration = True
+
+    has_multiple_architectures = len(archs) >= 2 and not linear_migration
+    has_numerical_progression = track_has_num or (linear_migration and len(parsed_vers) >= 2)
+
+    if len(parsed_vers) <= 1:
+        listing_type = "single_version"
+    elif has_numerical_progression and (has_multiple_models or has_multiple_architectures):
+        listing_type = "hybrid_multi_and_numerical"
+    elif has_multiple_models:
+        listing_type = "multi_model_pack"
+    elif has_multiple_architectures:
+        listing_type = "multi_architecture"
+    elif has_numerical_progression:
+        listing_type = "numerical_progression"
+    else:
+        listing_type = "multi_model_pack"
+
+    tracks_out.sort(key=lambda t: t.get("latest_created_at") or "", reverse=True)
+    return {
+        "model_id": mid,
+        "model_name": mname,
+        "model_type": mtype,
+        "nsfw": nsfw,
+        "listing_type": listing_type,
+        "has_numerical_progression": bool(has_numerical_progression),
+        "has_multiple_models": bool(has_multiple_models),
+        "has_multiple_architectures": bool(has_multiple_architectures),
+        "version_count": len(parsed_vers),
+        "track_count": len(tracks_out),
+        "architectures": archs,
+        "sub_identities": sub_ids_nonempty,
+        "tracks": tracks_out,
+        "versions_summary": parsed_vers,
+        "civitai_url": f"https://civitai.com/models/{mid}" if mid else "",
+        "cached_at": int(time.time()),
+    }
+
+
+def evaluate_installed_update(installed: dict[str, Any], listing: dict[str, Any] | None) -> dict[str, Any]:
+    """Compare a single installed model against its CivitAI listing using track-aware matching."""
+    base_res = {
+        "path": installed.get("path") or "",
+        "name": installed.get("name") or "",
+        "category": installed.get("category") or "",
+        "model_id": installed.get("model_id"),
+        "installed_version_id": installed.get("version_id"),
+        "installed_version_name": installed.get("version_name") or "",
+        "installed_base_model": installed.get("base_model") or "",
+        "installed_arch": _norm_arch_family(installed.get("base_model") or ""),
+        "installed_sub_identity": "",
+        "listing_type": "no_civitai_page",
+        "has_numerical_progression": False,
+        "has_multiple_models": False,
+        "has_multiple_architectures": False,
+        "civitai_url": f"https://civitai.com/models/{installed['model_id']}" if installed.get("model_id") else "",
+        "civitai_name": "",
+        "version_count": 0,
+        "update_status": "no_civitai_page",
+        "is_real_update": False,
+        "update_label": "No CivitAI page linked",
+        "latest_matching_version": None,
+        "latest_page_version": None,
+        "other_newer_uploads": [],
+    }
+    if not listing or not isinstance(listing, dict) or not listing.get("versions_summary"):
+        return base_res
+
+    vers = list(listing["versions_summary"])
+    inst_vid = installed.get("version_id")
+    inst_row = None
+    if inst_vid is not None:
+        inst_row = next((v for v in vers if str(v.get("version_id")) == str(inst_vid)), None)
+    if inst_row is None and installed.get("version_name"):
+        inm = str(installed["version_name"]).strip().lower()
+        iarch = _norm_arch_family(installed.get("base_model") or "")
+        inst_row = next(
+            (v for v in vers if v["name"].strip().lower() == inm and (iarch == "unknown" or v["arch_family"] == iarch)),
+            None,
+        )
+    if inst_row is not None:
+        i_arch = inst_row["arch_family"]
+        i_sub = inst_row["sub_identity"]
+        i_vt = tuple(inst_row["version_tuple"])
+        i_created = inst_row["created_at"] or ""
+        i_order = int(inst_row.get("api_order", 0))
+    else:
+        pid = _parse_version_identity(installed.get("version_name") or "", primary_file=installed.get("name") or "")
+        i_arch = _norm_arch_family(installed.get("base_model") or "")
+        i_sub = pid["sub_identity"]
+        i_vt = tuple(pid["version_tuple"])
+        i_created = ""
+        i_order = 999999
+
+    page_latest = vers[0]
+    base_res.update({
+        "model_id": listing.get("model_id") or base_res["model_id"],
+        "installed_arch": i_arch,
+        "installed_sub_identity": i_sub,
+        "listing_type": listing.get("listing_type") or "single_version",
+        "has_numerical_progression": bool(listing.get("has_numerical_progression")),
+        "has_multiple_models": bool(listing.get("has_multiple_models")),
+        "has_multiple_architectures": bool(listing.get("has_multiple_architectures")),
+        "civitai_url": listing.get("civitai_url") or base_res["civitai_url"],
+        "civitai_name": listing.get("model_name") or "",
+        "version_count": int(listing.get("version_count") or len(vers)),
+        "latest_page_version": {
+            "version_id": page_latest["version_id"],
+            "name": page_latest["name"],
+            "base_model": page_latest["base_model"],
+            "created_at": page_latest["created_at"][:10],
+        },
+    })
+
+    # Collect versions in the EXACT SAME (arch_family, sub_identity) track
+    same_track = [v for v in vers if v["arch_family"] == i_arch and v["sub_identity"] == i_sub]
+    other_newer_arch = []
+    other_newer_sib = []
+    for v in vers:
+        if inst_row is not None and str(v.get("version_id")) == str(inst_row.get("version_id")):
+            continue
+        is_newer_time = (
+            (v["created_at"] or "") > i_created
+            if (v["created_at"] and i_created)
+            else int(v.get("api_order", 0)) < i_order
+        )
+        if not is_newer_time:
+            continue
+        if v["sub_identity"] == i_sub and v["arch_family"] != i_arch:
+            other_newer_arch.append(v)
+        elif v["sub_identity"] != i_sub:
+            other_newer_sib.append(v)
+
+    other_summary = [
+        {"name": x["name"], "base_model": x["base_model"], "kind": ("other_arch" if x["sub_identity"] == i_sub else "sibling")}
+        for x in (other_newer_arch + other_newer_sib)[:4]
+    ]
+    base_res["other_newer_uploads"] = other_summary
+
+    # 1. Check same track for a genuine numerical upgrade or same-version variant
+    higher_same: list[dict[str, Any]] = []
+    same_ver_variants: list[dict[str, Any]] = []
+    for v in same_track:
+        if inst_row is not None and str(v.get("version_id")) == str(inst_row.get("version_id")):
+            continue
+        v_vt = tuple(v["version_tuple"])
+        if i_vt and v_vt:
+            cmp_r = _cmp_ver_tuples(v_vt, i_vt)
+            if cmp_r > 0:
+                higher_same.append(v)
+            elif cmp_r == 0:
+                same_ver_variants.append(v)
+        else:
+            is_newer_time = (
+                (v["created_at"] or "") > i_created
+                if (v["created_at"] and i_created)
+                else int(v.get("api_order", 0)) < i_order
+            )
+            if is_newer_time:
+                higher_same.append(v)
+
+    if higher_same:
+        higher_same.sort(
+            key=lambda x: (tuple(x["version_tuple"]) + (0,) * (4 - len(x["version_tuple"])), x["created_at"] or "", -int(x.get("api_order", 0))),
+            reverse=True,
+        )
+        best = higher_same[0]
+        base_res.update({
+            "update_status": "real_update",
+            "is_real_update": True,
+            "update_label": f"Update available: {best['name']}" + (f" (+{len(other_summary)} other)" if other_summary else ""),
+            "latest_matching_version": {
+                "version_id": best["version_id"],
+                "name": best["name"],
+                "base_model": best["base_model"],
+                "created_at": best["created_at"][:10],
+            },
+        })
+        return base_res
+
+    if same_ver_variants and (other_newer_arch or other_newer_sib or (page_latest and str(page_latest.get("version_id")) != str(inst_vid))):
+        # Only report same_version_variant when there's actually a sibling variant listed ahead of us
+        if any(str(v.get("version_id")) == str(page_latest.get("version_id")) for v in same_ver_variants) or (not other_newer_arch and not other_newer_sib):
+            var0 = same_ver_variants[0]
+            base_res.update({
+                "update_status": "same_version_variant",
+                "is_real_update": False,
+                "update_label": f"Same version variant on page: {var0['name']}",
+                "latest_matching_version": {
+                    "version_id": var0["version_id"],
+                    "name": var0["name"],
+                    "base_model": var0["base_model"],
+                    "created_at": var0["created_at"][:10],
+                },
+            })
+            return base_res
+
+    if other_newer_arch and not other_newer_sib:
+        a0 = other_newer_arch[0]
+        archs_lbl = ", ".join(sorted({x["base_model"] or x["arch_family"] for x in other_newer_arch[:3]}))
+        base_res.update({
+            "update_status": "other_architecture_upload",
+            "is_real_update": False,
+            "update_label": f"Different arch only: {a0['name']} ({archs_lbl})",
+        })
+        return base_res
+
+    if other_newer_sib:
+        s0 = other_newer_sib[0]
+        extra = f" (+{len(other_newer_sib) - 1} more)" if len(other_newer_sib) > 1 else ""
+        if other_newer_arch:
+            base_res.update({
+                "update_status": "new_sibling_upload",
+                "is_real_update": False,
+                "update_label": f"Other pack/arch upload: {s0['name']}{extra}",
+            })
+        else:
+            base_res.update({
+                "update_status": "new_sibling_upload",
+                "is_real_update": False,
+                "update_label": f"Pack sibling upload: {s0['name']}{extra}",
+            })
+        return base_res
+
+    base_res.update({
+        "update_status": "up_to_date",
+        "is_real_update": False,
+        "update_label": "Up to date",
+    })
+    return base_res
+
+
+def _load_update_audit_cache() -> dict[str, Any]:
+    try:
+        if UPDATE_AUDIT_FILE.is_file():
+            d = json.loads(UPDATE_AUDIT_FILE.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                return d
+    except Exception:
+        pass
+    return {"checked_at": 0, "models_by_id": {}, "items": [], "summary": {}}
+
+
+def _save_update_audit_cache(data: dict[str, Any]) -> None:
+    try:
+        UPDATE_AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = UPDATE_AUDIT_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(UPDATE_AUDIT_FILE)
+    except Exception:
+        pass
+
+
+def get_cached_update_audit() -> dict[str, Any]:
+    """Return the most recently persisted CivitAI listing-type & update audit without hitting network."""
+    with _UPDATE_LOCK:
+        d = _load_update_audit_cache()
+    items = list(d.get("items") or [])
+    return {
+        "ok": True,
+        "has_cache": bool(items),
+        "checked_at": d.get("checked_at") or 0,
+        "summary": d.get("summary") or {},
+        "items": items,
+    }
+
+
+def audit_civitai_updates(
+    scope: str = "all",
+    force: bool = False,
+    limit: int = 0,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Audit installed 5070 Ti models against CivitAI API to label listing types
+    (including hybrid multi-model + numerical pages) and detect TRUE same-track updates."""
+    import model_guide_tools
+    t0 = time.time()
+    url = base_url
+    if not url:
+        url, enabled = _remote_base_url()
+        if not enabled:
+            return {"ok": False, "error": "Remote 5070 Ti peer is offline or disabled."}
+
+    m_url = url.rstrip("/") + "/sm-api/models/manifest"
+    with urllib.request.urlopen(urllib.request.Request(m_url, headers={"User-Agent": "LM-Runner/1.0"}), timeout=14.0) as r:
+        man = json.loads(r.read().decode("utf-8", errors="replace"))
+    files = man.get("files") if isinstance(man, dict) and isinstance(man.get("files"), list) else []
+
+    scope_l = str(scope or "all").strip().lower()
+    want_prefixes = (
+        ("lora/",) if scope_l in ("lora", "loras")
+        else (("stablediffusion/",) if scope_l in ("ckpt", "checkpoint", "checkpoints")
+              else (("embeddings/",) if scope_l in ("ti", "tis", "embedding", "embeddings")
+                    else ("lora/", "stablediffusion/", "embeddings/")))
+    )
+
+    sidecars_by_key: dict[str, list[str]] = {}
+    model_files: list[str] = []
+    for item in files:
+        rel = str((item.get("path") if isinstance(item, dict) else item) or "").replace("\\", "/").lstrip("/")
+        if not rel or ".." in rel:
+            continue
+        low = rel.lower()
+        if not low.startswith(want_prefixes):
+            continue
+        if low.endswith(_SIDECAR_EXTS):
+            sidecars_by_key.setdefault(_stem_for_sidecar(rel), []).append(rel)
+        elif low.endswith(_MODEL_EXTS):
+            model_files.append(rel)
+
+    model_files.sort(key=str.lower)
+    total_scanned_pool = len(model_files)
+    if limit and int(limit) > 0:
+        model_files = model_files[:int(limit)]
+
+    def _read_installed(mp: str) -> dict[str, Any]:
+        low = mp.lower()
+        cat = "loras" if low.startswith("lora/") else ("checkpoints" if low.startswith("stablediffusion/") else "embeddings")
+        scs = sorted(
+            sidecars_by_key.get(_stem_for_sidecar(mp), []),
+            key=lambda x: (0 if x.lower().endswith(".cm-info.json") else (1 if x.lower().endswith(".civitai.info") else 2)),
+        )
+        mid = vid = None
+        vname = bm = sha256 = ""
+        for sp in scs[:2]:
+            try:
+                u = url.rstrip("/") + "/sm-models/" + urllib.parse.quote(sp, safe="/")
+                obj = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "LM-Runner/1.0"}), timeout=8.0).read().decode("utf-8", errors="replace"))
+                if not isinstance(obj, dict):
+                    continue
+                if mid is None and (obj.get("ModelId") or obj.get("modelId")):
+                    mid = int(obj.get("ModelId") or obj.get("modelId"))
+                if vid is None and (obj.get("VersionId") or obj.get("modelVersionId")):
+                    vid = int(obj.get("VersionId") or obj.get("modelVersionId"))
+                if not vname and obj.get("VersionName"):
+                    vname = str(obj["VersionName"]).strip()
+                if not bm and (obj.get("BaseModel") or obj.get("sd version")):
+                    bm = str(obj.get("BaseModel") or obj.get("sd version")).strip()
+                if not sha256:
+                    hashes = obj.get("Hashes") if isinstance(obj.get("Hashes"), dict) else {}
+                    sha256 = str(hashes.get("SHA256") or obj.get("sha256") or "").strip().upper()
+            except Exception:
+                continue
+        return {
+            "path": mp,
+            "name": mp.rsplit("/", 1)[-1],
+            "category": cat,
+            "model_id": mid,
+            "version_id": vid,
+            "version_name": vname,
+            "base_model": bm,
+            "sha256": sha256,
+        }
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        installed_list = list(ex.map(_read_installed, model_files))
+
+    # Resolve missing ModelId via SHA256 lookup where available (polite small batch)
+    with _UPDATE_LOCK:
+        cache = _load_update_audit_cache()
+    models_by_id: dict[str, dict[str, Any]] = dict(cache.get("models_by_id") or {})
+    now = time.time()
+    ttl = 6 * 3600.0
+
+    need_hash = [x for x in installed_list if not x["model_id"] and x["sha256"]][:20]
+    if need_hash:
+        def _lookup_hash(inst: dict[str, Any]) -> None:
+            data, _, _ = model_guide_tools._civitai_api_get(f"/api/v1/model-versions/by-hash/{inst['sha256']}", timeout=8.0)
+            if isinstance(data, dict) and data.get("modelId"):
+                inst["model_id"] = int(data["modelId"])
+                if not inst["version_id"] and data.get("id"):
+                    inst["version_id"] = int(data["id"])
+                if not inst["base_model"] and data.get("baseModel"):
+                    inst["base_model"] = str(data["baseModel"])
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            list(ex.map(_lookup_hash, need_hash))
+
+    uniq_mids = sorted({int(x["model_id"]) for x in installed_list if x.get("model_id")})
+    to_fetch = []
+    for mid in uniq_mids:
+        cached = models_by_id.get(str(mid))
+        if (not force) and isinstance(cached, dict) and (now - float(cached.get("cached_at") or 0)) < ttl:
+            continue
+        to_fetch.append(mid)
+
+    def _fetch_civit(mid: int) -> tuple[str, dict[str, Any] | None]:
+        data, _, _ = model_guide_tools._civitai_api_get(f"/api/v1/models/{mid}", timeout=10.0)
+        if not data or not isinstance(data, dict):
+            return str(mid), None
+        return str(mid), classify_civitai_listing(data)
+
+    fetched_count = 0
+    if to_fetch:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for k, listing in ex.map(_fetch_civit, to_fetch):
+                if listing is not None:
+                    models_by_id[k] = listing
+                    fetched_count += 1
+
+    items = []
+    by_listing: dict[str, int] = {}
+    by_status: dict[str, int] = {}
+    for inst in installed_list:
+        lst = models_by_id.get(str(inst["model_id"])) if inst.get("model_id") else None
+        ev = evaluate_installed_update(inst, lst)
+        items.append(ev)
+        by_listing[ev["listing_type"]] = by_listing.get(ev["listing_type"], 0) + 1
+        by_status[ev["update_status"]] = by_status.get(ev["update_status"], 0) + 1
+
+    summary = {
+        "total_pool": total_scanned_pool,
+        "audited": len(items),
+        "unique_civitai_pages": len(uniq_mids),
+        "fetched_fresh": fetched_count,
+        "by_listing_type": by_listing,
+        "by_update_status": by_status,
+        "secs": round(time.time() - t0, 2),
+    }
+    saved = {
+        "checked_at": int(time.time()),
+        "models_by_id": models_by_id,
+        "summary": summary,
+        "items": items,
+    }
+    with _UPDATE_LOCK:
+        _save_update_audit_cache(saved)
+
+    return {
+        "ok": True,
+        "has_cache": True,
+        "checked_at": saved["checked_at"],
+        "summary": summary,
+        "items": items,
+    }

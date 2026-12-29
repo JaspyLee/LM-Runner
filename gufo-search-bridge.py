@@ -1181,6 +1181,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, model_classifier.get_status(target=tgt))
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if parsed_req.path == "/flux/civitai-updates":
+            try:
+                import model_classifier
+                return self._send(200, model_classifier.get_cached_update_audit())
+            except Exception as e:
+                return self._send(500, {"ok": False, "items": [], "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/remote-models-meta":
             try:
                 import comfy_tools
@@ -1865,6 +1871,19 @@ class Handler(BaseHTTPRequestHandler):
                     use_llm=(req.get("use_llm", True) is not False),
                     limit=int(req.get("limit") or 0),
                     target=tgt,
+                )
+                return self._send(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/civitai-updates":
+            try:
+                import model_classifier
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 100_000 else b"{}")
+                res = model_classifier.audit_civitai_updates(
+                    scope=str(req.get("scope") or "all"),
+                    force=bool(req.get("force")),
+                    limit=int(req.get("limit") or 0),
                 )
                 return self._send(200 if res.get("ok") else 502, res)
             except Exception as e:

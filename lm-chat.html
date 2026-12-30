@@ -967,12 +967,14 @@ html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; jus
 #duoBotGuard { position: fixed; bottom: 0; left: 0; right: 0; height: 1px; pointer-events: none; background: none; overflow: visible; z-index: 2147483647; }
 #duoBotGuard > div { position: absolute; bottom: 0; left: 0; width: 200vw; height: 100%; pointer-events: none; background: none; }
 /* Slash command & @mention palette + interactive Claude Code / Antigravity action cards */
-#cmdMenu { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); max-height: 260px; overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.22); padding: 4px; z-index: 90; }
-.cmd-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); padding: 7px 10px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px; }
+#cmdMenu { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); max-height: 260px; overflow-y: auto; background: color-mix(in srgb, var(--panel) 84%, transparent); backdrop-filter: blur(18px) saturate(145%); -webkit-backdrop-filter: blur(18px) saturate(145%); border: 1px solid color-mix(in srgb, var(--line) 80%, rgba(255,255,255,.16)); border-radius: 12px; box-shadow: 0 14px 36px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.08); padding: 4px; z-index: 90; }
+:root[data-theme="cyber"] #cmdMenu { background: rgba(10, 14, 24, .82); border-color: rgba(25, 230, 255, .26); }
+:root[data-theme="amber"] #cmdMenu { background: rgba(20, 13, 8, .84); border-color: rgba(232, 145, 58, .26); }
+.cmd-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 7px 10px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px; }
 .cmd-item:hover, .cmd-item.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .cmd-item .ck { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .cmd-item .cd { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmd-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding: 5px 10px 6px; font-size: 10.5px; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); margin-bottom: 2px; letter-spacing: .01em; }
+.cmd-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px 6px; font-size: 10.5px; color: color-mix(in srgb, var(--text) 78%, var(--muted)); background: color-mix(in srgb, var(--panel) 72%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-radius: 8px 8px 0 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); margin-bottom: 2px; letter-spacing: .01em; }
 .dan-legend { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .dan-leg-it { display: inline-flex; align-items: center; gap: 3.5px; white-space: nowrap; }
 .dan-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
@@ -989,10 +991,10 @@ html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; jus
 .dan-right { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; }
 .dan-slot { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--line) 65%, transparent); color: var(--muted); white-space: nowrap; }
 .dan-cnt { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
-.cmd-card { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--bg) 60%, var(--card)); font-size: 13px; }
+.cmd-card { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--bg) 60%, var(--panel)); font-size: 13px; }
 .cmd-card .ch { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-weight: 600; }
 .cmd-card .cacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.cmd-card .cacts button { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; font-size: 12px; }
+.cmd-card .cacts button { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; }
 .cmd-card .cacts button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .cmd-card pre { margin: 6px 0 0; max-height: 200px; overflow: auto; font-size: 11.5px; padding: 8px; border-radius: 6px; background: rgba(0,0,0,.15); }
 .flux-gallery { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }

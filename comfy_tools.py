@@ -2112,6 +2112,17 @@ def vision_caption_and_tag_image(
     except Exception as e:
         return {"ok": False, "error": f"Failed to encode image: {e}"}
 
+    # Load local Danbooru Tag Taxonomy knowledge for taxonomy-aware vision tagging
+    _dt_mod = None
+    _dt_guide = ""
+    try:
+        import danbooru_tags as _dt_mod
+        if _dt_mod.ensure_loaded_sync():
+            _dt_guide = _dt_mod.build_vision_taxonomy_prompt_guide(prior_desc)
+    except Exception:
+        _dt_mod = None
+        _dt_guide = ""
+
     sys_msg = (
         "You are an expert visual tagger and image-prompt engineer.\n"
         "Inspect the attached image carefully and write ONE crisp, concrete, image-model-friendly description "
@@ -2128,8 +2139,9 @@ def vision_caption_and_tag_image(
         "- REMOVE any prompt element, creature, object, color, or detail that did NOT actually render in the image.\n"
         "- CORRECT details that rendered differently than requested.\n"
         "- REORGANIZE and REPLACE the entire description cleanly — zero duplication, zero leftover stale phrases.\n"
-        "- Write directly in natural descriptive phrases/tags suitable for feeding back into an image generator.\n"
+        "- Write directly in comma-separated canonical Danbooru tags and concise descriptive phrases suitable for feeding back into an image generator.\n"
         "- No preamble ('This image shows...'), no markdown fences, no bullet lists, no meta-commentary."
+        + _dt_guide
     )
     user_txt = (
         (f"PRIOR PROMPT / DESCRIPTION METADATA (reorganize and replace inaccurate or missing elements with what is visibly in the image):\n{prior_desc}\n\n" if prior_desc else "")
@@ -2193,6 +2205,16 @@ def vision_caption_and_tag_image(
             return {"ok": False, "skipped": True, "reason": "Active LLM is text-only (no vision input support)"}
         return {"ok": False, "skipped": True, "reason": last_err or "Vision LLM unavailable"}
 
+    # Canonicalize & order recognized Danbooru tags using the local taxonomy DB
+    danbooru_info = {"caption": caption, "danbooru_tags": [], "matched_count": 0, "canonicalized_count": 0}
+    if _dt_mod is not None:
+        try:
+            danbooru_info = _dt_mod.canonicalize_vision_tags(caption)
+            if danbooru_info.get("caption"):
+                caption = danbooru_info["caption"]
+        except Exception:
+            pass
+
     # Atomically rewrite PNG metadata preserving ComfyUI `prompt` & `workflow` chunks verbatim
     written_to_png = False
     replace_keys = {"Description", "Comment", "lmrunner_vision_caption", "lmrunner_meta"}
@@ -2219,6 +2241,7 @@ def vision_caption_and_tag_image(
             meta_obj.update({
                 "vision_caption": caption,
                 "vision_model": used_mid,
+                "vision_danbooru_tags": danbooru_info.get("danbooru_tags") or [],
                 "original_prompt": str(original_prompt or ""),
                 "director_prompt": str(director_prompt or ""),
                 "negative_prompt": str(negative_prompt or ""),
@@ -2256,6 +2279,9 @@ def vision_caption_and_tag_image(
             "secs": round(time.time() - t0, 2),
             "written_to_png": False,
             "reorganized": bool(prior_desc),
+            "danbooru_tags": danbooru_info.get("danbooru_tags") or [],
+            "danbooru_matched": int(danbooru_info.get("matched_count") or 0),
+            "danbooru_canonicalized": int(danbooru_info.get("canonicalized_count") or 0),
             "write_error": f"{type(e).__name__}: {e}",
         }
 
@@ -2266,6 +2292,9 @@ def vision_caption_and_tag_image(
         "secs": round(time.time() - t0, 2),
         "written_to_png": written_to_png,
         "reorganized": bool(prior_desc),
+        "danbooru_tags": danbooru_info.get("danbooru_tags") or [],
+        "danbooru_matched": int(danbooru_info.get("matched_count") or 0),
+        "danbooru_canonicalized": int(danbooru_info.get("canonicalized_count") or 0),
     }
 
 

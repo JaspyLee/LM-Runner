@@ -122,6 +122,8 @@ _SOURCE = ""
 _TAGS: list[tuple[str, str, str, str, int, tuple[str, ...], str]] = []
 _TAG_BUCKETS: dict[str, list[int]] = {}
 _ALIAS_BUCKETS: dict[str, list[tuple[int, str]]] = {}
+_EXACT_TAG: dict[str, int] = {}
+_EXACT_ALIAS: dict[str, int] = {}
 
 
 def _fmt_count(n: int) -> str:
@@ -179,7 +181,7 @@ def _parse_aliases(raw: str) -> tuple[str, ...]:
 
 
 def _load_from_disk(source_hint: str = "") -> None:
-    global _TAGS, _TAG_BUCKETS, _ALIAS_BUCKETS, _SOURCE, _READY, _ERROR
+    global _TAGS, _TAG_BUCKETS, _ALIAS_BUCKETS, _EXACT_TAG, _EXACT_ALIAS, _SOURCE, _READY, _ERROR
     rows: list[tuple[str, str, str, str, int, tuple[str, ...], str]] = []
     source = source_hint
     with CSV_PATH.open("r", encoding="utf-8", errors="replace", newline="") as fh:
@@ -223,13 +225,19 @@ def _load_from_disk(source_hint: str = "") -> None:
     rows.sort(key=lambda x: x[4], reverse=True)
     tag_buckets: dict[str, list[int]] = {}
     alias_buckets: dict[str, list[tuple[int, str]]] = {}
+    exact_tag: dict[str, int] = {}
+    exact_alias: dict[str, int] = {}
 
     for idx, entry in enumerate(rows):
         tag = entry[0]
+        if tag not in exact_tag:
+            exact_tag[tag] = idx
         if len(tag) >= 2:
             p = tag[:2]
             tag_buckets.setdefault(p, []).append(idx)
         for a in entry[5]:
+            if a not in exact_alias:
+                exact_alias[a] = idx
             if len(a) >= 2:
                 ap = a[:2]
                 alias_buckets.setdefault(ap, []).append((idx, a))
@@ -238,6 +246,8 @@ def _load_from_disk(source_hint: str = "") -> None:
         _TAGS = rows
         _TAG_BUCKETS = tag_buckets
         _ALIAS_BUCKETS = alias_buckets
+        _EXACT_TAG = exact_tag
+        _EXACT_ALIAS = exact_alias
         _SOURCE = source
         _READY = True
         _ERROR = ""
@@ -434,6 +444,195 @@ def search_tags(query: str, limit: int = 14) -> dict[str, Any]:
         "source": _SOURCE,
         "query": raw_q,
         "items": ordered,
+    }
+
+
+_SLOT_ORDER = {
+    "appearance:demographics": 1,
+    "other:character": 2,
+    "other:copyright": 3,
+    "appearance:hair": 4,
+    "appearance:eyes": 5,
+    "appearance:anatomy": 6,
+    "clothing:outfit": 7,
+    "clothing:top": 8,
+    "clothing:bottom": 9,
+    "clothing:underwear": 10,
+    "clothing:legwear": 11,
+    "clothing:footwear": 12,
+    "clothing:headwear": 13,
+    "clothing:eyewear": 14,
+    "clothing:accents": 15,
+    "equipment:weapon": 16,
+    "equipment:handheld": 17,
+    "pose:posture": 18,
+    "pose:expression": 19,
+    "pose:gesture": 20,
+    "pose:kinetic": 21,
+    "pose:combat": 22,
+    "pose:interaction": 23,
+    "pose:physiological": 24,
+    "pose:camera": 25,
+    "creature:animal": 26,
+    "scenery:setting": 27,
+    "scenery:props": 28,
+    "scenery:atmosphere": 29,
+    "other:style": 30,
+    "other:layout": 31,
+    "other:meta": 32,
+}
+
+_WEIGHT_WRAP_RE = re.compile(r"^\s*[\(\[\{]+\s*(.*?)\s*(?::\s*-?\d+(?:\.\d+)?)?\s*[\)\]\}]+\s*$")
+_SKIP_PROMPT_TOK_RE = re.compile(r"^(?:<[^>]+>|embedding:\S+|--\S+)$", re.I)
+
+
+def _strip_prompt_token(raw: str) -> str:
+    s = (raw or "").strip().strip("`\"'")
+    for _ in range(3):
+        m = _WEIGHT_WRAP_RE.match(s)
+        if not m:
+            break
+        s = m.group(1).strip()
+    return s.strip(" .,;:!?")
+
+
+def lookup_tag(token: str) -> dict[str, Any] | None:
+    """Exact O(1) lookup against canonical Danbooru tags and aliases."""
+    if not _READY:
+        return None
+    s = _strip_prompt_token(token).lower()
+    if not s or len(s) < 2 or _SKIP_PROMPT_TOK_RE.match(s):
+        return None
+    cand_under = "_".join(p for p in s.replace(" ", "_").replace("-", "_").split("_") if p)
+    idx = _EXACT_TAG.get(cand_under)
+    if idx is not None:
+        return _to_item(_TAGS[idx], alias="")
+    idx = _EXACT_TAG.get(s)
+    if idx is not None:
+        return _to_item(_TAGS[idx], alias="")
+    idx = _EXACT_ALIAS.get(cand_under)
+    if idx is not None:
+        return _to_item(_TAGS[idx], alias=cand_under)
+    idx = _EXACT_ALIAS.get(s)
+    if idx is not None:
+        return _to_item(_TAGS[idx], alias=s)
+    return None
+
+
+def extract_known_tags(text: str, max_tags: int = 35) -> list[dict[str, Any]]:
+    """Extract verified canonical Danbooru tags present in a prompt or caption."""
+    if not _READY or not text:
+        return []
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    parts = re.split(r"[,;\r\n]+", str(text))
+    for part in parts:
+        cleaned = _strip_prompt_token(part)
+        if not cleaned or _SKIP_PROMPT_TOK_RE.match(cleaned):
+            continue
+        hit = lookup_tag(cleaned)
+        if hit and hit["tag"] not in seen:
+            seen.add(hit["tag"])
+            found.append(hit)
+            if len(found) >= max_tags:
+                break
+            continue
+        # Fallback: check 2-3 word sliding sub-phrases for natural-language prompts
+        words = cleaned.split()
+        if 2 <= len(words) <= 18:
+            for win in (3, 2):
+                for i in range(0, len(words) - win + 1):
+                    sub = " ".join(words[i:i + win])
+                    sub_hit = lookup_tag(sub)
+                    if sub_hit and sub_hit["tag"] not in seen:
+                        seen.add(sub_hit["tag"])
+                        found.append(sub_hit)
+                        if len(found) >= max_tags:
+                            return found
+    return found
+
+
+def build_vision_taxonomy_prompt_guide(prior_text: str = "") -> str:
+    """Return a concise Danbooru Tag Taxonomy guide for the Director's Vision tagger."""
+    guide = (
+        "\n\nDANBOORU TAG TAXONOMY KNOWLEDGE (Mexes/danbooru-tag-taxonomy):\n"
+        "Prefer canonical, widely-used Danbooru tag vocabulary (lowercase, space-separated phrases) "
+        "ordered by taxonomy slot:\n"
+        "- appearance:demographics & other:character / other:copyright (e.g. 1girl, solo, 1boy, hatsune miku)\n"
+        "- appearance:hair / eyes / anatomy (e.g. long hair, twintails, blue eyes, animal ears)\n"
+        "- clothing:* & equipment:* (e.g. pleated skirt, school uniform, thighhighs, sword, holding cup)\n"
+        "- pose:posture / expression / gesture / kinetic / camera (e.g. standing, smile, blush, looking at viewer, cowboy shot)\n"
+        "- scenery:setting / props / atmosphere (e.g. shrine, outdoors, twilight, cherry blossoms, lens flare)\n"
+        "- other:style / other:meta / quality (e.g. anime, painterly, monochrome, depth of field, cinematic lighting)\n"
+        "You may include concise natural-language descriptors for lighting, textures, or specific actions "
+        "when no single Danbooru tag captures what is visible."
+    )
+    if _READY and prior_text:
+        verified = extract_known_tags(prior_text, max_tags=28)
+        if verified:
+            ref_list = ", ".join(f"{t['display']} [{t['slot']}]" for t in verified)
+            guide += (
+                "\nVERIFIED DANBOORU TAGS FROM PRIOR PROMPT (keep ONLY the ones actually visibly rendered; drop/replace any missing ones):\n"
+                + ref_list
+            )
+    return guide
+
+
+def canonicalize_vision_tags(raw_caption: str) -> dict[str, Any]:
+    """Normalize aliases in a vision caption into canonical Danbooru tags, deduplicate,
+    order verified Danbooru tags by taxonomy slot, and preserve free-form descriptive phrases."""
+    txt = str(raw_caption or "").strip()
+    if not txt or not _READY:
+        return {"caption": txt, "danbooru_tags": [], "matched_count": 0, "canonicalized_count": 0}
+
+    parts = [p for p in re.split(r"[,;\r\n]+", txt) if p.strip()]
+    matched_entries: list[tuple[int, int, dict[str, Any]]] = []
+    free_phrases: list[str] = []
+    seen_tags: set[str] = set()
+    seen_free: set[str] = set()
+    canonicalized_count = 0
+
+    for order_idx, raw_part in enumerate(parts):
+        cleaned = _strip_prompt_token(raw_part)
+        if not cleaned:
+            continue
+        hit = lookup_tag(cleaned)
+        if hit:
+            tkey = hit["tag"]
+            if tkey in seen_tags:
+                continue
+            seen_tags.add(tkey)
+            if hit.get("alias"):
+                canonicalized_count += 1
+            slot_rank = _SLOT_ORDER.get(hit["slot"], 35)
+            matched_entries.append((slot_rank, order_idx, hit))
+        else:
+            norm_free = cleaned.lower()
+            if norm_free in seen_free:
+                continue
+            seen_free.add(norm_free)
+            free_phrases.append(cleaned)
+
+    matched_entries.sort(key=lambda x: (x[0], x[1]))
+    ordered_tags = [x[2] for x in matched_entries]
+    out_parts = [t["display"] for t in ordered_tags] + free_phrases
+    rebuilt = ", ".join(out_parts) if out_parts else txt
+    slim_tags = [
+        {
+            "tag": t["tag"],
+            "display": t["display"],
+            "slot": t["slot"],
+            "group": t["group"],
+            "group_label": t["group_label"],
+            "count_fmt": t["count_fmt"],
+        }
+        for t in ordered_tags[:40]
+    ]
+    return {
+        "caption": rebuilt,
+        "danbooru_tags": slim_tags,
+        "matched_count": len(ordered_tags),
+        "canonicalized_count": canonicalized_count,
     }
 
 

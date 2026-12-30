@@ -12021,8 +12021,8 @@ function renderDocImgGrid() {
     };
     const qacts = document.createElement('div'); qacts.className = 'dimg-qacts';
     if (it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || '')) {
-      const qIt = document.createElement('button'); qIt.type = 'button'; qIt.textContent = '🔁'; qIt.title = 'Iterate: load prompt, checkpoint, LoRAs & settings with a new random seed';
-      qIt.onclick = (e) => { e.stopPropagation(); iterateFromImageMeta(it, qIt); };
+      const qIt = document.createElement('button'); qIt.type = 'button'; qIt.textContent = '🔁'; qIt.title = 'Iterate in a new chat: load original prompt, checkpoint, LoRAs & settings with a new random seed';
+      qIt.onclick = (e) => { e.stopPropagation(); iterateFromImageMeta(it, qIt, { openNewChat: true }); };
       qacts.append(qIt);
     }
     const qDl = document.createElement('a'); qDl.href = docImgUrl(it, 0); qDl.download = it.name || 'image.png'; qDl.textContent = '⬇'; qDl.title = 'Download full-resolution image';
@@ -12497,7 +12497,8 @@ function _parseMetaLoraSpec(raw) {
   if (!name || /krea2_style_reference/i.test(name)) return null;
   return { name, strength: str };
 }
-async function iterateFromImageMeta(it, triggerBtn = null) {
+async function iterateFromImageMeta(it, triggerBtn = null, opts = {}) {
+  const openNewChat = !!(opts && opts.openNewChat);
   const relPath = it && (it.ws_rel || it.rel);
   const fg = (it && it.fallbackGen && typeof it.fallbackGen === 'object') ? it.fallbackGen : null;
   const setStatus = (msg) => { const ds = $('docStatus'); if (ds) ds.textContent = msg; };
@@ -12541,11 +12542,12 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
       a11.clean_positive_prompt ||
       a11.positive_prompt ||
       hist.director_prompt ||
-      d.vision_caption ||
-      d.description ||
       lm.original_prompt ||
       hist.user_prompt ||
-      (fg && (fg.upsampledPrompt || fg.prompt || fg.visionCaption)) ||
+      (fg && (fg.upsampledPrompt || fg.prompt)) ||
+      d.vision_caption ||
+      d.description ||
+      (fg && fg.visionCaption) ||
       ''
     ).trim();
 
@@ -12576,7 +12578,13 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
       fam = remoteFamilyForArch(classifyRemoteArch(rawCkpt));
     }
 
+    if (openNewChat) {
+      newChat();
+    }
     const c = comfyCfg();
+    if (openNewChat) {
+      c.imagineMode = true;
+    }
     if (fam) c.family = fam;
     const isRem = isRemoteFamily(c.family);
     const remFams = getRemoteFamilies(rem);
@@ -12675,6 +12683,7 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
     const inp = $('input');
     const prefix = c.imagineMode ? '' : '/imagine ';
     inp.value = [prefix.trim(), sizeFlag, promptTxt].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ');
+    inp.selectionStart = inp.selectionEnd = inp.value.length;
     grow();
     revealChatForDocAction();
     inp.focus();
@@ -12780,7 +12789,7 @@ function renderDocImgMetaDrawer(it, d) {
   const sendV = drawer.querySelector('#docImgSendVis');
   if (sendV) sendV.onclick = () => sendToPrompt(visCap);
   const iterB = drawer.querySelector('#docImgDrawerIterate');
-  if (iterB) iterB.onclick = () => iterateFromImageMeta(it, iterB);
+  if (iterB) iterB.onclick = () => iterateFromImageMeta(it, iterB, { openNewChat: true });
   const rescanB = drawer.querySelector('#docImgRescanVis');
   if (rescanB) rescanB.onclick = async () => {
     rescanB.disabled = true; rescanB.textContent = '⏳ Scanning…';
@@ -12807,7 +12816,7 @@ function renderDocImgMetaDrawer(it, d) {
 }
 if ($('docImgIterateBtn')) $('docImgIterateBtn').onclick = () => {
   const list = docImgFiltered(), it = list[docImgIdx];
-  if (it) iterateFromImageMeta(it, $('docImgIterateBtn'));
+  if (it) iterateFromImageMeta(it, $('docImgIterateBtn'), { openNewChat: true });
 };
 if ($('docImgInfoBtn')) $('docImgInfoBtn').onclick = () => {
   const drawer = $('docImgMetaDrawer'), btn = $('docImgInfoBtn');

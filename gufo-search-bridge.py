@@ -1187,6 +1187,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, model_classifier.get_cached_update_audit())
             except Exception as e:
                 return self._send(500, {"ok": False, "items": [], "error": f"{type(e).__name__}: {e}"})
+        if parsed_req.path == "/flux/danbooru-tags/status":
+            try:
+                import danbooru_tags
+                return self._send(200, danbooru_tags.get_status())
+            except Exception as e:
+                return self._send(500, {"ok": False, "ready": False, "error": f"{type(e).__name__}: {e}"})
+        if parsed_req.path == "/flux/danbooru-tags":
+            try:
+                import danbooru_tags
+                qs = parse_qs(parsed_req.query)
+                q = (qs.get("q") or [""])[0]
+                try:
+                    limit = max(1, min(30, int((qs.get("limit") or ["14"])[0])))
+                except (TypeError, ValueError):
+                    limit = 14
+                return self._send(200, danbooru_tags.search_tags(q, limit=limit))
+            except Exception as e:
+                return self._send(500, {"ok": False, "ready": False, "items": [], "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/remote-models-meta":
             try:
                 import comfy_tools
@@ -2879,4 +2897,9 @@ if __name__ == "__main__":
     except OSError:
         sys.exit(f"gufo-search-bridge: port {PORT} is already in use (is the bridge already running?)")
     sys.stderr.write(f"gufo-search-bridge listening on http://127.0.0.1:{PORT}\n")
+    try:
+        import danbooru_tags
+        danbooru_tags.ensure_loaded_async()
+    except Exception:
+        pass
     srv.serve_forever()

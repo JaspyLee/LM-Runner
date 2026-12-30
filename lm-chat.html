@@ -972,6 +972,18 @@ html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; jus
 .cmd-item:hover, .cmd-item.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .cmd-item .ck { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .cmd-item .cd { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px 5px; font-size: 10.5px; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); margin-bottom: 2px; letter-spacing: .01em; }
+.dan-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.dan-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: #38bdf8; }
+.dan-dot.dcat-general { background: #38bdf8; }
+.dan-dot.dcat-artist { background: #f87171; }
+.dan-dot.dcat-copyright { background: #c084fc; }
+.dan-dot.dcat-character { background: #4ade80; }
+.dan-dot.dcat-meta { background: #fbbf24; }
+.dan-alias { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dan-right { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; }
+.dan-slot { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--line) 65%, transparent); color: var(--muted); white-space: nowrap; }
+.dan-cnt { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
 .cmd-card { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--bg) 60%, var(--card)); font-size: 13px; }
 .cmd-card .ch { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-weight: 600; }
 .cmd-card .cacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -4891,16 +4903,79 @@ const SLASH_COMMANDS = [
   { cmd: '/clear', arg: '', desc: 'Start a fresh chat' },
 ];
 let cmdMenuItems = [], cmdMenuIdx = 0, cmdMenuMode = '', mentionTimer = null;
+let danbooruTimer = null, danbooruSeq = 0, danbooruSpan = null;
 const activeProjectDir = () => ($('acDir') && $('acDir').value.trim()) || '.';
-function closeCmdMenu() { const m = $('cmdMenu'); if (m) { m.hidden = true; m.textContent = ''; } cmdMenuItems = []; cmdMenuMode = ''; }
+function closeCmdMenu() {
+  clearTimeout(danbooruTimer);
+  danbooruSpan = null;
+  const m = $('cmdMenu');
+  if (m) { m.hidden = true; m.textContent = ''; }
+  cmdMenuItems = []; cmdMenuMode = '';
+}
+function extractDanbooruCandidates(before) {
+  if (!before || before.startsWith('/')) return [];
+  if (/(?:^|\s)@[A-Za-z0-9_./:\\-]*$/.test(before)) return [];
+  // Find the active comma/newline-delimited clause ending at cursor
+  const sepIdx = Math.max(before.lastIndexOf(','), before.lastIndexOf('\n'));
+  const rawClauseStart = sepIdx + 1;
+  const rawClause = before.slice(rawClauseStart);
+  const leadMatch = rawClause.match(/^[\s([{<]+/);
+  const leadLen = leadMatch ? leadMatch[0].length : 0;
+  let trimmed = rawClause.slice(leadLen);
+  if (!trimmed || /\s$/.test(trimmed)) return [];
+  // Strip trailing prompt-weight syntax only if user hasn't typed a colon inside the active word
+  const start = rawClauseStart + leadLen;
+  const end = before.length;
+  // Skip CLI flags like --16:9 or --lora=
+  if (/^--/.test(trimmed) || /(?:^|\s)--[^\s]*$/.test(trimmed)) return [];
+  const words = trimmed.split(/\s+/);
+  const cands = [];
+  const add = (q, st, isCommaCtx) => {
+    const clean = q.replace(/^[\s([{<]+/, '');
+    if (clean.length < 2 || clean.length > 44) return;
+    if (cands.some(c => c.q === clean && c.start === st)) return;
+    cands.push({ q: clean, start: st, end, rawToken: clean, isCommaCtx });
+  };
+  if (words.length <= 4) {
+    add(trimmed, start, true);
+  }
+  if (words.length >= 2) {
+    // 2-word tail fallback (e.g. "a fox girl with blue ey" -> "blue ey")
+    const tail2 = words.slice(-2).join(' ');
+    const st2 = end - tail2.length;
+    add(tail2, st2, false);
+  }
+  if (words.length >= 2) {
+    // 1-word tail fallback (e.g. "smiling at the camera sh" -> "sh")
+    const tail1 = words[words.length - 1];
+    const st1 = end - tail1.length;
+    add(tail1, st1, false);
+  }
+  return cands;
+}
 function renderCmdMenu(items, mode) {
   const m = $('cmdMenu'); if (!m) return;
   cmdMenuItems = items; cmdMenuMode = mode; cmdMenuIdx = 0;
   if (!items.length) { closeCmdMenu(); return; }
   m.textContent = ''; m.hidden = false;
+  if (mode === 'danbooru') {
+    const hd = document.createElement('div'); hd.className = 'cmd-head';
+    hd.innerHTML = '<span>🏷️ Danbooru Taxonomy · <b>Tab</b> or <b>Click</b> to fill</span><span>↑↓ navigate · Esc close</span>';
+    m.append(hd);
+  }
   items.forEach((it, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'cmd-item' + (i === 0 ? ' on' : '');
-    b.innerHTML = `<span class="ck">${esc(it.key)}${it.arg ? ' ' + esc(it.arg) : ''}</span><span class="cd">${esc(it.desc || '')}</span>`;
+    if (mode === 'danbooru') {
+      const span = it._span || danbooruSpan;
+      const useUnder = !!(span && span.rawToken && span.rawToken.includes('_'));
+      const shown = useUnder ? it.tag : (it.display || it.tag.replace(/_/g, ' '));
+      const dcat = String(it.dcat || 'general').replace(/[^a-z]/g, '') || 'general';
+      b.innerHTML =
+        `<span class="dan-left"><span class="dan-dot dcat-${esc(dcat)}" title="${esc(dcat)}"></span><span class="ck">${esc(shown)}</span>${it.alias ? `<span class="dan-alias">← ${esc(it.alias)}</span>` : ''}</span>` +
+        `<span class="dan-right"><span class="dan-slot">${esc(it.slot || dcat)}</span><span class="dan-cnt">${esc(it.count_fmt || '')}</span></span>`;
+    } else {
+      b.innerHTML = `<span class="ck">${esc(it.key)}${it.arg ? ' ' + esc(it.arg) : ''}</span><span class="cd">${esc(it.desc || '')}</span>`;
+    }
     b.onmousedown = e => { e.preventDefault(); applyCmdMenuItem(i); };
     m.append(b);
   });
@@ -4918,12 +4993,26 @@ function applyCmdMenuItem(i) {
     inp.value = before + inp.value.slice(pos);
     inp.selectionStart = inp.selectionEnd = before.length;
     closeCmdMenu(); grow(); inp.focus();
+  } else if (cmdMenuMode === 'danbooru') {
+    const span = it._span || danbooruSpan;
+    if (!span) { closeCmdMenu(); return; }
+    const useUnder = span.rawToken && span.rawToken.includes('_');
+    const val = useUnder ? it.tag : (it.display || it.tag.replace(/_/g, ' '));
+    const after = inp.value.slice(span.end);
+    const suffix = span.isCommaCtx
+      ? (/^\s*,/.test(after) ? '' : ', ')
+      : ((!after || !/^\s/.test(after)) ? ' ' : '');
+    const before = inp.value.slice(0, span.start) + val + suffix;
+    inp.value = before + after;
+    inp.selectionStart = inp.selectionEnd = before.length;
+    closeCmdMenu(); grow(); inp.focus();
   }
 }
 function updateCmdMenu() {
   const inp = $('input'), v = inp.value, pos = inp.selectionStart || v.length;
   const before = v.slice(0, pos);
   if (v.startsWith('/') && !v.includes(' ') && !v.includes('\n')) {
+    clearTimeout(danbooruTimer);
     const q = v.toLowerCase();
     const hits = SLASH_COMMANDS.filter(c => c.cmd.startsWith(q) || c.desc.toLowerCase().includes(q.slice(1)))
       .map(c => ({ key: c.cmd, arg: c.arg, desc: c.desc }));
@@ -4932,6 +5021,7 @@ function updateCmdMenu() {
   }
   const mm = before.match(/(?:^|\s)@([A-Za-z0-9_./:\\-]*)$/);
   if (mm) {
+    clearTimeout(danbooruTimer);
     const q = mm[1];
     clearTimeout(mentionTimer);
     mentionTimer = setTimeout(async () => {
@@ -4941,6 +5031,41 @@ function updateCmdMenu() {
         renderCmdMenu(hits, 'mention');
       } catch { closeCmdMenu(); }
     }, 90);
+    return;
+  }
+  if (cfg.comfy && cfg.comfy.imagineMode && !activeLoopSteer) {
+    const cands = extractDanbooruCandidates(before);
+    if (!cands.length) { closeCmdMenu(); return; }
+    clearTimeout(danbooruTimer);
+    const seq = ++danbooruSeq;
+    danbooruTimer = setTimeout(async () => {
+      if (seq !== danbooruSeq || !(cfg.comfy && cfg.comfy.imagineMode) || activeLoopSteer) return;
+      const curPos = inp.selectionStart || inp.value.length;
+      if (curPos !== pos) return;
+      try {
+        let matched = [], usedSpan = null;
+        for (const c of cands) {
+          const r = await fetch(BRIDGE + '/flux/danbooru-tags?q=' + encodeURIComponent(c.q) + '&limit=12', { signal: AbortSignal.timeout(2500) });
+          if (seq !== danbooruSeq) return;
+          if (!r.ok) continue;
+          const j = await r.json();
+          if (j && j.ready && Array.isArray(j.items) && j.items.length) {
+            matched = j.items.map(it => Object.assign({}, it, { _span: c }));
+            usedSpan = c;
+            break;
+          }
+        }
+        if (seq !== danbooruSeq) return;
+        if (matched.length && usedSpan) {
+          danbooruSpan = usedSpan;
+          renderCmdMenu(matched, 'danbooru');
+        } else {
+          closeCmdMenu();
+        }
+      } catch {
+        if (seq === danbooruSeq) closeCmdMenu();
+      }
+    }, 70);
     return;
   }
   closeCmdMenu();
@@ -6360,7 +6485,7 @@ function renderComfyMenu() {
   m.querySelectorAll('[data-qrm]').forEach(b => {
     b.onclick = (e) => { e.stopPropagation(); const q = qChips[+b.dataset.qrm]; if (q) { q.remove(); saveCfg(); syncComfyBtn(); renderComfyMenu(); } };
   });
-  m.querySelector('#cmDirect').onchange = (e) => { c.imagineMode = e.target.checked; saveCfg(); syncComfyBtn(); renderComfyMenu(); };
+  m.querySelector('#cmDirect').onchange = (e) => { c.imagineMode = e.target.checked; if (!c.imagineMode && cmdMenuMode === 'danbooru') closeCmdMenu(); saveCfg(); syncComfyBtn(); renderComfyMenu(); };
   m.querySelector('#cmRemSave').onclick = async () => {
     const u = (m.querySelector('#cmRemUrl').value || '').trim();
     const btn = m.querySelector('#cmRemSave'); btn.textContent = '…';
@@ -7859,18 +7984,29 @@ $('input').addEventListener('keydown', e => {
   }
   const m = $('cmdMenu');
   if (m && !m.hidden && cmdMenuItems.length) {
+    const items = [...m.querySelectorAll('.cmd-item')];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      cmdMenuIdx = (cmdMenuIdx + (e.key === 'ArrowDown' ? 1 : -1) + cmdMenuItems.length) % cmdMenuItems.length;
-      [...m.children].forEach((el, idx) => el.classList.toggle('on', idx === cmdMenuIdx));
+      cmdMenuIdx = (cmdMenuIdx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach((el, idx) => el.classList.toggle('on', idx === cmdMenuIdx));
+      if (items[cmdMenuIdx]) items[cmdMenuIdx].scrollIntoView({ block: 'nearest' });
       return;
     }
-    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing)) {
+    if (e.key === 'Tab') {
       e.preventDefault(); applyCmdMenuItem(cmdMenuIdx); return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      if (cmdMenuMode !== 'danbooru') {
+        e.preventDefault(); applyCmdMenuItem(cmdMenuIdx); return;
+      }
+      closeCmdMenu();
     }
     if (e.key === 'Escape') { e.preventDefault(); closeCmdMenu(); return; }
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+$('input').addEventListener('blur', () => {
+  setTimeout(() => { if (cmdMenuMode === 'danbooru') closeCmdMenu(); }, 120);
 });
 const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 function addImage(file) {

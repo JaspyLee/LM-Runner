@@ -15,22 +15,26 @@
 :root {
   --bg: #f6f5f1; --chrome-bg: #f6f5f1; --panel: #ffffff; --side: #eeece6; --line: #dedbd2; --text: #1f1e1b; --muted: #77736a;
   --accent: #2f6f5e; --accent-text: #ffffff; --user: #e7efe9; --code: #f1efe9; --danger: #a8443a;
+  --sb-thumb: rgba(31, 30, 27, .18); --sb-thumb-hover: rgba(47, 111, 94, .44); --sb-thumb-active: rgba(47, 111, 94, .62);
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 6px 24px rgba(0,0,0,.06);
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #17181a; --chrome-bg: #17181a; --panel: #1f2023; --side: #1b1c1f; --line: #303236; --text: #e8e6e1; --muted: #9a968d;
   --accent: #5fb39b; --accent-text: #0e1513; --user: #26332e; --code: #17181a; --danger: #e0786c;
+  --sb-thumb: rgba(232, 230, 225, .18); --sb-thumb-hover: rgba(95, 179, 155, .44); --sb-thumb-active: rgba(95, 179, 155, .64);
   --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.35);
 } }
 :root[data-theme="dark"] {
   --bg: #17181a; --chrome-bg: #17181a; --panel: #1f2023; --side: #1b1c1f; --line: #303236; --text: #e8e6e1; --muted: #9a968d;
   --accent: #5fb39b; --accent-text: #0e1513; --user: #26332e; --code: #17181a; --danger: #e0786c;
+  --sb-thumb: rgba(232, 230, 225, .18); --sb-thumb-hover: rgba(95, 179, 155, .44); --sb-thumb-active: rgba(95, 179, 155, .64);
   --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 24px rgba(0,0,0,.35);
 }
 /* Cyberfuture: near-black glass, neon cyan with a magenta second accent, faint grid. Comes after the dark rules so it wins. */
 :root[data-theme="cyber"] {
   --bg: #06070c; --chrome-bg: #060b14; --panel: rgba(13, 16, 26, .86); --side: #080a11; --line: #1a2234; --text: #d9e6f2; --muted: #6f7d96;
   --accent: #19e6ff; --accent-text: #001217; --accent2: #ff2bd6; --user: rgba(25, 230, 255, .09); --code: #04060a; --danger: #ff3d7f;
+  --sb-thumb: rgba(25, 230, 255, .20); --sb-thumb-hover: rgba(25, 230, 255, .42); --sb-thumb-active: rgba(25, 230, 255, .62);
   --shadow: 0 0 0 1px rgba(25, 230, 255, .07), 0 10px 34px rgba(0, 0, 0, .6);
   color-scheme: dark;
 }
@@ -59,11 +63,11 @@
 :root[data-theme="cyber"] .conv.on { box-shadow: inset 2px 0 0 var(--accent), inset 8px 0 14px -10px var(--accent); }
 :root[data-theme="cyber"] pre, :root[data-theme="cyber"] code { font-family: "Cascadia Code", Consolas, monospace; }
 :root[data-theme="cyber"] ::selection { background: rgba(255, 43, 214, .35); }
-:root[data-theme="cyber"] * { scrollbar-color: rgba(25, 230, 255, .25) transparent; }
 /* Cyber Orange: warm P3 amber phosphor CRT luggable aesthetic — soft glowing orange bloom tuned for zero eye strain. */
 :root[data-theme="amber"] {
   --bg: #0d0906; --chrome-bg: #110b07; --panel: rgba(23, 15, 10, .90); --side: #110b07; --line: #332215; --text: #ecd7bc; --muted: #a18468;
   --accent: #e8913a; --accent-text: #160c04; --accent2: #cf6728; --user: rgba(232, 145, 58, .11); --code: #090604; --danger: #e25d4c;
+  --sb-thumb: rgba(232, 145, 58, .22); --sb-thumb-hover: rgba(232, 145, 58, .44); --sb-thumb-active: rgba(232, 145, 58, .64);
   --shadow: 0 0 0 1px rgba(232, 145, 58, .10), 0 10px 34px rgba(0, 0, 0, .62);
   color-scheme: dark;
 }
@@ -96,7 +100,6 @@
 :root[data-theme="amber"] dialog { background: #150e09; border-color: rgba(232, 145, 58, .24); box-shadow: 0 0 28px rgba(232, 145, 58, .10), 0 14px 40px rgba(0, 0, 0, .65); }
 :root[data-theme="amber"] pre, :root[data-theme="amber"] code { font-family: "Cascadia Code", Consolas, monospace; color: #f0cfa4; }
 :root[data-theme="amber"] ::selection { background: rgba(232, 145, 58, .32); }
-:root[data-theme="amber"] * { scrollbar-color: rgba(232, 145, 58, .28) transparent; }
 /* Mascot: bottom-right corner, drawn by Live2D in a small capped-frame-rate canvas */
 #mascot { position: fixed; right: 10px; bottom: 0; width: 220px; height: 300px; z-index: 4; pointer-events: none; --mscale: 1; transform: scale(var(--mscale)); }
 #mascot[hidden] { display: none; }
@@ -271,6 +274,16 @@ body.live-open #mdlg { right: 540px; }
 }
 @media (prefers-reduced-motion: reduce) { #mascot canvas { filter: none; } }
 * { box-sizing: border-box; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; min-height: 32px; min-width: 32px; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); }
+::-webkit-scrollbar-thumb:active { background-color: var(--sb-thumb-active); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
+}
 html { background-color: var(--bg); height: 100%; height: 100dvh; margin: 0; overflow: visible; overscroll-behavior: none; }
 body { background: transparent; color: var(--text); height: 100%; height: 100dvh; margin: 0; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; display: flex; overflow: visible; overscroll-behavior: none; }
 /* Standalone web app has no Safari chrome; use 100lvh in portrait so the translucent top status bar doesn't leave a gap, and 100dvh in landscape so the composer never clips. */
@@ -777,7 +790,7 @@ details.earlier[open] > summary { margin-bottom: 14px; }
 dialog select { width: 100%; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
 dialog label.radio { display: flex; align-items: baseline; gap: 8px; color: var(--text); font-size: 14px; margin: 4px 0; }
 dialog label.radio input { width: auto; }
-#input { width: 100%; border: 0; outline: 0; resize: none; background: none; color: inherit; font: inherit; max-height: 240px; min-height: 26px; display: block; overflow-y: auto; scrollbar-width: thin; }
+#input { width: 100%; border: 0; outline: 0; resize: none; background: none; color: inherit; font: inherit; max-height: 240px; min-height: 26px; display: block; overflow-y: auto; }
 #tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 #tools .spacer { flex: 1 1 8px; }
 .pill { padding: 4px 11px; border: 1px solid var(--line); border-radius: 99px; font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; }

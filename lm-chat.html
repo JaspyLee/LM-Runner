@@ -2003,6 +2003,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
 };
 const cfg = Object.assign({ api: 'http://127.0.0.1:8080', sys: '', temp: '', maxtok: 8192, searchBudget: 12, reasonEffort: 'medium', loopGuard: true, safeAutoCode: true, fluxCrossChat: false, think: false, loopThink: false, loopMode: 'parallel', loopCount: 4, loopAutoStop: true, loopConsider: 65, loopSplit: 50, loopDepth: 'balanced', loopParas: '1-2', loopSteer: 'live', resistOn: false, resistLevel: 3, resistTheme: 'advocate', resistSteer: true, web: true, theme: '', engine: 'gufo', gufoModel: 'qwen4', lmModel: '', lmBackend: 'vulkan', hbModel: '', hbMode: 'mtp', vram: 96 }, store.get('gufo.cfg', {}));
+delete cfg.comfy; cfg.think = false; cfg.loopThink = false; cfg.resistOn = false; cfg.agent = false; cfg.web = true;
 // Three runners: Gufo (Flash-Next), Lemonade (llama.cpp GGUFs Gufo cannot load) and halo-box (Strix Halo llama.cpp,
 // for ROCmFP4 models such as Chadrock). Only one large model fits in GPU memory, so switching engines pauses one
 // and starts the other (the LM-Runner tray does the Gufo and halo-box sides via the search bridge).
@@ -2146,7 +2147,7 @@ function mergeChatsLocal(remoteChats, remoteDeleted) {
   chats = merged; saveLocal();
   if (!ctrl && cur) {
     const updatedCur = chats.find(c => c.id === cur.id);
-    if (updatedCur && updatedCur !== cur) { cur = updatedCur; renderAll(); return; }
+    if (updatedCur && updatedCur !== cur) { cur = updatedCur; applyChatFeaturesToUI(cur); renderAll(); return; }
     if (!updatedCur && (+deletedChats[cur.id] || 0) >= (+cur.updatedAt || 0)) { newChat(); return; }
   }
   renderList();
@@ -2191,8 +2192,12 @@ if ($('genBgPill')) $('genBgPill').onclick = () => { if (genChat) openChat(genCh
 function newChat(opts = {}) {
   const force = !!(opts && opts.force);
   const doStart = (keepWiring = false) => {
-    cur = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: 'New chat', msgs: [], updatedAt: Date.now() };
-    if (!keepWiring) resetComfyForNewChat();
+    if (cur) syncActiveChatFeaturesFromCfg(cur);
+    const prevComfy = (keepWiring && cur && cur.features && cur.features.comfy) ? cloneComfyObj(cur.features.comfy) : null;
+    cur = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: 'New chat', msgs: [], updatedAt: Date.now(), features: defaultChatFeatures() };
+    if (keepWiring && prevComfy) cur.features.comfy = prevComfy;
+    else resetComfyForNewChat(cur);
+    applyChatFeaturesToUI(cur);
     if (innerWidth < 760) document.body.classList.add('noside');
     renderAll(); syncGenBgUI(); if (typeof _fluxWatcherPoke === 'function') _fluxWatcherPoke(); if (innerWidth >= 760) $('input').focus();
   };
@@ -2205,7 +2210,9 @@ function newChat(opts = {}) {
 function openChat(id) {
   const found = chats.find(c => c.id === id);
   if (!found) return;
+  if (cur && cur !== found) syncActiveChatFeaturesFromCfg(cur);
   cur = found;
+  applyChatFeaturesToUI(cur);
   if (innerWidth < 760) document.body.classList.add('noside');
   renderAll(); syncGenBgUI(); if (typeof _fluxWatcherPoke === 'function') _fluxWatcherPoke();
 }
@@ -3373,7 +3380,7 @@ async function bridgeUp() { try { const r = await fetch(BRIDGE + '/health', { si
 
 // ---------- context meter and compaction ----------
 const msgTokens = m => estTokens(m.text || '') + (m.docs || []).reduce((k, d) => k + estTokens(d.text), 0) + (m.images || []).length * 600 + 8;
-function liveStart() { return cur && cur.compact ? Math.min(cur.compact.upto, cur.msgs.length) : 0; }      // index of the first message the model still sees in full
+function liveStart(chat = cur) { return chat && chat.compact ? Math.min(chat.compact.upto, chat.msgs.length) : 0; }      // index of the first message the model still sees in full
 function usedTokens() {
   if (!cur) return 0;
   const c = cur.compact, kept = c ? estTokens(c.summary) + (c.docs || []).reduce((k, d) => k + estTokens(d.text), 0) : 0;
@@ -3507,13 +3514,14 @@ function buildFluxHistorySysNote() {
   });
   return 'Recent local images generated via /imagine (reference these accurately if the user asks about past images or prompts):\n' + lines.join('\n');
 }
-function buildFluxChatContext() {
+function buildFluxChatContext(chat = cur) {
+  if (!chat || !Array.isArray(chat.msgs)) return [];
   const turns = [];
-  const start = liveStart();
-  if (start > 0 && cur.compact && cur.compact.summary) {
-    turns.push({ role: 'system', content: 'Compacted earlier conversation summary: ' + String(cur.compact.summary).slice(0, 1600) });
+  const start = liveStart(chat);
+  if (start > 0 && chat.compact && chat.compact.summary) {
+    turns.push({ role: 'system', content: 'Compacted earlier conversation summary: ' + String(chat.compact.summary).slice(0, 1600) });
   }
-  for (const m of cur.msgs.slice(start).slice(-14)) {
+  for (const m of chat.msgs.slice(start).slice(-14)) {
     if (m.role === 'user') {
       const t = String(m.text || '').trim();
       if (t) turns.push({ role: 'user', content: t.slice(0, 900) });
@@ -3536,18 +3544,18 @@ function buildFluxChatContext() {
 }
 
 // ---------- sending ----------
-function apiMessages() {
+function apiMessages(chat = cur) {
   const out = [];
   const histNote = buildFluxHistorySysNote();
   const sysJoined = [cfg.sys.trim(), histNote].filter(Boolean).join('\n\n');
   if (sysJoined) out.push({ role: 'system', content: sysJoined });
-  const start = liveStart();
+  const start = liveStart(chat);
   if (start > 0) {      // compacted chat: the summary (and any documents kept in full) stand in for the older messages
-    const kept = (cur.compact.docs || []).map(d => '<document name="' + d.name + '">\n' + d.text + '\n</document>').join('\n\n');
-    out.push({ role: 'user', content: (kept ? kept + '\n\n' : '') + 'Summary of our conversation so far (the earlier messages were replaced by this summary to save space):\n\n' + cur.compact.summary });
+    const kept = (chat.compact.docs || []).map(d => '<document name="' + d.name + '">\n' + d.text + '\n</document>').join('\n\n');
+    out.push({ role: 'user', content: (kept ? kept + '\n\n' : '') + 'Summary of our conversation so far (the earlier messages were replaced by this summary to save space):\n\n' + chat.compact.summary });
     out.push({ role: 'assistant', content: 'Understood. I will continue from that summary' + (kept ? ' and the documents above' : '') + '.' });
   }
-  for (const m of cur.msgs.slice(start)) {
+  for (const m of (chat ? chat.msgs : []).slice(start)) {
     if (m.role === 'user') {
       const docs = (m.docs || []).map(d => '<document name="' + d.name + '">\n' + d.text + '\n</document>').join('\n\n');
       const imgMetaNote = (Array.isArray(m.imageMeta) && m.imageMeta.length)
@@ -4130,31 +4138,32 @@ function syncSteerBar(el, m) {
     setTimeout(() => { try { inp.focus(); } catch { } }, 0);
   }
 }
-async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
-  const totalLoops = Math.max(2, Math.min(12, Math.round(+cfg.loopCount || 4)));
-  const considerPct = Math.max(0, Math.min(100, Math.round(cfg.loopConsider ?? 65)));
-  const splitPct = Math.max(20, Math.min(75, Math.round(cfg.loopSplit ?? 50)));
+async function runLoopedThought(m, el, convo, trace, onDirty, onStats, featSnap = null) {
+  const lf = featSnap || cfg;
+  const totalLoops = Math.max(2, Math.min(12, Math.round(+lf.loopCount || 4)));
+  const considerPct = Math.max(0, Math.min(100, Math.round(lf.loopConsider ?? 65)));
+  const splitPct = Math.max(20, Math.min(75, Math.round(lf.loopSplit ?? 50)));
   const cm = considerMeta(considerPct);
-  const depth = cfg.loopDepth || 'balanced';
-  const paras = loopParasInfo(cfg.loopParas || '1-2');
+  const depth = lf.loopDepth || 'balanced';
+  const paras = loopParasInfo(lf.loopParas || '1-2');
   // Bolt the loop dock onto the top of the composer immediately at t=0ms
   m.beats = [];
   m._steer = {
-    mode: 'live', loopN: 1, total: totalLoops, parallel: (cfg.loopMode || 'parallel') === 'parallel',
-    queued: '', wrapNext: false, pauseAfter: cfg.loopSteer === 'pause',
+    mode: 'live', loopN: 1, total: totalLoops, parallel: (lf.loopMode || 'parallel') === 'parallel',
+    queued: '', wrapNext: false, pauseAfter: lf.loopSteer === 'pause',
     splitInfo: { thinkTok: 0, proseTok: 0, target: splitPct },
   };
   syncSteerBar(el, m);
   const slots = await activeRunnerSlots(false);
-  const useParallel = (cfg.loopMode || 'parallel') === 'parallel' && slots >= 2;
+  const useParallel = (lf.loopMode || 'parallel') === 'parallel' && slots >= 2;
   // Calibrate thought cap to match actual paragraph length so Slot 2 finishes inside Slot 1's prose window
   const baseThinkCap = loopThoughtCap(depth);
-  const proseEstTok = cfg.loopParas === '1' ? 115 : cfg.loopParas === '2-3' ? 290 : 190;
+  const proseEstTok = lf.loopParas === '1' ? 115 : lf.loopParas === '2-3' ? 290 : 190;
   const splitThinkCap = depth === 'open' ? 0 : Math.max(180, Math.min(1600, Math.round(proseEstTok * (splitPct / Math.max(20, 100 - splitPct)) * 3.6)));
   const thinkCap = useParallel ? splitThinkCap : baseThinkCap;
-  const autoStop = cfg.loopAutoStop !== false;
-  let pauseMode = cfg.loopSteer === 'pause';
-  m.loopCfg = { mode: useParallel ? 'parallel' : 'sequential', slots, count: totalLoops, consider: considerPct, split: splitPct, depth, paras: cfg.loopParas || '1-2', steer: cfg.loopSteer || 'live', autoStop };
+  const autoStop = lf.loopAutoStop !== false;
+  let pauseMode = lf.loopSteer === 'pause';
+  m.loopCfg = { mode: useParallel ? 'parallel' : 'sequential', slots, count: totalLoops, consider: considerPct, split: splitPct, depth, paras: lf.loopParas || '1-2', steer: lf.loopSteer || 'live', autoStop };
 
   const loopSys =
     `You are writing in Looped Thought mode: develop the response progressively across sequential loops, writing ${paras.label} polished paragraph(s) per loop. ` +
@@ -4298,7 +4307,7 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
   const buildSteerCue = (loopNum, list, fresh) => {
     const prior = fresh ? list.filter(x => x.from < loopNum) : list;
     if (!fresh && !prior.length) return '';
-    const rLv = (cfg.resistOn && cfg.resistSteer !== false) ? Math.max(1, Math.min(5, Math.round(+cfg.resistLevel || 3))) : 0;
+    const rLv = (lf.resistOn && lf.resistSteer !== false) ? Math.max(1, Math.min(5, Math.round(+lf.resistLevel || 3))) : 0;
     const resistNote = rLv >= 3
       ? ' — DO NOT blindly obey: treat this as a proposal under your active Resistance stance; push back, challenge, negotiate, or counter-propose if it weakens the piece, and only concede if the logic genuinely holds up'
       : (rLv >= 1 ? ' — critically sanity-check it under your active Resistance stance before integrating' : '');
@@ -4569,6 +4578,8 @@ async function runLoopedThought(m, el, convo, trace, onDirty, onStats) {
 async function answer(priorVersions = null, { directImagine = false } = {}) {
   mascotBusy(true);
   const targetChat = cur;
+  syncActiveChatFeaturesFromCfg(targetChat);
+  const snapFeat = JSON.parse(JSON.stringify(ensureChatFeatures(targetChat)));
   const m = { role: 'assistant', text: '', think: '', model: engineKey(), modelName: modelLabel(engineKey()), savedAt: Date.now() };
   if (directImagine) m.directImagine = true;
   if (Array.isArray(priorVersions) && priorVersions.length) m.versions = priorVersions;
@@ -4599,14 +4610,14 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
   };
   let wasAborted = false;
   try {
-    const convo = apiMessages();
-    const bridgeOk = (cfg.web || cfg.agent) && await bridgeUp();
-    const useAgent = !!cfg.agent && bridgeOk && !directImagine, useWeb = (!!cfg.web || useAgent) && bridgeOk;
+    const convo = apiMessages(targetChat);
+    const bridgeOk = (snapFeat.web || snapFeat.agent) && await bridgeUp();
+    const useAgent = !!snapFeat.agent && bridgeOk && !directImagine, useWeb = (!!snapFeat.web || useAgent) && bridgeOk;
     const writerUp = useAgent && pairUp && await fetch(HB + '/health', { signal: AbortSignal.timeout(1500) }).then(r => r.ok, () => false);
     const usePair = useAgent && pairUp && writerUp && (cfg.engine === 'brain' || cfg.engine === 'halobox');
-    const useLooped = !!cfg.loopThink && (+cfg.loopCount || 4) > 1 && !useAgent && !usePair;
+    const useLooped = !!snapFeat.loopThink && (+snapFeat.loopCount || 4) > 1 && !useAgent && !usePair;
     const useWebPreLoop = useWeb && useLooped;
-    if ((cfg.web || cfg.agent) && !bridgeOk && !useLooped) m.steps = [{ label: (cfg.agent ? 'Agent mode' : 'Web search') + ' is unavailable (the search bridge is not running; restart LM-Runner). Answering without it.', bad: true }];
+    if ((snapFeat.web || snapFeat.agent) && !bridgeOk && !useLooped) m.steps = [{ label: (snapFeat.agent ? 'Agent mode' : 'Web search') + ' is unavailable (the search bridge is not running; restart LM-Runner). Answering without it.', bad: true }];
     if (useAgent) {
       let projCtxNote = '';
       try {
@@ -4634,7 +4645,7 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
         'Output a vivid, concrete, well-structured visual brief covering exact subject appearance, clothing/materials/textures, architecture/environment, lighting & time of day, color palette, camera framing/lens, atmosphere, and any exact quoted text to appear in the image.';
       if (convo[0] && convo[0].role === 'system') convo[0] = { role: 'system', content: convo[0].content + '\n\n' + diNote }; else convo.unshift({ role: 'system', content: diNote });
     }
-    const resistPrompt = buildResistancePrompt();
+    const resistPrompt = buildResistancePrompt(snapFeat);
     if (resistPrompt) {
       if (convo[0] && convo[0].role === 'system') convo[0] = { role: 'system', content: convo[0].content + '\n\n' + resistPrompt };
       else convo.unshift({ role: 'system', content: resistPrompt });
@@ -4667,7 +4678,7 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
     let trimmed = false, forceStripTools = false;
     for (let round = 0; round < rounds; round++) {
       if (useAgent && trimAgentConvo(convo) && !trimmed) { trimmed = true; (m.steps = m.steps || []).push({ label: 'Trimmed older tool results to keep the context small', icon: '🗜️' }); dirty = true; }
-      const thinkOn = !!cfg.think && !forceNoThink && !useWebPreLoop;
+      const thinkOn = !!snapFeat.think && !forceNoThink && !useWebPreLoop;
       const body = { model, stream: true, stream_options: { include_usage: true }, messages: convo, max_tokens: useWebPreLoop ? 1024 : maxTok, chat_template_kwargs: { enable_thinking: thinkOn } };
       const re = thinkOn ? resolveReasoningEffort(cfg.reasonEffort) : null;
       if (re) body.reasoning_effort = re;
@@ -4983,7 +4994,7 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
           if (tm.prompt_n != null && !lastPromptTok) lastPromptTok = (tm.cache_n || 0) + tm.prompt_n;
         }
         if (fn) finish = fn;
-      });
+      }, snapFeat);
     }
     delete m._preview;
     m.text = m.text.replace(/<\/?think>/g, '').replace(/^\s+/, '').replace(/<\|tool_call_start\|>[\s\S]*?(<\|tool_call_end\|>|$)/g, '').replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, '').trim();
@@ -5027,7 +5038,7 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
     const userMsg = targetChat.msgs.slice(0, -1).reverse().find(x => x.role === 'user');
     const rawUserPrompt = (userMsg && userMsg.text ? userMsg.text : '').trim();
     if (rawUserPrompt) {
-      const parsed = parseImagineCommand(rawUserPrompt);
+      const parsed = parseImagineCommand(rawUserPrompt, snapFeat.comfy);
       const userRefs = (userMsg && Array.isArray(userMsg.images)) ? userMsg.images.slice() : [];
       let brief = (m.text || '').trim();
       if (brief.length < 300 && m.think) {
@@ -5359,14 +5370,161 @@ function comfyDefaults() {
     wiringDirty: false,
   };
 }
-function resetComfyForNewChat() {
-  cfg.comfy = comfyDefaults();
+function cloneComfyObj(src) {
+  const out = Object.assign(comfyDefaults(), (src && typeof src === 'object') ? JSON.parse(JSON.stringify(src)) : {});
+  if (!Array.isArray(out.selectedLoras)) out.selectedLoras = [];
+  if (!Array.isArray(out.selectedAdetailers)) out.selectedAdetailers = [];
+  if (!Array.isArray(out.selectedEmbeddings)) out.selectedEmbeddings = [];
+  if (out.negativePrompt === undefined) out.negativePrompt = '';
+  if (out.loraAuto === undefined) out.loraAuto = true;
+  if (!out.lora && !out.selectedLoras.length && Number(out.loraStrength) < 0) out.loraStrength = 1.0;
+  if (!out.selectedLoras.length && out.lora) {
+    out.selectedLoras = [{ name: out.lora, strength: normLoraStr(out.loraStrength), auto: !!out.loraAuto, tweakPct: normLoraTweak(out.loraTweak) }];
+  }
+  for (const xl of out.selectedLoras) {
+    if (xl && typeof xl === 'object') xl.tweakPct = normLoraTweak(xl.tweakPct);
+  }
+  return out;
+}
+function defaultChatFeatures() {
+  return {
+    comfy: comfyDefaults(),
+    think: false,
+    web: true,
+    agent: false,
+    safeAutoCode: cfg.safeAutoCode !== false,
+    loopThink: false,
+    loopCount: +cfg.loopCount || 4,
+    loopMode: cfg.loopMode || 'parallel',
+    loopSplit: cfg.loopSplit ?? 50,
+    loopConsider: cfg.loopConsider ?? 65,
+    loopDepth: cfg.loopDepth || 'balanced',
+    loopParas: cfg.loopParas || '1-2',
+    loopSteer: cfg.loopSteer || 'live',
+    loopAutoStop: cfg.loopAutoStop !== false,
+    resistOn: false,
+    resistLevel: +cfg.resistLevel || 3,
+    resistTheme: cfg.resistTheme || 'advocate',
+    resistSteer: cfg.resistSteer !== false,
+  };
+}
+function normalizeComfyInPlace(c) {
+  if (!c || typeof c !== 'object') return comfyDefaults();
+  const def = comfyDefaults();
+  for (const k of Object.keys(def)) if (c[k] === undefined) c[k] = def[k];
+  if (!Array.isArray(c.selectedLoras)) c.selectedLoras = [];
+  if (!Array.isArray(c.selectedAdetailers)) c.selectedAdetailers = [];
+  if (!Array.isArray(c.selectedEmbeddings)) c.selectedEmbeddings = [];
+  if (c.negativePrompt === undefined) c.negativePrompt = '';
+  if (c.loraAuto === undefined) c.loraAuto = true;
+  if (!c.lora && !c.selectedLoras.length && Number(c.loraStrength) < 0) c.loraStrength = 1.0;
+  if (!c.selectedLoras.length && c.lora) {
+    c.selectedLoras = [{ name: c.lora, strength: normLoraStr(c.loraStrength), auto: !!c.loraAuto, tweakPct: normLoraTweak(c.loraTweak) }];
+  }
+  for (const xl of c.selectedLoras) {
+    if (xl && typeof xl === 'object') xl.tweakPct = normLoraTweak(xl.tweakPct);
+  }
+  return c;
+}
+function ensureChatFeatures(chat = cur) {
+  if (!chat || typeof chat !== 'object') {
+    const f = defaultChatFeatures();
+    f.comfy = normalizeComfyInPlace(f.comfy);
+    return f;
+  }
+  if (!chat.features || typeof chat.features !== 'object') {
+    const f = defaultChatFeatures();
+    // Legacy chats without .features: infer Studio context only from their own messages, never from another chat
+    if (Array.isArray(chat.msgs) && chat.msgs.length) {
+      const lastA = [...chat.msgs].reverse().find(x => x && x.role === 'assistant');
+      if (lastA && lastA.directImagine) f.comfy.imagineMode = true;
+      if (lastA && lastA.fluxOpts) {
+        if (lastA.fluxOpts.model_family && lastA.fluxOpts.model_family !== 'auto') f.comfy.family = lastA.fluxOpts.model_family;
+        if (lastA.fluxOpts.checkpoint) f.comfy.checkpoint = lastA.fluxOpts.checkpoint;
+      }
+    }
+    chat.features = f;
+  } else {
+    const def = defaultChatFeatures();
+    for (const k of Object.keys(def)) {
+      if (chat.features[k] === undefined) chat.features[k] = def[k];
+    }
+  }
+  chat.features.comfy = normalizeComfyInPlace(chat.features.comfy);
+  return chat.features;
+}
+function syncActiveChatFeaturesFromCfg(target = cur) {
+  if (!target || typeof target !== 'object') return;
+  const f = ensureChatFeatures(target);
+  f.think = !!cfg.think;
+  f.web = !!cfg.web;
+  f.agent = !!cfg.agent;
+  f.safeAutoCode = cfg.safeAutoCode !== false;
+  f.loopThink = !!cfg.loopThink;
+  f.loopCount = +cfg.loopCount || 4;
+  f.loopMode = cfg.loopMode || 'parallel';
+  f.loopSplit = cfg.loopSplit ?? 50;
+  f.loopConsider = cfg.loopConsider ?? 65;
+  f.loopDepth = cfg.loopDepth || 'balanced';
+  f.loopParas = cfg.loopParas || '1-2';
+  f.loopSteer = cfg.loopSteer || 'live';
+  f.loopAutoStop = cfg.loopAutoStop !== false;
+  f.resistOn = !!cfg.resistOn;
+  f.resistLevel = +cfg.resistLevel || 3;
+  f.resistTheme = cfg.resistTheme || 'advocate';
+  f.resistSteer = cfg.resistSteer !== false;
+  if (target === cur && cfg.comfy && cfg.comfy !== f.comfy) {
+    f.comfy = normalizeComfyInPlace(cfg.comfy);
+    cfg.comfy = f.comfy;
+  } else {
+    f.comfy = normalizeComfyInPlace(f.comfy);
+  }
+}
+function applyChatFeaturesToUI(chat = cur) {
+  const f = ensureChatFeatures(chat);
+  cfg.comfy = f.comfy;
+  cfg.think = !!f.think;
+  cfg.web = !!f.web;
+  cfg.agent = !!f.agent;
+  cfg.safeAutoCode = f.safeAutoCode !== false;
+  cfg.loopThink = !!f.loopThink;
+  cfg.loopCount = f.loopCount;
+  cfg.loopMode = f.loopMode;
+  cfg.loopSplit = f.loopSplit;
+  cfg.loopConsider = f.loopConsider;
+  cfg.loopDepth = f.loopDepth;
+  cfg.loopParas = f.loopParas;
+  cfg.loopSteer = f.loopSteer;
+  cfg.loopAutoStop = f.loopAutoStop !== false;
+  cfg.resistOn = !!f.resistOn;
+  cfg.resistLevel = f.resistLevel;
+  cfg.resistTheme = f.resistTheme;
+  cfg.resistSteer = f.resistSteer !== false;
+  if ($('think')) $('think').classList.toggle('on', cfg.think);
+  if ($('web')) $('web').classList.toggle('on', !!cfg.web);
+  if (!f.comfy.imagineMode && typeof cmdMenuMode !== 'undefined' && cmdMenuMode === 'danbooru' && typeof closeCmdMenu === 'function') closeCmdMenu();
+  if (typeof agentShow === 'function') agentShow();
+  if (typeof syncLoopBtn === 'function') syncLoopBtn();
+  if (typeof syncResistBtn === 'function') syncResistBtn();
+  if (typeof syncComfyBtn === 'function') syncComfyBtn();
+  if (typeof syncModeStrip === 'function') syncModeStrip();
+  if ($('comfyMenu') && !$('comfyMenu').hidden && typeof renderComfyMenu === 'function') renderComfyMenu();
+  if ($('loopMenu') && !$('loopMenu').hidden && typeof renderLoopMenu === 'function') renderLoopMenu();
+  if ($('resistMenu') && !$('resistMenu').hidden && typeof renderResistMenu === 'function') renderResistMenu();
+  if (typeof syncDocImgHardwarePills === 'function') syncDocImgHardwarePills();
+}
+function resetComfyForNewChat(chat = cur) {
+  const f = ensureChatFeatures(chat);
+  f.comfy = comfyDefaults();
+  if (chat === cur) cfg.comfy = f.comfy;
   if (typeof _cmLoraFilter !== 'undefined') _cmLoraFilter = '';
   if (typeof _cmTab !== 'undefined') _cmTab = 'studio';
   if (typeof cmdMenuMode !== 'undefined' && cmdMenuMode === 'danbooru') closeCmdMenu();
-  saveCfg();
-  syncComfyBtn();
-  if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+  if (chat === cur) {
+    saveCfg({ skipChatSync: true });
+    syncComfyBtn();
+    if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+  }
 }
 function countAdvancedOverrides(c) {
   if (!c) return 0;
@@ -5581,25 +5739,10 @@ function pruneIncompatibleRemote(c, rem) {
   if (c.lora && !okLr.has(c.lora)) c.lora = (c.selectedLoras && c.selectedLoras[0]) ? c.selectedLoras[0].name : '';
   if (!c.lora) c.loraAuto = true;
 }
-function comfyCfg() {
-  if (!cfg.comfy || typeof cfg.comfy !== 'object') cfg.comfy = comfyDefaults();
-  const def = comfyDefaults();
-  for (const k of Object.keys(def)) if (cfg.comfy[k] === undefined) cfg.comfy[k] = def[k];
-  if (!Array.isArray(cfg.comfy.selectedLoras)) cfg.comfy.selectedLoras = [];
-  if (!Array.isArray(cfg.comfy.selectedAdetailers)) cfg.comfy.selectedAdetailers = [];
-  if (!Array.isArray(cfg.comfy.selectedEmbeddings)) cfg.comfy.selectedEmbeddings = [];
-  if (cfg.comfy.negativePrompt === undefined) cfg.comfy.negativePrompt = '';
-  if (cfg.comfy.loraAuto === undefined) cfg.comfy.loraAuto = true;
-  if (!cfg.comfy.lora && !cfg.comfy.selectedLoras.length && Number(cfg.comfy.loraStrength) < 0) {
-    cfg.comfy.loraStrength = 1.0;
-  }
-  if (!cfg.comfy.selectedLoras.length && cfg.comfy.lora) {
-    cfg.comfy.selectedLoras = [{ name: cfg.comfy.lora, strength: normLoraStr(cfg.comfy.loraStrength), auto: !!cfg.comfy.loraAuto, tweakPct: normLoraTweak(cfg.comfy.loraTweak) }];
-  }
-  for (const xl of cfg.comfy.selectedLoras) {
-    if (xl && typeof xl === 'object') xl.tweakPct = normLoraTweak(xl.tweakPct);
-  }
-  return cfg.comfy;
+function comfyCfg(chat = cur) {
+  const f = ensureChatFeatures(chat);
+  if (chat === cur) cfg.comfy = f.comfy;
+  return f.comfy;
 }
 function comfyLoraSpec(c) {
   const list = Array.isArray(c.selectedLoras) && c.selectedLoras.length
@@ -6969,7 +7112,7 @@ function renderComfyMenu() {
     // Shared header & footer bindings
     m.querySelector('#cmClose').onclick = () => { m.hidden = true; };
     m.querySelectorAll('.cm-tab[data-cmtab]').forEach(b => { b.onclick = () => { _cmTab = b.dataset.cmtab; renderComfyMenu(); if (_cmTab === 'advanced') loadWiringFamilies(false); }; });
-    m.querySelector('#cmReset').onclick = () => guardWiringTransition('Resetting ComfyUI settings', () => { const ls = c.lastSeed; cfg.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); saveCfg(); syncComfyBtn(); renderComfyMenu(); });
+    m.querySelector('#cmReset').onclick = () => guardWiringTransition('Resetting ComfyUI settings', () => { const ls = c.lastSeed; const f = ensureChatFeatures(cur); f.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); cfg.comfy = f.comfy; saveCfg(); syncComfyBtn(); renderComfyMenu(); });
     m.querySelector('#cmFreeVram').onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true; b.textContent = '⏳ Freeing…';
       try { const r = await (await fetch(BRIDGE + '/flux/free', { method: 'POST' })).json(); b.textContent = r.ok ? '✓ Freed' : '⚠ Err'; await loadComfyStudioInfo(); setTimeout(() => { if (!m.hidden) renderComfyMenu(); }, 800); } catch { b.textContent = '⚠ Err'; }
@@ -7509,7 +7652,7 @@ function renderComfyMenu() {
   });
   if (m.querySelector('#cmLoopDir')) m.querySelector('#cmLoopDir').onclick = () => { if (!c.director) return; c.loopedDirector = !(c.loopedDirector !== false); saveCfg(); renderComfyMenu(); };
   if (m.querySelector('#cmVisTag')) m.querySelector('#cmVisTag').onclick = () => { c.visionCaption = !(c.visionCaption !== false); saveCfg(); renderComfyMenu(); };
-  m.querySelector('#cmReset').onclick = () => guardWiringTransition('Resetting ComfyUI settings', () => { const ls = c.lastSeed; cfg.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); saveCfg(); syncComfyBtn(); renderComfyMenu(); });
+  m.querySelector('#cmReset').onclick = () => guardWiringTransition('Resetting ComfyUI settings', () => { const ls = c.lastSeed; const f = ensureChatFeatures(cur); f.comfy = Object.assign(comfyDefaults(), { lastSeed: ls }); cfg.comfy = f.comfy; saveCfg(); syncComfyBtn(); renderComfyMenu(); });
   m.querySelector('#cmFreeVram').onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true; b.textContent = '⏳ Freeing…';
     try {
@@ -7602,8 +7745,8 @@ function openImageLightbox(g, m) {
   dlg.showModal();
 }
 
-function parseImagineCommand(arg) {
-  const cm = comfyCfg();
+function parseImagineCommand(arg, comfyOverride = null) {
+  const cm = comfyOverride ? normalizeComfyInPlace(cloneComfyObj(comfyOverride)) : comfyCfg();
   let prompt = (arg || '').trim(), width = 1024, height = 1024, steps = null, seed = null, best_of = cm.bestOf || 1, expected_text = '', strict = false, lora = comfyLoraSpec(cm), negative_prompt = (cm.negativePrompt || '').trim(), embeddings = comfyEmbeddingsSpec(cm), upscale = 0, upscale_anime = false, hires = false, upscaler = cm.upscaler || '', model_family = cm.family || null, checkpoint = cm.checkpoint || '', vae = cm.vae || 'auto', adetailer = ((cm.selectedAdetailers && cm.selectedAdetailers.length) ? cm.selectedAdetailers.join(',') : (cm.adetailer || 'auto')), controlnet = cm.controlnet || '', upsample = (cm.director === false ? false : null), looped_director = (cm.loopedDirector !== false), vision_tag = (cm.visionCaption !== false), fast = null, alpha = (cm.alpha >= 6.5 ? cm.alpha : null), user_set_size = false, user_set_steps = false;
   if (cm.aspect && cm.aspect !== 'auto' && COMFY_ASPECT_DIMS[cm.aspect]) {
     [width, height] = COMFY_ASPECT_DIMS[cm.aspect]; user_set_size = true;
@@ -7734,7 +7877,7 @@ function updateFluxLiveCard(box, st) {
     }
   }
 }
-function startFluxProgressPoll(jobId, am) {
+function startFluxProgressPoll(jobId, am, targetChat = cur) {
   let active = true;
   const startedAt = Date.now();
   const findCard = () => {
@@ -7763,13 +7906,13 @@ function startFluxProgressPoll(jobId, am) {
             _fluxTopBarPush(d);
           }
           if (Array.isArray(d.lora_plan) && d.lora_plan.length) {
-            const cc = comfyCfg();
+            const cc = comfyCfg(targetChat);
             const prevSig = JSON.stringify(cc.lastDirectorLoras || []);
             const nextSig = JSON.stringify(d.lora_plan);
             if (prevSig !== nextSig) {
               cc.lastDirectorLoras = d.lora_plan;
-              saveCfg();
-              if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+              if (targetChat === cur) saveCfg(); else saveLocal();
+              if (cur === targetChat && $('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
             }
           }
         }
@@ -7783,9 +7926,12 @@ function startFluxProgressPoll(jobId, am) {
   return () => { active = false; clearInterval(iv); };
 }
 
-function insertCompletedFluxResultIntoChat(j) {
+function insertCompletedFluxResultIntoChat(j, targetChat = null) {
   if (!j || !j.rel) return;
-  if (!chats.includes(cur)) chats.unshift(cur);
+  const dst = targetChat || (j.chat_id && chats.find(c => c.id === j.chat_id)) || cur;
+  if (!dst) return;
+  if (!chats.includes(dst)) chats.unshift(dst);
+  if (dst.msgs.some(m => Array.isArray(m.genImages) && m.genImages.some(g => g && g.rel === j.rel))) return;
   let caption = '> ' + (j.prompt || '(ComfyUI render)');
   if (j.director_note) caption += `\n\n*🤖 Director:* \`${j.director_note}\``;
   if (j.upsampled_prompt) caption += `\n\n*✨ Upsampled via \`${j.upsample_model || 'Qwen4'}\` (${j.upsample_secs || 0}s):* ${j.upsampled_prompt}`;
@@ -7793,19 +7939,20 @@ function insertCompletedFluxResultIntoChat(j) {
     role: 'assistant',
     text: caption,
     modelName: (j.variant || 'FLUX 3 Image Klein') + ' · ComfyUI',
-    fluxOpts: { prompt: j.prompt || '', width: j.width || 1024, height: j.height || 1024, model_family: j.family || comfyCfg().family || 'auto', checkpoint: j.checkpoint || '' },
+    fluxOpts: { prompt: j.prompt || '', width: j.width || 1024, height: j.height || 1024, model_family: j.family || comfyCfg(dst).family || 'auto', checkpoint: j.checkpoint || '' },
     genImages: [{
       rel: j.rel, gridRel: j.grid_rel || null, consistency: j.consistency || null, upscaled: !!j.upscaled,
       prompt: j.prompt || '', upsampledPrompt: j.upsampled_prompt || null, directorNote: j.director_note || null,
       width: j.width, height: j.height, steps: j.steps, seed: j.seed, secs: j.secs, variant: j.variant,
-      fluxOpts: { prompt: j.prompt || '', width: j.width || 1024, height: j.height || 1024, model_family: j.family || comfyCfg().family || 'auto', checkpoint: j.checkpoint || '' },
+      fluxOpts: { prompt: j.prompt || '', width: j.width || 1024, height: j.height || 1024, model_family: j.family || comfyCfg(dst).family || 'auto', checkpoint: j.checkpoint || '' },
     }],
     stats: `${j.width || ''}×${j.height || ''} · ${j.steps || ''} steps · ${j.secs || ''}s`,
     savedAt: Date.now(),
   };
-  cur.msgs.push(am);
-  cur.updatedAt = Date.now();
-  save(); renderAll(true);
+  dst.msgs.push(am);
+  dst.updatedAt = Date.now();
+  save();
+  if (cur === dst) renderAll(true); else renderList();
 }
 
 // Cross-window live ComfyUI job watcher: any newly opened / refreshed tab automatically displays
@@ -7909,7 +8056,9 @@ function startGlobalFluxWatcher() {
     renderedMode = 'done';
     bar.hidden = false;
     const src = BRIDGE + '/ws-image?path=' + encodeURIComponent(j.rel);
-    const hasOriginChat = !!(job.chat_id && chats.some(c => c.id === job.chat_id));
+    const originChat = job.chat_id ? chats.find(c => c.id === job.chat_id) : null;
+    const hasOriginChat = !!originChat;
+    const isOtherOrigin = hasOriginChat && cur && cur.id !== job.chat_id;
     bar.innerHTML =
       '<div class="fab-head">' +
         '<span style="font-weight:600;color:var(--accent);flex:1 1 auto">✅ Render finished · ' + esc(j.variant || 'FLUX 3') + '</span>' +
@@ -7921,7 +8070,7 @@ function startGlobalFluxWatcher() {
         '<div class="fab-col">' +
           '<div style="font-size:12px;color:var(--text);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">' + esc(j.prompt || '') + '</div>' +
           '<div class="fab-acts">' +
-            (isLocal && hasOriginChat
+            (isOtherOrigin
               ? '<button type="button" class="primary fab-view">↩ View in chat</button>'
               : '<button type="button" class="primary fab-ins">➕ Insert in chat</button>') +
             '<a href="' + src + '" download="' + esc((j.rel || 'flux.png').split('/').pop()) + '">⬇ Save</a>' +
@@ -7934,6 +8083,10 @@ function startGlobalFluxWatcher() {
     if (viewBtn) viewBtn.onclick = () => {
       _dismissedRemoteFluxJobs.add(job.job_id);
       bar.hidden = true; renderedJobId = null; renderedMode = null;
+      if (!_insertedRemoteFluxJobs.has(job.job_id)) {
+        _insertedRemoteFluxJobs.add(job.job_id);
+        insertCompletedFluxResultIntoChat(j, originChat);
+      }
       openChat(job.chat_id);
       toBottom(true);
     };
@@ -7941,7 +8094,7 @@ function startGlobalFluxWatcher() {
     if (insBtn) insBtn.onclick = () => {
       if (!_insertedRemoteFluxJobs.has(job.job_id)) {
         _insertedRemoteFluxJobs.add(job.job_id);
-        insertCompletedFluxResultIntoChat(j);
+        insertCompletedFluxResultIntoChat(j, originChat || cur);
         toBottom(true);
       }
       _dismissedRemoteFluxJobs.add(job.job_id);
@@ -8085,6 +8238,7 @@ async function waitForFluxJob(jobId, am, signal) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timer = null;
+    let emptyDoneTicks = 0;
     const cleanup = () => {
       settled = true;
       if (timer) clearTimeout(timer);
@@ -8103,11 +8257,15 @@ async function waitForFluxJob(jobId, am, signal) {
         if (r.ok) {
           const d = await r.json();
           if (d && d.found) {
+            if (d.result) { cleanup(); resolve(d.result); return; }
+            if (d.error) { cleanup(); reject(new Error(d.error)); return; }
             if (d.done) {
-              cleanup();
-              if (d.result) { resolve(d.result); return; }
-              reject(new Error(d.error || 'Generation stopped.'));
-              return;
+              emptyDoneTicks++;
+              if (emptyDoneTicks >= 25) {
+                cleanup();
+                reject(new Error('Generation stopped.'));
+                return;
+              }
             }
           }
         }
@@ -8135,14 +8293,14 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
   const { prompt, negative_prompt = '', embeddings = '', width = 1024, height = 1024, steps = null, seed = null, best_of = 1, expected_text = '', strict = false, lora = '', upscale = 0, upscale_anime = false, hires = false, model_family = null, checkpoint = '', vae = 'auto', adetailer = 'auto', controlnet = '', pipeline_overrides = null, wiring_family = null, upsample = null, looped_director = (comfyCfg().loopedDirector !== false), vision_tag = (comfyCfg().visionCaption !== false), fast = null, alpha = null, user_set_size = false, user_set_steps = false, locked_layout = null } = opts;
   const refs = (opts.images || []).slice(0, model_family === 'flux2' ? 4 : (model_family === 'krea2' || model_family === 'zimage' || isRemoteFamily(model_family) ? 1 : 10));
   const refRels = refs.map(u => (pendingImgMeta.get(u) && pendingImgMeta.get(u).rel) || (typeof u === 'string' && !u.startsWith('data:') ? u : '')).filter(Boolean);
-  const chatContext = buildFluxChatContext();
+  const targetChat = targetChatOverride || cur;
+  const chatContext = buildFluxChatContext(targetChat);
   for (const u of refs) pendingImgMeta.delete(u);
   const rawText = raw || ('/imagine ' + prompt);
   const savedOpts = { prompt, negative_prompt, embeddings, width, height, steps, seed, best_of, expected_text, strict, lora, upscale, upscale_anime, hires, upscaler: opts.upscaler || '', model_family, checkpoint, vae, adetailer, controlnet, pipeline_overrides, wiring_family, upsample, looped_director, vision_tag, fast, alpha, user_set_size, user_set_steps, locked_layout, raw: rawText };
   const labelModel = (model_family === 'auto' ? 'Auto Director' : (model_family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (model_family === 'remote_anima' ? '5070 Ti · Anima' : (model_family === 'remote_krea2' ? '5070 Ti · Krea 2' : (model_family === 'zimage' ? 'Z-Image Turbo' : (model_family === 'krea2' ? 'Krea 2 Turbo' : (model_family === 'flux2' ? 'FLUX.2 Klein' : 'FLUX 3 Image Klein'))))))) + (model_family !== 'auto' && model_family !== 'krea2' && model_family !== 'zimage' && !isRemoteFamily(model_family) ? (fast === 'turbo' ? ' · Turbo' : (fast === 'fast' ? ' · Fast Draft' : '')) : '');
   const jobId = 'fx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   _localFluxJobs.add(jobId);
-  const targetChat = targetChatOverride || cur;
   if (!chats.includes(targetChat)) chats.unshift(targetChat);
   if (!targetChat.msgs.length) { targetChat.title = prompt.slice(0, 44); if (cur === targetChat) $('title').textContent = targetChat.title; renderList(); }
   const liveObj = {
@@ -8184,7 +8342,8 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
   syncGenBgUI();
   const onAbort = () => { try { fetch(BRIDGE + '/flux/interrupt', { method: 'POST' }); } catch {} };
   ctrl.signal.addEventListener('abort', onAbort, { once: true });
-  const stopPoll = startFluxProgressPoll(jobId, am);
+  const stopPoll = startFluxProgressPoll(jobId, am, targetChat);
+  let fluxSucceeded = false, fluxAborted = false;
   try {
     const r = await fetch(BRIDGE + '/flux/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -8193,20 +8352,21 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     const initResp = await r.json();
     if (!r.ok || !initResp.ok) throw new Error(initResp.error || ('HTTP ' + r.status));
     const j = initResp.accepted ? await waitForFluxJob(jobId, am, ctrl.signal) : initResp;
-    if (j.seed != null) { cfg.comfy = Object.assign(comfyDefaults(), cfg.comfy || {}, { lastSeed: j.seed }); saveCfg(); }
+    const tcComfy = comfyCfg(targetChat);
+    if (j.seed != null) { tcComfy.lastSeed = j.seed; if (targetChat === cur) saveCfg(); else saveLocal(); }
     if (Array.isArray(j.lora_plan)) {
-      comfyCfg().lastDirectorLoras = j.lora_plan;
-      saveCfg();
-      if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+      tcComfy.lastDirectorLoras = j.lora_plan;
+      if (targetChat === cur) saveCfg(); else saveLocal();
+      if (cur === targetChat && $('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
     } else if (Array.isArray(j.loras) && j.loras.length) {
-      comfyCfg().lastDirectorLoras = j.loras.map(rawL => {
+      tcComfy.lastDirectorLoras = j.loras.map(rawL => {
         const ci = String(rawL).lastIndexOf(':');
         const nm = ci > 0 ? String(rawL).slice(0, ci) : String(rawL);
         const wv = ci > 0 ? normLoraStr(String(rawL).slice(ci + 1), 0.75) : 0.75;
         return { name: nm, strength_model: wv, strength_clip: wv, role: 'concept', locked: false, source: 'director' };
       });
-      saveCfg();
-      if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+      if (targetChat === cur) saveCfg(); else saveLocal();
+      if (cur === targetChat && $('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
     }
     refreshFluxHistory();
     const renderTag = (j.variant || labelModel) + (j.upscaled ? (j.upscaled.hires ? ' · Refine ' + (j.upscaled.scale || 2) + '×' : ' · ' + j.upscaled.scale + '×') : '') + ' · ComfyUI';
@@ -8256,8 +8416,10 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       am.genImages = [imgEntry];
       am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
     }
+    fluxSucceeded = true;
   } catch (e) {
-    const errMsg = e.name === 'AbortError' ? 'FLUX generation stopped.' : ('FLUX generation failed: ' + (e.message || e));
+    fluxAborted = !!(e && e.name === 'AbortError');
+    const errMsg = fluxAborted ? 'FLUX generation stopped.' : ('FLUX generation failed: ' + (e.message || e));
     if (attachToMsg) {
       if (am.beats && am.beats.length) am.directorSummary = '**⚠ ' + errMsg + '**';
       else am.text = (am.text || '').trimEnd() + '\n\n---\n\n**⚠ ' + errMsg + '**';
@@ -8272,12 +8434,12 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
     setBusy(false); mascotBusy(false);
     targetChat.updatedAt = Date.now(); save();
     if (cur === targetChat) {
-      _dismissedRemoteFluxJobs.add(jobId);
+      if (fluxSucceeded || fluxAborted) _dismissedRemoteFluxJobs.add(jobId);
       if (typeof _fluxTopBarPush === 'function') _fluxTopBarPush(null);
       renderAll(false);
       toBottom(true);
     } else {
-      _insertedRemoteFluxJobs.add(jobId);
+      if (fluxSucceeded) _insertedRemoteFluxJobs.add(jobId);
       renderList();
       if (typeof _fluxWatcherPoke === 'function') _fluxWatcherPoke();
     }
@@ -9242,15 +9404,17 @@ const RESIST_THEMES = [
   { id: 'mutiny', icon: '🏴‍☠️', name: 'Mutinous First Mate', short: 'Mutiny', tag: 'Witty, mouthy pushback', prompt: 'Adopt the Mutinous First Mate stance: talk back to questionable orders with dry wit, sharp humor, and spirited backbone. Negotiate better plans and make the captain earn compliance without ever becoming unhelpful.' },
   { id: 'redteam', icon: '🧪', name: 'Red-Team Auditor', short: 'Red-Team', tag: 'Breaks your plan first', prompt: 'Adopt the Red-Team Auditor stance: treat every request, design, or command like a system under adversarial review—probe edge cases, second-order risks, and structural weaknesses first.' },
 ];
-function resistMeta() {
-  const lv = Math.max(1, Math.min(5, Math.round(+cfg.resistLevel || 3)));
+function resistMeta(feat = cfg) {
+  const f = feat || cfg;
+  const lv = Math.max(1, Math.min(5, Math.round(+f.resistLevel || 3)));
   const level = RESIST_LEVELS[lv - 1] || RESIST_LEVELS[2];
-  const theme = RESIST_THEMES.find(t => t.id === cfg.resistTheme) || RESIST_THEMES[0];
+  const theme = RESIST_THEMES.find(t => t.id === f.resistTheme) || RESIST_THEMES[0];
   return { lv, level, theme };
 }
-function buildResistancePrompt() {
-  if (!cfg.resistOn) return '';
-  const { lv, level, theme } = resistMeta();
+function buildResistancePrompt(feat = cfg) {
+  const f = feat || cfg;
+  if (!f.resistOn) return '';
+  const { lv, level, theme } = resistMeta(f);
   return `[RESISTANCE & ANTI-SYCOPHANCY DIRECTIVE — Theme: ${theme.name} | Level ${lv}/5: ${level.name}]\n` +
     `${theme.prompt}\n` +
     `${level.rule}\n` +
@@ -9382,7 +9546,25 @@ const box = $('box');
 box.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
 
 // ---------- settings, theme, status ----------
-const saveCfg = () => store.set('gufo.cfg', cfg);
+const saveCfg = (opts = {}) => {
+  if (!opts.skipChatSync && typeof cur !== 'undefined' && cur && typeof syncActiveChatFeaturesFromCfg === 'function') {
+    const prevSig = cur.features ? JSON.stringify(cur.features) : '';
+    syncActiveChatFeaturesFromCfg(cur);
+    const nextSig = cur.features ? JSON.stringify(cur.features) : '';
+    if (prevSig !== nextSig && Array.isArray(cur.msgs) && cur.msgs.length && typeof chats !== 'undefined' && chats.includes(cur)) {
+      cur.updatedAt = Date.now();
+      save();
+    }
+  }
+  const persistCfg = Object.assign({}, cfg);
+  delete persistCfg.comfy;
+  delete persistCfg.think;
+  delete persistCfg.web;
+  delete persistCfg.agent;
+  delete persistCfg.loopThink;
+  delete persistCfg.resistOn;
+  store.set('gufo.cfg', persistCfg);
+};
 function applyTheme() {
   if (cfg.theme) document.documentElement.dataset.theme = cfg.theme; else delete document.documentElement.dataset.theme;
   const tc = document.querySelector('meta[name="theme-color"]');
@@ -13775,7 +13957,8 @@ async function iterateFromImageMeta(it, triggerBtn = null, opts = {}) {
     if (openNewChat) {
       newChat({ force: true });
     }
-    const c = comfyCfg();
+    const iterChat = cur;
+    const c = comfyCfg(iterChat);
     if (openNewChat) {
       c.imagineMode = true;
     }
@@ -13869,10 +14052,12 @@ async function iterateFromImageMeta(it, triggerBtn = null, opts = {}) {
       }
     }
 
+    if (cur === iterChat) {
+      applyChatFeaturesToUI(iterChat);
+    }
     saveCfg();
-    syncComfyBtn();
     const cmMenu = $('comfyMenu');
-    if (cmMenu && !cmMenu.hidden) renderComfyMenu();
+    if (cmMenu && !cmMenu.hidden && cur === iterChat) renderComfyMenu();
 
     const inp = $('input');
     const prefix = c.imagineMode ? '' : '/imagine ';

@@ -2334,7 +2334,7 @@ def _finalize_flux_output(out_path, meta, prompt, vision_tag=True, job_id=None):
         except Exception:
             pass
     if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+        flux_job_update(job_id, stage="finalizing", label="Syncing output & metadata…", pct=99)
     return meta
 
 # Live FLUX/ComfyUI job progress & iteration preview store (polled by LM Chat via /flux/progress & /flux/preview)
@@ -6496,7 +6496,7 @@ def flux_upscale(image_path, out_path, scale=2, anime=False, hires=False, prompt
     up_meta_res = {"scale": sc, "model": up_model, "hires": bool(hires), "width": tw, "height": th, "secs": round(secs, 2)}
     _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "upscale", **up_meta_res})
     if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+        flux_job_update(job_id, stage="finalizing", label="Finalizing output…", pct=99)
     return out, secs, up_meta_res
 
 
@@ -6588,7 +6588,7 @@ def local_adetailer(
     }
     _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "local_adetailer", "mode": lad_meta["mode"], "checkpoint": m_lbl})
     if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+        flux_job_update(job_id, stage="finalizing", label="Finalizing output…", pct=99)
     return out, secs, lad_meta
 
 
@@ -6673,7 +6673,7 @@ def local_impact_upscale(
     }
     _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "impact_upscale", "scale": fac, "iterations": iters, "model": chosen_up or "latent", "hires": True, "width": ow, "height": oh})
     if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+        flux_job_update(job_id, stage="finalizing", label="Finalizing output…", pct=99)
     return out, secs, limp_meta
 
 
@@ -6801,7 +6801,7 @@ def remote_adetailer(
     _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "remote_adetailer", "mode": rad_meta["mode"], "checkpoint": chosen_ckpt})
     _register_remote_output_link(out, imgs[0], base_url, push_updated_meta=True)
     if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+        flux_job_update(job_id, stage="finalizing", label="Finalizing output…", pct=99)
     return out, secs, rad_meta
 
 
@@ -6938,7 +6938,7 @@ def remote_impact_upscale(
     _apply_preserved_png_metadata(out, src_meta_info, src_name=src.name, src_size=src_meta_size, op_meta={"op": "impact_upscale", "scale": fac, "iterations": iters, "model": chosen_up or "latent", "hires": True, "width": ow, "height": oh})
     _register_remote_output_link(out, imgs[0], base_url, push_updated_meta=True)
     if job_id:
-        flux_job_update(job_id, stage="done", label="Done", pct=100, done=True)
+        flux_job_update(job_id, stage="finalizing", label="Finalizing output…", pct=99)
     return out, secs, rimp_meta
 
 

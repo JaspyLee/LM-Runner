@@ -959,6 +959,13 @@ class Handler(BaseHTTPRequestHandler):
                     from PIL import Image as _PILImage
                 except Exception:
                     _PILImage = None
+                try:
+                    import wiring_families as _wf_mod
+                    img_fam_map = _wf_mod.get_image_family_map()
+                    fam_list_resp = _wf_mod.list_families().get("items") or []
+                except Exception:
+                    img_fam_map = {}
+                    fam_list_resp = []
                 items = []
                 for mtime, rel, p, sz, folder in page:
                     w = h = None
@@ -973,6 +980,7 @@ class Handler(BaseHTTPRequestHandler):
                         ws_rel = _ws_rel(p)
                     except Exception:
                         pass
+                    wf_hit = img_fam_map.get(str(ws_rel or rel).replace("\\", "/").lstrip("/").lower()) or img_fam_map.get(str(rel).replace("\\", "/").lstrip("/").lower()) or {}
                     items.append({
                         "rel": rel,
                         "name": p.name,
@@ -982,12 +990,20 @@ class Handler(BaseHTTPRequestHandler):
                         "width": w,
                         "height": h,
                         "ws_rel": ws_rel,
+                        "wiring_family_id": wf_hit.get("id") or "",
+                        "wiring_family": wf_hit.get("family") or "",
+                        "wiring_subfamily": wf_hit.get("subfamily") or "",
+                        "wiring_tags": wf_hit.get("tags") or [],
                     })
                 return self._send(200, {
                     "ok": True,
                     "dir": str(proj),
                     "total": total,
                     "folders": sorted(folders_set, key=lambda f: ("" if f == "." else f.lower())),
+                    "wiring_families": [
+                        {"id": x["id"], "family": x.get("family") or "", "subfamily": x.get("subfamily") or "", "tags": x.get("tags") or [], "image_count": x.get("image_count") or 0}
+                        for x in fam_list_resp
+                    ],
                     "items": items,
                 })
             except Exception as e:
@@ -1193,6 +1209,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, danbooru_tags.get_status())
             except Exception as e:
                 return self._send(500, {"ok": False, "ready": False, "error": f"{type(e).__name__}: {e}"})
+        if parsed_req.path == "/flux/wiring-families":
+            try:
+                import wiring_families
+                qs = parse_qs(parsed_req.query)
+                return self._send(200, wiring_families.list_families(
+                    q=(qs.get("q") or [""])[0],
+                    tag=(qs.get("tag") or [""])[0],
+                    family=(qs.get("family") or [""])[0],
+                ))
+            except Exception as e:
+                return self._send(500, {"ok": False, "items": [], "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/capabilities":
             try:
                 import comfy_tools, comfy_pipelines
@@ -1765,6 +1792,8 @@ class Handler(BaseHTTPRequestHandler):
                 negative_prompt = str(req.get("negative_prompt") or "").strip()
                 embeddings = str(req.get("embeddings") or "").strip()
                 locked_layout = req.get("locked_layout") if isinstance(req.get("locked_layout"), dict) else None
+                pipeline_overrides = req.get("pipeline_overrides") if isinstance(req.get("pipeline_overrides"), dict) else None
+                wiring_family = req.get("wiring_family") if isinstance(req.get("wiring_family"), dict) else None
                 upsample = req.get("upsample")
                 if upsample is not None:
                     upsample = bool(upsample)
@@ -1805,10 +1834,17 @@ class Handler(BaseHTTPRequestHandler):
                     fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
                     chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
                     checkpoint=checkpoint, adetailer=adetailer, vae=vae, controlnet=controlnet,
-                    negative_prompt=negative_prompt, embeddings=embeddings, locked_layout=locked_layout, research_brief=research_brief,
-                    looped_director=looped_director, vision_tag=vision_tag,
+                    negative_prompt=negative_prompt, embeddings=embeddings, locked_layout=locked_layout,
+                    pipeline_overrides=pipeline_overrides, wiring_family=wiring_family,
+                    research_brief=research_brief, looped_director=looped_director, vision_tag=vision_tag,
                 )
                 rel = _ws_rel(saved)
+                if meta.get("wiring_family"):
+                    try:
+                        import wiring_families as _wf_rec
+                        _wf_rec.record_image_family(rel, meta["wiring_family"])
+                    except Exception:
+                        pass
                 grid_rel = None
                 if meta.get("grid_path"):
                     gp = Path(meta["grid_path"])
@@ -1847,6 +1883,31 @@ class Handler(BaseHTTPRequestHandler):
                         comfy_tools.flux_job_update(job_id, stage="error", done=True, error=f"{type(e).__name__}: {e}")
                 except Exception:
                     pass
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/wiring-families":
+            try:
+                import wiring_families
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 200_000 else b"{}")
+                action = str(req.get("action") or "save").strip().lower()
+                if action == "fork":
+                    res = wiring_families.fork_family(
+                        source_id=str(req.get("source_id") or ""),
+                        family=req.get("family"),
+                        subfamily=str(req.get("subfamily") or ""),
+                        tags=req.get("tags"),
+                        config=req.get("config") if isinstance(req.get("config"), dict) else None,
+                        description=str(req.get("description") or ""),
+                        locked=bool(req.get("locked", False)),
+                    )
+                elif action == "toggle_lock":
+                    res = wiring_families.toggle_lock(str(req.get("id") or ""), bool(req.get("locked", False)))
+                elif action == "delete":
+                    res = wiring_families.delete_family(str(req.get("id") or ""), force=bool(req.get("force", False)))
+                else:
+                    res = wiring_families.save_family(req, force_overwrite=bool(req.get("force_overwrite", False)))
+                return self._send(int(res.get("status") or (200 if res.get("ok") else 400)), res)
+            except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/flux/interrupt":
             try:

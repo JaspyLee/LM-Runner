@@ -2020,6 +2020,8 @@ def _embed_lmrunner_meta(out_path, meta, prompt=""):
             "model_info": str(meta.get("checkpoint") or meta.get("unet") or prev.get("model_info") or ""),
             "loras": list(meta.get("loras") or prev.get("loras") or []),
             "lora_plan": list(meta.get("lora_plan") or prev.get("lora_plan") or []),
+            "pipeline": list(meta.get("pipeline") or prev.get("pipeline") or []),
+            "wiring_family": meta.get("wiring_family") or prev.get("wiring_family") or None,
             "seed": meta.get("seed") if meta.get("seed") is not None else prev.get("seed"),
             "source_width": int(meta.get("width") or prev.get("source_width") or w_cur),
             "source_height": int(meta.get("height") or prev.get("source_height") or h_cur),
@@ -4191,6 +4193,13 @@ def direct_remote_sdxl_prompt(
         parts.append("PRIOR CONVERSATION CONTEXT:\n" + "\n".join(ctx_lines))
     if hist_block:
         parts.append(hist_block)
+    try:
+        import wiring_families as _wf_mod
+        wf_ctx = _wf_mod.build_director_families_context(raw, limit=8)
+        if wf_ctx:
+            parts.append(wf_ctx)
+    except Exception:
+        pass
     if user_ckpt:
         parts.append(f"LOCKED CHECKPOINT (keep exact): {user_ckpt}")
     else:
@@ -4461,6 +4470,8 @@ def direct_remote_sdxl_prompt(
             if comfy_pipelines is not None:
                 pipe_tw = comfy_pipelines.parse_director_pipeline_tweaks(obj, caps, arch="sdxl", has_ref=has_ref)
                 tw.update(pipe_tw)
+            if isinstance(obj.get("wiring_family_id"), str) and obj["wiring_family_id"].strip():
+                tw["wiring_family_id"] = obj["wiring_family_id"].strip()
             if isinstance(obj.get("positive_tis"), list):
                 tw["positive_tis"] = [str(x).strip() for x in obj["positive_tis"][:3] if str(x or "").strip()]
             if isinstance(obj.get("negative_tis"), list):
@@ -4867,6 +4878,8 @@ def flux_generate(
     negative_prompt="",
     embeddings="",
     locked_layout=None,
+    pipeline_overrides=None,
+    wiring_family=None,
     research_brief="",
     looped_director=True,
     vision_tag=True,
@@ -5028,6 +5041,45 @@ def flux_generate(
                     upsampled_prompt = cap
                     upsample_secs = up_s
                     upsample_model = up_mid
+
+            # Resolve active Wiring Family (explicit user pin > Director-chosen saved family)
+            # and apply explicit Advanced/Wiring Family overrides BEFORE resolving sampler/patchers/tools.
+            eff_wf_info = None
+            wf_overrides = {}
+            if isinstance(wiring_family, dict) and wiring_family.get("id"):
+                eff_wf_info = {
+                    "id": str(wiring_family["id"]),
+                    "family": str(wiring_family.get("family") or ""),
+                    "subfamily": str(wiring_family.get("subfamily") or ""),
+                    "tags": list(wiring_family.get("tags") or []),
+                }
+            elif director_tweaks.get("wiring_family_id"):
+                try:
+                    import wiring_families as _wf_mod
+                    picked_wf = _wf_mod.get_family(director_tweaks["wiring_family_id"])
+                    if picked_wf and picked_wf.get("director_selectable", True):
+                        eff_wf_info = {
+                            "id": picked_wf["id"],
+                            "family": picked_wf.get("family") or "",
+                            "subfamily": picked_wf.get("subfamily") or "",
+                            "tags": list(picked_wf.get("tags") or []),
+                        }
+                        wf_overrides = _wf_mod.config_to_pipeline_overrides(picked_wf.get("config"))
+                except Exception:
+                    pass
+            user_ov = dict(pipeline_overrides) if isinstance(pipeline_overrides, dict) else {}
+            merged_ov = dict(wf_overrides)
+            for ok_k, ok_v in user_ov.items():
+                if ok_v is not None and ok_v != "" and ok_v != "auto":
+                    merged_ov[ok_k] = ok_v
+            if merged_ov:
+                director_tweaks.update(merged_ov)
+                if merged_ov.get("cfg") is not None and cfg is None:
+                    c = float(merged_ov["cfg"])
+                if merged_ov.get("vae") and not locked_vae:
+                    locked_vae = str(merged_ov["vae"])
+                if merged_ov.get("adetailer") and not user_ad:
+                    user_ad = str(merged_ov["adetailer"])
 
             # Upgrade any preset TI keywords in positive/negative prompts to ComfyUI `embedding:<rel>` tokens
             # and inject Director-/user-selected TIs into their respective polarity fields
@@ -5221,6 +5273,8 @@ def flux_generate(
             dn_parts = []
             if route_note:
                 dn_parts.append(route_note)
+            if eff_wf_info and eff_wf_info.get("family"):
+                dn_parts.append(f"🧬 {eff_wf_info['family']}" + (f" / {eff_wf_info['subfamily']}" if eff_wf_info.get("subfamily") else ""))
             dn_parts.extend([gpu_lbl, ckpt_short])
             if lora_plan:
                 bal_tag = " · dyn-balanced" if len(lora_plan) >= 2 else ""
@@ -5446,6 +5500,7 @@ def flux_generate(
                 "sampler": sampler_name, "scheduler": scheduler_name,
                 "pag_scale": pag_scale or None, "rescale_cfg": rescale_cfg or None, "freeu": use_freeu,
                 "pipeline": pipe_labels,
+                "wiring_family": eff_wf_info,
                 "controlnet": canny_cn or None, "upscaled": upscaled_meta,
                 "adetailer": ("+".join(ad_applied) if ad_applied else None),
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
@@ -5625,9 +5680,29 @@ def flux_generate(
             lora_plan = compute_dynamic_lora_weights(merged_entries, director_weights=dir_weight_map)
             resolved_loras = [(it["name"], it["strength_model"]) for it in lora_plan]
 
+            eff_wf_dit = (
+                {
+                    "id": str(wiring_family["id"]),
+                    "family": str(wiring_family.get("family") or ""),
+                    "subfamily": str(wiring_family.get("subfamily") or ""),
+                    "tags": list(wiring_family.get("tags") or []),
+                }
+                if (isinstance(wiring_family, dict) and wiring_family.get("id"))
+                else None
+            )
+            if isinstance(pipeline_overrides, dict):
+                for ok_k, ok_v in pipeline_overrides.items():
+                    if ok_v is not None and ok_v != "" and ok_v != "auto":
+                        director_tweaks[ok_k] = ok_v
+                        if ok_k == "cfg" and cfg is None:
+                            c = float(ok_v)
+                        elif ok_k == "sampler":
+                            sampler_name = str(ok_v)
+                        elif ok_k == "scheduler":
+                            scheduler_name = str(ok_v)
             model_short = Path(chosen_model).stem
             v_label = f"5070 Ti · {dit_label} · {model_short}"
-            dn_parts = ([route_note] if route_note else []) + [gpu_lbl, f"{dit_label} ({model_short})"]
+            dn_parts = ([route_note] if route_note else []) + ([f"🧬 {eff_wf_dit['family']} / {eff_wf_dit['subfamily']}"] if eff_wf_dit else []) + [gpu_lbl, f"{dit_label} ({model_short})"]
             if lora_plan:
                 lp_strs = [f"{Path(it['name']).stem[:20]}:{it['strength_model']:g}" + (f"({int(it['tweak_pct']):+d}%)" if it.get("tweak_pct") else "") for it in lora_plan]
                 dn_parts.append(f"+{len(lora_plan)} LoRA" + ("s" if len(lora_plan) > 1 else "") + " (" + ", ".join(lp_strs) + ")")
@@ -5732,6 +5807,8 @@ def flux_generate(
                 "width": out_w, "height": out_h, "steps": st, "cfg": c, "alpha": None,
                 "sampler": sampler_name, "scheduler": scheduler_name,
                 "pag_scale": None, "rescale_cfg": None, "freeu": False,
+                "pipeline": dit_pipe_labels,
+                "wiring_family": eff_wf_dit,
                 "controlnet": None, "upscaled": upscaled_meta, "adetailer": None,
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
                 "loras": applied_loras, "lora_plan": lora_plan, "embeddings": applied_tis, "upsampled_prompt": upsampled_prompt,

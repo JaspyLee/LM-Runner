@@ -887,6 +887,18 @@ dialog#xdlg { width: min(740px, 95vw); max-height: 88vh; overflow-y: auto; }
 .pbar i { display: block; height: 100%; background: var(--accent); }
 /* Live telemetry & code logging integrated inside #docPane (data-view="live") */
 #liveBtn.on, #mascotBtn.on { color: var(--accent); }
+#liveBtnWrap { position: relative; display: inline-flex; align-items: center; flex: none; }
+#liveBtn { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+#liveTabMenu { position: absolute; top: calc(100% + 6px); right: 0; min-width: 178px; max-width: min(230px, calc(100vw - 24px)); z-index: 45; padding: 5px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); background: var(--panel); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: var(--shadow), 0 12px 32px rgba(0,0,0,.48); display: flex; flex-direction: column; gap: 2px; }
+:root[data-theme="cyber"] #liveTabMenu { background: rgba(10, 14, 24, .96); }
+:root[data-theme="amber"] #liveTabMenu { background: rgba(20, 13, 8, .96); }
+#liveTabMenu[hidden] { display: none; }
+#liveTabMenu .ltm-hdr { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 4px 8px 3px; pointer-events: none; }
+#liveTabMenu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; white-space: nowrap; }
+#liveTabMenu button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+#liveTabMenu button.on { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+#liveTabMenu button small { margin-left: auto; font-size: 10px; color: var(--muted); }
+#liveTabMenu .ltm-sep { height: 1px; background: var(--line); margin: 4px 6px; opacity: .75; }
 #docLiveWrap { flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
 #docLiveWrap[hidden] { display: none; }
 #liveBar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 50%, transparent); flex: none; }
@@ -1446,9 +1458,11 @@ body.doc-compact #docPane[data-top-open="1"] #docImgStripPeek { display: none !i
     <button type="button" id="genBgPill" hidden title="Jump back to the conversation currently generating"></button>
     <div id="chatModelWrap"><select id="chatModel" title="The model answering this chat. Pick another to have it take over from the next reply."></select><span id="chatNote"></span></div>
     <button class="meter" id="meter" hidden title="How full the model's context window is. Click to compact this chat."><span class="bar"><i></i></span><span id="meterText"></span></button>
-    <button class="icon" id="docBtn" title="Doc viewer / editor (slides from right; obscures mascot while open)">📄</button>
     <button class="icon" id="mascotBtn" title="Haru: style and settings">✦</button>
-    <button class="icon" id="liveBtn" title="Live output: what every local model is doing right now">◉</button>
+    <div id="liveBtnWrap">
+      <button class="icon" id="liveBtn" title="Smart review / Live (tap: open active context · hold or right-click: choose tab)" aria-haspopup="menu" aria-expanded="false">◉</button>
+      <div id="liveTabMenu" role="menu" hidden></div>
+    </div>
     <button class="icon" id="theme" title="Light / dark">◐</button>
     <button class="icon" id="settings" title="Settings">⚙</button>
     <button class="icon" id="pwaReload" title="Reload app" aria-label="Reload app" onclick="location.replace(location.pathname+'?r='+Date.now())">↻</button>
@@ -5110,6 +5124,14 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
         else if ((c.name === 'write_file' || c.name === 'download_file') && /^(Wrote|Appended to|Downloaded) /.test(result)) step.note = result.replace(/\.?( It was saved only.*)?$/, '').replace(/^(Wrote|Appended to|Downloaded) /, '');
         if (/^(Not found|Rejected|Cannot parse|Skipped)/.test(result) || /WARNING, the file is now broken|ERRORS \(|THE TEST SCRIPT/.test(result)) { step.bad = true; step.note = result.split('\n')[0].slice(0, 160); }
         else if (c.name === 'check_code' || c.name === 'test_page' || c.name === 'run_command') step.note = result.split('\n').slice(0, 2).join(' · ').slice(0, 160);
+        if (!step.bad && /^(write_file|edit_file|add_function|replace_function|download_file)$/.test(c.name)) {
+          const createdP = String(editPath || (args && (args.path || args.filename)) || '').trim();
+          if (createdP) {
+            targetChat._lastCreatedDocPath = createdP;
+            targetChat._lastCreatedDocAt = Date.now();
+            m._createdDocPath = createdP;
+          }
+        }
         let picture = null;
         const studioMatch = /\[STUDIO_TURN:(\{[^\n]+\})\]/.exec(String(result));
         if (studioMatch) {
@@ -6036,6 +6058,7 @@ function closeAllComposerMenus(exceptId = '') {
   syncComposerExpAria();
   document.querySelectorAll('.fdrop').forEach(x => { x.hidden = true; });
   if (typeof closeDocImgMenus === 'function') closeDocImgMenus();
+  if (typeof closeLiveTabMenu === 'function') closeLiveTabMenu();
 }
 function syncModeStrip() {
   const strip = $('modeStrip');
@@ -8653,6 +8676,9 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       am.stats = `${j.width}×${j.height} · ${j.steps} steps · ${j.secs}s`;
     }
     fluxSucceeded = true;
+    if (docPaneOpen && docView === 'images' && imgEntry.rel) {
+      refreshDocImages(imgEntry.rel).then(() => { if (docPaneOpen && docView === 'images') setDocImgMode('viewer'); });
+    }
   } catch (e) {
     fluxAborted = !!(e && e.name === 'AbortError');
     const errMsg = fluxAborted ? 'FLUX generation stopped.' : ('FLUX generation failed: ' + (e.message || e));
@@ -8734,6 +8760,9 @@ async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersi
       variant: `Studio T${t.turn} · ${t.template}`,
     }];
     am.stats = `Turn ${t.turn} · ${t.width}×${t.height} · ${t.secs}s`;
+    if (docPaneOpen && docView === 'images' && t.image_rel) {
+      refreshDocImages(t.image_rel).then(() => { if (docPaneOpen && docView === 'images') setDocImgMode('viewer'); });
+    }
   } catch (e) {
     am.text = '';
     am.error = e.name === 'AbortError' ? 'Visual Orchestrator stopped.' : ('Visual Orchestrator failed: ' + (e.message || e));
@@ -12702,6 +12731,106 @@ function startLivePolling() {
   liveLoop();
   liveTimer = setInterval(liveLoop, 1000);
 }
+function resolveSmartLiveTarget() {
+  const isImgRunning = !!((ctrl && (genKind === 'flux' || genKind === 'studio')) || _watchedRemoteFluxId);
+  const msgs = (cur && Array.isArray(cur.msgs)) ? cur.msgs : [];
+  const lastBot = [...msgs].reverse().find(x => x && x.role === 'assistant') || null;
+  let lastImgRel = '';
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const gm = msgs[i];
+    if (gm && Array.isArray(gm.genImages) && gm.genImages.length) {
+      const lastG = gm.genImages[gm.genImages.length - 1];
+      if (lastG && lastG.rel) { lastImgRel = lastG.rel; break; }
+    }
+  }
+  if (isImgRunning) {
+    return { view: 'images', imgRel: lastImgRel, imgMode: lastImgRel ? 'viewer' : 'grid', label: 'Image generation' };
+  }
+  if (ctrl && genKind === 'llm') {
+    return { view: 'live', label: 'Live telemetry' };
+  }
+  if (lastBot) {
+    const botImgRel = (Array.isArray(lastBot.genImages) && lastBot.genImages.length && lastBot.genImages[lastBot.genImages.length - 1].rel) || '';
+    if (botImgRel) {
+      return { view: 'images', imgRel: botImgRel, imgMode: 'viewer', label: 'Generated image' };
+    }
+    const stepDoc = Array.isArray(lastBot.steps)
+      ? ([...lastBot.steps].reverse().find(st => st && !st.bad && st.path) || {}).path || ''
+      : '';
+    const botDoc = lastBot._createdDocPath || stepDoc || '';
+    if (botDoc) {
+      return { view: /\.md$/i.test(botDoc) ? 'preview' : 'edit', filePath: botDoc, label: 'Created document' };
+    }
+  }
+  if (cur && cur._lastCreatedDocPath && (!lastBot || (+cur._lastCreatedDocAt || 0) >= (+lastBot.savedAt || 0))) {
+    const p = cur._lastCreatedDocPath;
+    return { view: /\.md$/i.test(p) ? 'preview' : 'edit', filePath: p, label: 'Created document' };
+  }
+  return { view: 'live', label: 'Live telemetry' };
+}
+function openSmartLivePane() {
+  if (docPaneOpen) { closeDocPane(); return; }
+  const tgt = resolveSmartLiveTarget();
+  if (tgt.filePath) {
+    openDocPane(tgt.filePath);
+    setDocView(tgt.view || 'edit');
+  } else if (tgt.view === 'images') {
+    if (tgt.imgRel) {
+      openDocPane(tgt.imgRel);
+    } else {
+      openDocPane();
+      setDocView('images');
+      setDocImgMode(tgt.imgMode || 'grid');
+    }
+  } else {
+    openDocPane();
+    setDocView('live');
+  }
+  if ($('liveBtn')) $('liveBtn').classList.toggle('on', !!docPaneOpen);
+}
+function closeLiveTabMenu() {
+  const m = $('liveTabMenu'), b = $('liveBtn');
+  if (m) m.hidden = true;
+  if (b) b.setAttribute('aria-expanded', 'false');
+}
+function openLiveTabMenu() {
+  const m = $('liveTabMenu'), b = $('liveBtn');
+  if (!m || !b) return;
+  if (typeof closeAllComposerMenus === 'function') closeAllComposerMenus('liveTabMenu');
+  m.textContent = '';
+  const hdr = document.createElement('div'); hdr.className = 'ltm-hdr'; hdr.textContent = 'Open Pane Tab';
+  m.append(hdr);
+  const items = [
+    ['edit', '📝', 'Edit'],
+    ...(isConstrainedMobile() ? [] : [['split', '◫', 'Split']]),
+    ['preview', '👁', 'Preview'],
+    ['images', '🖼', 'Images'],
+    ['live', '◉', 'Live'],
+  ];
+  for (const [k, ic, lbl] of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'menuitem');
+    if (docPaneOpen && docView === k) btn.classList.add('on');
+    btn.textContent = ic + ' ' + lbl;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      closeLiveTabMenu();
+      if (!docPaneOpen) openDocPane();
+      setDocView(k);
+    };
+    m.append(btn);
+  }
+  if (docPaneOpen) {
+    const sep = document.createElement('div'); sep.className = 'ltm-sep'; m.append(sep);
+    const cls = document.createElement('button');
+    cls.type = 'button'; cls.setAttribute('role', 'menuitem'); cls.textContent = '✕ Close Pane';
+    cls.onclick = (e) => { e.stopPropagation(); closeLiveTabMenu(); closeDocPane(); };
+    m.append(cls);
+  }
+  m.hidden = false;
+  b.setAttribute('aria-expanded', 'true');
+}
 function liveShow(on) {
   cfg.live = !!on; saveCfg();
   if (on) {
@@ -12710,9 +12839,45 @@ function liveShow(on) {
   } else if (docPaneOpen && docView === 'live') {
     closeDocPane();
   }
-  if ($('liveBtn')) $('liveBtn').classList.toggle('on', !!(docPaneOpen && docView === 'live'));
+  if ($('liveBtn')) $('liveBtn').classList.toggle('on', !!docPaneOpen);
 }
-if ($('liveBtn')) $('liveBtn').onclick = () => liveShow(!(docPaneOpen && docView === 'live'));
+if ($('liveBtn')) {
+  let _lpTimer = null, _lpX = 0, _lpY = 0, _liveSuppressClickUntil = 0;
+  const _lpClear = () => { if (_lpTimer) { clearTimeout(_lpTimer); _lpTimer = null; } };
+  $('liveBtn').addEventListener('contextmenu', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    _lpClear();
+    openLiveTabMenu();
+  });
+  $('liveBtn').addEventListener('pointerdown', (e) => {
+    if (e.button && e.button !== 0) return;
+    _lpClear();
+    _lpX = e.clientX; _lpY = e.clientY;
+    _lpTimer = setTimeout(() => {
+      _lpTimer = null;
+      _liveSuppressClickUntil = Date.now() + 550;
+      openLiveTabMenu();
+      try { if (navigator.vibrate) navigator.vibrate(12); } catch {}
+    }, 420);
+  });
+  $('liveBtn').addEventListener('pointermove', (e) => {
+    if (_lpTimer && (Math.abs(e.clientX - _lpX) > 10 || Math.abs(e.clientY - _lpY) > 10)) _lpClear();
+  });
+  $('liveBtn').addEventListener('pointerup', _lpClear);
+  $('liveBtn').addEventListener('pointercancel', _lpClear);
+  $('liveBtn').addEventListener('pointerleave', _lpClear);
+  $('liveBtn').onclick = () => {
+    if (Date.now() < _liveSuppressClickUntil) return;
+    const m = $('liveTabMenu');
+    if (m && !m.hidden) { closeLiveTabMenu(); return; }
+    openSmartLivePane();
+  };
+  document.addEventListener('pointerdown', (e) => {
+    const m = $('liveTabMenu');
+    if (m && !m.hidden && !e.target.closest('#liveBtnWrap')) closeLiveTabMenu();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLiveTabMenu(); });
+}
 if ($('liveBar')) {
   $('liveBar').querySelectorAll('.live-flt').forEach(b => {
     b.onclick = () => {
@@ -13842,7 +14007,7 @@ function setDocView(v) {
   $('docImgHeadTitle').hidden = eff !== 'images' && eff !== 'live';
   if (eff === 'live') $('docImgHeadTitle').textContent = '◉ Live Models & Code Telemetry';
   $('docModes').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.dview === v));
-  if ($('liveBtn')) $('liveBtn').classList.toggle('on', !!(docPaneOpen && eff === 'live'));
+  if ($('liveBtn')) $('liveBtn').classList.toggle('on', !!docPaneOpen);
   if (eff === 'live' && docPaneOpen) {
     startLivePolling();
   } else {
@@ -13959,6 +14124,7 @@ async function saveDocToWorkspace() {
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) {
       docRelPath = j.rel;
+      if (cur) { cur._lastCreatedDocPath = j.rel; cur._lastCreatedDocAt = Date.now(); }
       $('docName').value = j.rel;
       setDocDirty(false);
       $('docStatus').textContent = 'Saved ' + j.rel + ' (' + j.lines + ' lines)';
@@ -13987,7 +14153,7 @@ function openDocPane(filePath = '') {
   docMobilePeeking = false;
   if (window.innerWidth <= 1120) document.body.classList.add('noside');
   $('docPane').hidden = false;
-  $('docBtn').classList.add('on');
+  if ($('liveBtn')) $('liveBtn').classList.add('on');
   document.body.classList.add('doc-open');
   // Obscure & disable mascot cleanly while Doc Pane is open
   if ($('mdlg') && $('mdlg').open) $('mdlg').close();
@@ -14013,7 +14179,6 @@ function closeDocPane() {
   docMobilePeeking = false;
   if (docExpanded) setDocExpanded(false);
   $('docPane').hidden = true;
-  $('docBtn').classList.remove('on');
   if ($('liveBtn')) $('liveBtn').classList.remove('on');
   $('docMobileBack').hidden = true;
   document.body.classList.remove('doc-open', 'doc-expanded', 'doc-mobile-full', 'doc-mobile-peek');
@@ -14021,7 +14186,6 @@ function closeDocPane() {
   mascotRun();
   if (cfg.mascot && cfg.mFollow) mascotFollow(true);
 }
-$('docBtn').onclick = () => docPaneOpen ? closeDocPane() : openDocPane();
 $('docClose').onclick = closeDocPane;
 $('docExpand').onclick = () => setDocExpanded(!docExpanded);
 $('docMobileLive').onclick = () => { docMobilePeeking = true; updateDocResponsive(); };

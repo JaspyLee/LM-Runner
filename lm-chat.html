@@ -2038,6 +2038,7 @@ if ($('genBgPill')) $('genBgPill').onclick = () => { if (genChat) openChat(genCh
 
 function newChat() {
   cur = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: 'New chat', msgs: [], updatedAt: Date.now() };
+  resetComfyForNewChat();
   if (innerWidth < 760) document.body.classList.add('noside');
   renderAll(); syncGenBgUI(); if (innerWidth >= 760) $('input').focus();
 }
@@ -5137,6 +5138,15 @@ function comfyDefaults() {
     upscaler: '',
   };
 }
+function resetComfyForNewChat() {
+  cfg.comfy = comfyDefaults();
+  if (typeof _cmLoraFilter !== 'undefined') _cmLoraFilter = '';
+  if (typeof _cmTab !== 'undefined') _cmTab = 'studio';
+  if (typeof cmdMenuMode !== 'undefined' && cmdMenuMode === 'danbooru') closeCmdMenu();
+  saveCfg();
+  syncComfyBtn();
+  if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+}
 const COMFY_ASPECT_DIMS = {
   '1:1': [1024, 1024], 'duo': [1248, 880], 'duo-cover': [848, 1264],
   '16:9': [1344, 768], '9:16': [768, 1344], '3:2': [1248, 832], '2:3': [832, 1248],
@@ -5874,12 +5884,17 @@ function renderComfyMenu() {
     ? ('● ' + (rem.gpu_name || 'RTX 5070 Ti').replace(/^NVIDIA GeForce\s+/i, '') + (rem.vram_free_gb != null ? (' · ' + rem.vram_free_gb + ' GB free') : '') + ' · ' + (rem.checkpoints || []).length + ' ckpts · ' + (rem.loras || []).length + ' LoRAs' + (rem.has_facedetailer ? ' · 👤 ADetailer' : ''))
     : (rem.enabled === false ? '○ Remote Disabled' : '○ 5070 Ti Offline (auto-fallback to local)');
   const pill = (k, val, lbl, title) => '<button type="button" class="cm-pill' + (c[k] === val ? ' on' : '') + '" data-ck="' + k + '" data-cv="' + esc(String(val)) + '"' + (title ? (' title="' + esc(title) + '"') : '') + '>' + lbl + '</button>';
-  const activeLoras = isRem ? (curRemFam.loras || []) : (_comfyAssets.loras || []);
+  const dynLoraOn = !!c.director && (isRem || c.family === 'auto');
+  const activeLoras = isRem ? (curRemFam.loras || []) : (c.family === 'auto' && rem.online ? (curRemFam.loras || rem.loras || []) : (_comfyAssets.loras || []));
   const activeCkpts = isRem ? (curRemFam.model_ids || []) : [];
   const flt = (_cmLoraFilter || '').trim().toLowerCase();
   const shownLoras = flt ? activeLoras.filter(l => l.toLowerCase().includes(flt)).slice(0, 120) : activeLoras.slice(0, 120);
   if (c.lora && !shownLoras.includes(c.lora)) shownLoras.unshift(c.lora);
-  const loraOpts = '<option value="">' + (isRem ? (activeLoras.length ? ('🤖 Auto (Director picks from ' + activeLoras.length + ' ' + curRemFam.label + ')') : ('None compatible with ' + curRemFam.label + ' (Illustrious LoRAs hidden)')) : 'None') + '</option>' +
+  const loraOpts = '<option value="">' + (dynLoraOn
+    ? (activeLoras.length
+      ? ('🤖 Dynamic Auto (Director picks from ' + activeLoras.length + ' ' + ((isRem || (c.family === 'auto' && rem.online)) ? curRemFam.label : 'local') + ')')
+      : '🤖 Dynamic Auto (Director)')
+    : (isRem ? ('None compatible with ' + curRemFam.label + ' (Illustrious LoRAs hidden)') : 'None')) + '</option>' +
     shownLoras.map(l => '<option value="' + esc(l) + '"' + (c.lora === l ? ' selected' : '') + '>' + esc(l.replace(/^Lora\\/i, '')) + '</option>').join('');
   const firstSel = (c.selectedLoras && c.selectedLoras.length) ? c.selectedLoras[0] : null;
   const cmLoraIsAuto = firstSel ? !!firstSel.auto : !!c.loraAuto;
@@ -6416,7 +6431,7 @@ function renderComfyMenu() {
         '</select><select id="cmBest" style="width:74px" title="Best-of-N Consistency Filter">' +
           [1,2,3,4].map(n => '<option value="' + n + '"' + ((c.bestOf||1)===n?' selected':'') + '>' + n + '×</option>').join('') +
         '</select></div></div>' +
-      '<div><div class="cm-lbl"><span>LoRA' + (activeLoras.length > 20 ? (' (' + activeLoras.length + ')') : '') + '</span><span id="cmLoraStrVal">' + (c.lora ? (cmLoraIsAuto ? 'str ∞ (Director)' : ('str ' + cmLoraNum)) : (isRem ? 'Director Auto' : 'None')) + '</span></div>' +
+      '<div><div class="cm-lbl"><span>LoRA' + (activeLoras.length > 20 ? (' (' + activeLoras.length + ')') : '') + '</span><span id="cmLoraStrVal">' + (c.lora ? (cmLoraIsAuto ? 'str ∞ (Director)' : ('str ' + cmLoraNum)) : (dynLoraOn ? 'Dynamic Auto (∞)' : 'None')) + '</span></div>' +
         (activeLoras.length > 20 ? ('<input type="text" id="cmLoraSearch" placeholder="Filter LoRAs…" value="' + esc(_cmLoraFilter) + '" style="width:100%;margin-bottom:4px;font-size:11px;padding:3px 6px">') : '') +
         '<div style="display:flex;gap:4px;align-items:center"><select id="cmLora">' + loraOpts + '</select>' +
         '<input type="checkbox" id="cmLoraAuto" class="cm-lauto" title="Let Director decide LoRA weight (∞)"' + (cmLoraIsAuto ? ' checked' : '') + '>' +

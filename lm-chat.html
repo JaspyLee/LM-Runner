@@ -1264,10 +1264,19 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 .dimg-vgrp button:disabled { opacity: .4; cursor: default; }
 #docImgCount, #docImgZoomLbl { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 5px; white-space: nowrap; }
 #docImgActSep { flex: 1 1 6px; min-width: 4px; }
-#docImgStage { flex: 1 1 0; min-width: 0; min-height: 120px; width: 100%; position: relative; overflow: hidden; background-color: #0d1016; background-image: linear-gradient(45deg, rgba(255,255,255,.04) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.04) 75%), linear-gradient(45deg, rgba(255,255,255,.04) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.04) 75%); background-size: 20px 20px; background-position: 0 0, 10px 10px; }
-#docImgStage:not(.zoomed) #docImgFull { position: absolute; inset: 10px; margin: auto; max-width: calc(100% - 20px); max-height: calc(100% - 20px); width: auto; height: auto; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 34px rgba(0,0,0,.45); cursor: zoom-in; }
-#docImgStage.zoomed { overflow: auto; -webkit-overflow-scrolling: touch; display: flex; align-items: flex-start; justify-content: flex-start; padding: 10px; }
+#docImgStageWrap { flex: 1 1 0; min-width: 0; min-height: 120px; width: 100%; position: relative; display: flex; overflow: hidden; }
+#docImgStage { flex: 1 1 0; min-width: 0; min-height: 0; width: 100%; height: 100%; position: relative; overflow: hidden; background-color: #0d1016; background-image: linear-gradient(45deg, rgba(255,255,255,.04) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.04) 75%), linear-gradient(45deg, rgba(255,255,255,.04) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.04) 75%); background-size: 20px 20px; background-position: 0 0, 10px 10px; touch-action: pan-y; }
+#docImgStage:not(.zoomed) #docImgFull { position: absolute; inset: 10px; margin: auto; max-width: calc(100% - 20px); max-height: calc(100% - 20px); width: auto; height: auto; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 34px rgba(0,0,0,.45); cursor: zoom-in; will-change: transform, opacity; }
+#docImgStage.zoomed { overflow: auto; -webkit-overflow-scrolling: touch; display: flex; align-items: flex-start; justify-content: flex-start; padding: 10px; touch-action: pan-x pan-y; }
 #docImgStage.zoomed #docImgFull { position: static; max-width: none; max-height: none; margin: auto; border-radius: 6px; box-shadow: 0 10px 34px rgba(0,0,0,.45); cursor: zoom-out; }
+.dimg-edge-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; z-index: 4; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.dimg-edge-nav.prev { left: 6px; }
+.dimg-edge-nav.next { right: 6px; }
+.dimg-edge-nav[hidden] { display: none !important; }
+.dimg-edge-nav span { width: 32px; height: 32px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; line-height: 1; background: color-mix(in srgb, var(--panel) 74%, rgba(6, 10, 18, .78)); border: 1px solid color-mix(in srgb, var(--accent) 38%, rgba(255,255,255,.18)); color: var(--text); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 4px 14px rgba(0,0,0,.38); opacity: 0; transform: scale(.9); transition: opacity .24s ease, transform .18s ease, border-color .15s, color .15s; pointer-events: none; }
+#docImgStageWrap.nav-vis .dimg-edge-nav span { opacity: .92; transform: scale(1); }
+#docImgStageWrap.nav-vis .dimg-edge-nav:hover span { opacity: 1; border-color: var(--accent); color: var(--accent); }
+#docImgStageWrap.nav-vis .dimg-edge-nav:active span { transform: scale(.92); }
 #docImgInfo { padding: 5px 10px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; background: color-mix(in srgb, var(--panel) 45%, transparent); flex: none; min-width: 0; overflow: hidden; }
 #docImgInfoBtn.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 #docImgMetaDrawer { border-top: 1px solid var(--line); background: var(--panel); max-height: 220px; overflow-y: auto; padding: 9px 12px; font-size: 11.5px; display: flex; flex-direction: column; gap: 7px; flex: none; }
@@ -1598,7 +1607,11 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
           <a id="docImgRaw" target="_blank" rel="noopener" title="Open full image in new tab">↗</a>
           <button type="button" id="docImgDel" title="Delete this image from disk">🗑</button>
         </div>
-        <div id="docImgStage"><img id="docImgFull" alt="Workspace image"></div>
+        <div id="docImgStageWrap">
+          <div id="docImgStage"><img id="docImgFull" alt="Workspace image"></div>
+          <button type="button" id="docImgNavPrev" class="dimg-edge-nav prev" aria-label="Previous image" title="Previous image (←)"><span>‹</span></button>
+          <button type="button" id="docImgNavNext" class="dimg-edge-nav next" aria-label="Next image" title="Next image (→)"><span>›</span></button>
+        </div>
         <div id="docImgMetaDrawer" hidden></div>
         <div id="docImgInfo"><span id="docImgPath">—</span><span id="docImgMeta">—</span></div>
         <div id="docImgStrip"></div>
@@ -12754,6 +12767,7 @@ function setDocImgMode(mode) {
   $('docImgLayout').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.imode === mode));
   applyDocImgDensity();
   if (mode === 'grid') {
+    if (typeof hideDocImgEdgeNav === 'function') hideDocImgEdgeNav();
     $('docImgHeadTitle').textContent = '🖼 Images (' + list.length + ')';
     renderDocImgGrid();
   } else {
@@ -12852,6 +12866,9 @@ function renderDocImgViewer() {
     $('docImgPath').textContent = 'No images in workspace';
     $('docImgMeta').textContent = '';
     $('docImgPrev').disabled = $('docImgNext').disabled = true;
+    if ($('docImgNavPrev')) $('docImgNavPrev').hidden = true;
+    if ($('docImgNavNext')) $('docImgNavNext').hidden = true;
+    if (typeof hideDocImgEdgeNav === 'function') hideDocImgEdgeNav();
     if ($('docImgEnhanceWrap')) $('docImgEnhanceWrap').hidden = true;
     if ($('docImgIterateBtn')) $('docImgIterateBtn').disabled = true;
     if ($('docImgInfoBtn')) $('docImgInfoBtn').disabled = true;
@@ -12878,6 +12895,8 @@ function renderDocImgViewer() {
   $('docImgCount').textContent = `${docImgIdx + 1} / ${list.length}`;
   $('docImgPrev').disabled = list.length <= 1;
   $('docImgNext').disabled = list.length <= 1;
+  if ($('docImgNavPrev')) $('docImgNavPrev').hidden = list.length <= 1;
+  if ($('docImgNavNext')) $('docImgNavNext').hidden = list.length <= 1;
   $('docImgPath').textContent = it.rel;
   $('docImgHeadTitle').textContent = '🖼 ' + it.name;
   const metaParts = [it.width && it.height ? `${it.width}×${it.height}` : '', fmtBytes(it.size), it.mtime ? new Date(it.mtime * 1000).toLocaleString() : ''].filter(Boolean);
@@ -13164,6 +13183,7 @@ function openDocPane(filePath = '') {
   if (filePath) loadDocFromWorkspace(filePath);
 }
 function closeDocPane() {
+  if (typeof hideDocImgEdgeNav === 'function') hideDocImgEdgeNav();
   docPaneOpen = false;
   docMobilePeeking = false;
   if (docExpanded) setDocExpanded(false);
@@ -13253,12 +13273,105 @@ _bindDocImgDrop('docImgViewerHwBtn', 'docImgViewerHwDrop', renderDocImgHwDrop, {
 _bindDocImgDrop('docImgCreateBtn', 'docImgCreateDrop', renderDocImgCreateDrop, { probeIfUnprobed: true });
 _bindDocImgDrop('docImgEnhanceBtn', 'docImgEnhanceDrop', renderDocImgEnhanceDrop, { probeIfUnprobed: true });
 _bindDocImgDrop('docImgBatchSendBtn', 'docImgBatchSendDrop', renderDocImgBatchSendDrop, { probeIfUnprobed: true });
-$('docImgPrev').onclick = () => { const list = docImgFiltered(); if (!list.length) return; docImgIdx = (docImgIdx - 1 + list.length) % list.length; docImgZoom = 0; renderDocImgViewer(); };
-$('docImgNext').onclick = () => { const list = docImgFiltered(); if (!list.length) return; docImgIdx = (docImgIdx + 1) % list.length; docImgZoom = 0; renderDocImgViewer(); };
+let _docImgNavFadeTimer = null, _docImgJustSwipedUntil = 0;
+function hideDocImgEdgeNav() {
+  if (_docImgNavFadeTimer) { clearTimeout(_docImgNavFadeTimer); _docImgNavFadeTimer = null; }
+  const w = $('docImgStageWrap');
+  if (w) w.classList.remove('nav-vis');
+}
+function showDocImgEdgeNav(ms = 3200) {
+  const w = $('docImgStageWrap');
+  if (!w) return;
+  if (docImgFiltered().length <= 1) { hideDocImgEdgeNav(); return; }
+  w.classList.add('nav-vis');
+  if (_docImgNavFadeTimer) clearTimeout(_docImgNavFadeTimer);
+  _docImgNavFadeTimer = setTimeout(hideDocImgEdgeNav, ms);
+}
+function stepDocImg(delta, { slide = false, keepEdgeNav = false } = {}) {
+  const list = docImgFiltered();
+  if (!list.length) return;
+  docImgIdx = (docImgIdx + delta + list.length) % list.length;
+  docImgZoom = 0;
+  renderDocImgViewer();
+  const im = $('docImgFull');
+  if (slide && im) {
+    im.style.transition = 'none';
+    im.style.transform = `translate3d(${delta > 0 ? 36 : -36}px, 0, 0)`;
+    im.style.opacity = '0.35';
+    void im.offsetWidth;
+    im.style.transition = 'transform .18s cubic-bezier(.22,.61,.36,1), opacity .18s ease';
+    im.style.transform = 'translate3d(0, 0, 0)';
+    im.style.opacity = '1';
+    setTimeout(() => {
+      if (im) { im.style.transition = ''; im.style.transform = ''; im.style.opacity = ''; }
+    }, 200);
+  }
+  const w = $('docImgStageWrap');
+  if (keepEdgeNav || (w && w.classList.contains('nav-vis'))) showDocImgEdgeNav();
+}
+$('docImgPrev').onclick = () => stepDocImg(-1);
+$('docImgNext').onclick = () => stepDocImg(1);
+if ($('docImgNavPrev')) $('docImgNavPrev').onclick = (e) => {
+  e.stopPropagation();
+  const w = $('docImgStageWrap');
+  if (!w || !w.classList.contains('nav-vis')) { showDocImgEdgeNav(); return; }
+  stepDocImg(-1, { slide: true, keepEdgeNav: true });
+};
+if ($('docImgNavNext')) $('docImgNavNext').onclick = (e) => {
+  e.stopPropagation();
+  const w = $('docImgStageWrap');
+  if (!w || !w.classList.contains('nav-vis')) { showDocImgEdgeNav(); return; }
+  stepDocImg(1, { slide: true, keepEdgeNav: true });
+};
 $('docImgZoomIn').onclick = () => { docImgZoom = Math.min(4, (docImgZoom <= 0 ? 1 : docImgZoom) * 1.25); applyDocImgZoom(); };
 $('docImgZoomOut').onclick = () => { const z = (docImgZoom <= 0 ? 1 : docImgZoom) / 1.25; docImgZoom = z < 0.35 ? 0 : z; applyDocImgZoom(); };
 $('docImgZoomFit').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
-$('docImgFull').onclick = () => { docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
+$('docImgFull').onclick = () => { if (Date.now() < _docImgJustSwipedUntil) return; docImgZoom = docImgZoom <= 0 ? 1 : 0; applyDocImgZoom(); };
+(() => {
+  const stage = $('docImgStage'), im = $('docImgFull');
+  if (!stage || !im) return;
+  let sx = 0, sy = 0, st = 0, mode = 0; // 0=idle, 1=horz, -1=vert
+  const resetImg = () => {
+    im.style.transition = 'transform .18s ease, opacity .18s ease';
+    im.style.transform = 'translate3d(0, 0, 0)';
+    im.style.opacity = '1';
+    setTimeout(() => { im.style.transition = ''; im.style.transform = ''; im.style.opacity = ''; }, 190);
+  };
+  stage.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || docImgZoom > 0 || docImgFiltered().length <= 1) { mode = 0; return; }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); mode = 0;
+    im.style.transition = 'none';
+  }, { passive: true });
+  stage.addEventListener('touchmove', (e) => {
+    if (e.touches.length !== 1 || docImgZoom > 0 || docImgFiltered().length <= 1 || mode === -1) return;
+    const dx = e.touches[0].clientX - sx;
+    const dy = e.touches[0].clientY - sy;
+    if (mode === 0) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      mode = (Math.abs(dx) > Math.abs(dy) * 1.15) ? 1 : -1;
+      if (mode === -1) { im.style.transition = ''; return; }
+    }
+    e.preventDefault();
+    im.style.transform = `translate3d(${Math.round(dx * 0.85)}px, 0, 0)`;
+    im.style.opacity = String(Math.max(0.42, 1 - Math.abs(dx) / Math.max(220, stage.clientWidth * 0.9)));
+  }, { passive: false });
+  const endSwipe = (e) => {
+    if (mode !== 1) { mode = 0; im.style.transition = ''; return; }
+    mode = 0;
+    const t = e.changedTouches && e.changedTouches[0];
+    const dx = t ? (t.clientX - sx) : 0;
+    const elapsed = Date.now() - st;
+    const thresh = Math.min(64, Math.max(36, (stage.clientWidth || 320) * 0.18));
+    if (Math.abs(dx) >= thresh || (Math.abs(dx) >= 28 && elapsed < 260)) {
+      _docImgJustSwipedUntil = Date.now() + 350;
+      stepDocImg(dx < 0 ? 1 : -1, { slide: true });
+    } else {
+      resetImg();
+    }
+  };
+  stage.addEventListener('touchend', endSwipe, { passive: true });
+  stage.addEventListener('touchcancel', () => { if (mode === 1) resetImg(); mode = 0; }, { passive: true });
+})();
 let _docImgMetaReqSeq = 0;
 function _metaMatchCatalog(raw, list) {
   const s = String(raw || '').trim();

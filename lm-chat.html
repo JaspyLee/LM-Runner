@@ -59,7 +59,7 @@
 :root[data-theme="cyber"] #box:focus-within { border-color: rgba(25, 230, 255, .5); box-shadow: 0 0 0 1px rgba(25, 230, 255, .25), 0 0 22px rgba(25, 230, 255, .12); }
 :root[data-theme="cyber"] #send:not(.stop) { background: linear-gradient(90deg, var(--accent), #7a6bff 60%, var(--accent2)); color: #050710; box-shadow: 0 0 14px rgba(25, 230, 255, .35); }
 :root[data-theme="cyber"] .msg.user .bubble { border: 1px solid rgba(25, 230, 255, .22); }
-:root[data-theme="cyber"] .pill.on { box-shadow: 0 0 10px rgba(25, 230, 255, .4); }
+:root[data-theme="cyber"] .pill.on, :root[data-theme="cyber"] .split-pill.on { box-shadow: 0 0 10px rgba(25, 230, 255, .4); }
 :root[data-theme="cyber"] .conv.on { box-shadow: inset 2px 0 0 var(--accent), inset 8px 0 14px -10px var(--accent); }
 :root[data-theme="cyber"] pre, :root[data-theme="cyber"] code { font-family: "Cascadia Code", Consolas, monospace; }
 :root[data-theme="cyber"] ::selection { background: rgba(255, 43, 214, .35); }
@@ -94,7 +94,7 @@
 :root[data-theme="amber"] #send:not(.stop) { background: linear-gradient(90deg, #ef9f48, var(--accent2)); color: #160c04; box-shadow: 0 0 14px rgba(232, 145, 58, .30); }
 :root[data-theme="amber"] .msg.user .bubble { border: 1px solid rgba(232, 145, 58, .24); box-shadow: 0 0 14px rgba(232, 145, 58, .06); }
 :root[data-theme="amber"] .msg.bot .body h1, :root[data-theme="amber"] .msg.bot .body h2, :root[data-theme="amber"] .msg.bot .body h3 { color: #f3c892; text-shadow: 0 0 10px rgba(232, 145, 58, .20); }
-:root[data-theme="amber"] .pill.on { box-shadow: 0 0 12px rgba(232, 145, 58, .34); }
+:root[data-theme="amber"] .pill.on, :root[data-theme="amber"] .split-pill.on { box-shadow: 0 0 12px rgba(232, 145, 58, .34); }
 :root[data-theme="amber"] .conv.on { box-shadow: inset 2px 0 0 var(--accent), inset 10px 0 16px -10px var(--accent); }
 :root[data-theme="amber"] .codeblock { border-color: rgba(232, 145, 58, .20); box-shadow: 0 0 16px rgba(232, 145, 58, .05); }
 :root[data-theme="amber"] dialog { background: #150e09; border-color: rgba(232, 145, 58, .24); box-shadow: 0 0 28px rgba(232, 145, 58, .10), 0 14px 40px rgba(0, 0, 0, .65); }
@@ -372,7 +372,6 @@ body.noside #side { margin-left: -260px; }
 #delMsgDlg .btns button.danger-soft { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
 #delMsgDlg .btns button.danger-soft:hover { background: color-mix(in srgb, var(--danger) 20%, var(--bg)); }
 /* Dynamic ComfyUI Studio Popover (#comfyMenu) */
-#comfyBtn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 #comfyMenu { position: absolute; bottom: 52px; left: 8px; right: 8px; max-width: 660px; z-index: 12; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 14px; box-shadow: var(--shadow), 0 10px 32px rgba(0,0,0,.38); padding: 0 14px 12px; font-size: 12.5px; max-height: 76vh; overflow-y: auto; }
 #comfyMenu[hidden] { display: none; }
 #comfyMenu .cm-head { position: sticky; top: 0; z-index: 10; flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; flex-wrap: wrap; background: color-mix(in srgb, var(--panel) 96%, var(--bg)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
@@ -792,6 +791,21 @@ dialog label.radio input { width: auto; }
 #tools .spacer { flex: 1 1 8px; }
 .pill { padding: 4px 11px; border: 1px solid var(--line); border-radius: 99px; font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; }
 .pill:hover { color: var(--text); } .pill.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.split-pill { display: inline-flex; align-items: stretch; flex: none; border-radius: 99px; border: 1px solid var(--line); overflow: hidden; transition: border-color .14s, background .14s, box-shadow .14s; }
+.split-pill.has-cfg:not(.on) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.split-pill.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.split-pill .pill { border: 0; border-radius: 0; background: transparent; color: inherit; margin: 0; }
+.split-pill .sp-main { padding: 4px 8px 4px 11px; color: var(--muted); }
+.split-pill .sp-main:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.split-pill .sp-exp { padding: 4px 8px 4px 6px; font-size: 10px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; border-left: 1px solid color-mix(in srgb, var(--line) 85%, transparent); color: var(--muted); min-width: 22px; }
+.split-pill .sp-exp:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.split-pill.has-cfg:not(.on) .sp-main, .split-pill.has-cfg:not(.on) .sp-exp { color: var(--accent); }
+.split-pill.has-cfg:not(.on) .sp-exp { border-left-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.split-pill.on .sp-main, .split-pill.on .sp-exp { color: var(--accent-text); }
+.split-pill.on .sp-main:hover, .split-pill.on .sp-exp:hover { background: rgba(0,0,0,.10); color: var(--accent-text); }
+.split-pill.on .sp-exp { border-left-color: color-mix(in srgb, var(--accent-text) 24%, transparent); }
+.split-pill .sp-exp[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.split-pill.on .sp-exp[aria-expanded="true"] { background: rgba(0,0,0,.16); color: var(--accent-text); }
 #send { background: var(--accent); color: var(--accent-text); padding: 6px 16px; font-weight: 600; white-space: nowrap; flex: none; display: inline-flex; align-items: center; justify-content: center; line-height: 1.2; letter-spacing: .01em; min-width: 66px; }
 #send:disabled { opacity: .45; cursor: default; }
 #send.stop { background: var(--danger); color: #fff; }
@@ -937,6 +951,8 @@ dialog#xdlg { width: min(740px, 95vw); max-height: 88vh; overflow-y: auto; }
   #tools { flex-wrap: wrap; gap: 5px; margin-top: 8px; }
   #tools .spacer { display: none; }
   #tools .pill { padding: 4px 9px; font-size: 12.5px; }
+  #tools .split-pill .sp-main { padding: 4px 7px 4px 9px; }
+  #tools .split-pill .sp-exp { padding: 4px 7px 4px 5px; }
   #composer { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
   #msgs { padding: 14px max(12px, env(safe-area-inset-right)) 20px max(12px, env(safe-area-inset-left)); }
 }
@@ -976,6 +992,8 @@ body.kbd-open #composer { padding-bottom: 2px; }
   body:not(.noside) #chatModel { min-width: 96px; max-width: 180px; }
   body:not(.noside) #tools { gap: 4px; }
   body:not(.noside) #tools .pill { padding: 4px 8px; font-size: 12px; }
+  body:not(.noside) #tools .split-pill .sp-main { padding: 4px 6px 4px 8px; }
+  body:not(.noside) #tools .split-pill .sp-exp { padding: 4px 6px 4px 4px; }
   body:not(.noside) #send { padding: 5px 12px; font-size: 13.5px; }
   body.doc-open:not(.noside):not(.doc-mobile-full) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
   body.doc-open:not(.noside):not(.doc-mobile-full) #sideScrim { display: block; }
@@ -1403,10 +1421,10 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       <textarea id="input" rows="1" placeholder="Message the model…  (/ commands, @ files, Enter to send, Shift+Enter for a new line)"></textarea>
       <div id="tools">
         <button class="pill" id="attachMenuBtn" title="Attach files, folder, or saved prompts">＋</button>
-        <button class="pill" id="comfyBtn" title="ComfyUI Studio controls: FLUX 3/2 engine, Turbo/Fast/HQ speed, aspect ratio, steps, α shift, seed, LoRA, upscaler, VRAM control, and Direct Imagine mode">🎨 Studio</button>
+        <span class="split-pill" id="comfyPill"><button class="pill sp-main" id="comfyBtn" title="Toggle Direct Imagine Mode ON/OFF">🎨 Studio</button><button class="pill sp-exp" id="comfyBtnExp" aria-expanded="false" aria-label="Expand Studio options" title="Expand ComfyUI Studio, Models &amp; Advanced options">▴</button></span>
         <button class="pill" id="think" title="Let the model reason before answering">Thinking</button>
-        <button class="pill" id="loopBtn" title="Looped thought: alternate short thoughts and 1–2 paragraphs with configurable loop count, consideration dial, and steering">⟳ Loop</button>
-        <button class="pill" id="resistBtn" title="Resistance & anti-sycophancy: dial in how hard the model pushes back, questions weak premises, or spars with your commands">🛡️ Spine</button>
+        <span class="split-pill" id="loopPill"><button class="pill sp-main" id="loopBtn" title="Toggle Looped Thought ON/OFF">⟳ Loop</button><button class="pill sp-exp" id="loopBtnExp" aria-expanded="false" aria-label="Expand Looped Thought options" title="Expand Looped Thought options">▴</button></span>
+        <span class="split-pill" id="resistPill"><button class="pill sp-main" id="resistBtn" title="Toggle Resistance &amp; Spine ON/OFF">🛡️ Spine</button><button class="pill sp-exp" id="resistBtnExp" aria-expanded="false" aria-label="Expand Resistance options" title="Expand Resistance &amp; Spine options">▴</button></span>
         <button class="pill" id="web" title="Let the model search the web, browse pages, and inspect online images">Web</button>
         <button class="pill" id="agent" title="Agent mode: the model can search the web, download files (you approve each one) and read and write files in its workspace folder">Agent</button>
         <button class="pill" id="safeAuto" title="Safe Auto-Code: auto-approve safe test, lint, build, and read-only git commands without prompting (risky commands still ask)" hidden>⚡ Safe auto</button>
@@ -5627,10 +5645,16 @@ function comfyQueuedSummary(c) {
   if (c.controlnet) chips.push({ kind: 'controlnet', icon: '🧭', label: c.controlnet.split(/[\\/]/).pop().replace(/\.(safetensors|pth|pt)$/i, ''), remove: () => { c.controlnet = ''; } });
   return chips;
 }
+function syncComposerExpAria() {
+  if ($('comfyBtnExp') && $('comfyMenu')) $('comfyBtnExp').setAttribute('aria-expanded', String(!$('comfyMenu').hidden));
+  if ($('loopBtnExp') && $('loopMenu')) $('loopBtnExp').setAttribute('aria-expanded', String(!$('loopMenu').hidden));
+  if ($('resistBtnExp') && $('resistMenu')) $('resistBtnExp').setAttribute('aria-expanded', String(!$('resistMenu').hidden));
+}
 function closeAllComposerMenus(exceptId = '') {
   for (const id of ['attachMenu', 'presetMenu', 'loopMenu', 'resistMenu', 'comfyMenu']) {
     if (id !== exceptId && $(id)) $(id).hidden = true;
   }
+  syncComposerExpAria();
   document.querySelectorAll('.fdrop').forEach(x => { x.hidden = true; });
   if (typeof closeDocImgMenus === 'function') closeDocImgMenus();
 }
@@ -5651,17 +5675,17 @@ function syncModeStrip() {
   if (cfg.loopThink && (+cfg.loopCount || 4) > 1 && (!cfg.agent || c.imagineMode)) {
     const n = Math.max(2, Math.min(12, Math.round(+cfg.loopCount || 4)));
     const isPar = (cfg.loopMode || 'parallel') === 'parallel';
-    stages.push({ txt: (isPar ? '⚡' : '⟳') + ' Loop ×' + n, click: () => $('loopBtn').click() });
+    stages.push({ txt: (isPar ? '⚡' : '⟳') + ' Loop ×' + n, click: () => $('loopBtnExp').click() });
   } else if (cfg.think) {
     stages.push({ txt: '💭 Thinking', click: () => $('think').click() });
   }
   if (cfg.resistOn) {
     const { lv, theme } = resistMeta();
-    stages.push({ txt: theme.icon + ' ' + theme.short + ' L' + lv, click: () => $('resistBtn').click() });
+    stages.push({ txt: theme.icon + ' ' + theme.short + ' L' + lv, click: () => $('resistBtnExp').click() });
   }
   if (c.imagineMode) {
     const eng = c.family === 'remote_sdxl' ? '5070 Ti · Illustrious' : (c.family === 'remote_anima' ? '5070 Ti · Anima' : (c.family === 'remote_krea2' ? '5070 Ti · Krea 2' : (c.family === 'krea2' ? 'Krea 2' : (c.family === 'zimage' ? 'Z-Image' : (c.family === 'flux3' ? 'FLUX 3' : (c.family === 'flux2' ? 'FLUX.2' : 'Auto GPU'))))));
-    stages.push({ txt: '🎨 Direct Imagine · ' + eng, click: () => $('comfyBtn').click() });
+    stages.push({ txt: '🎨 Direct Imagine · ' + eng, click: () => $('comfyBtnExp').click() });
   } else if (cfg.agent) {
     stages.push({ txt: '🤖 Agent' + (cfg.safeAutoCode !== false ? ' · Safe Auto' : ''), click: () => $('agent').click() });
   }
@@ -5679,9 +5703,14 @@ function syncModeStrip() {
 }
 function syncComfyBtn() {
   const b = $('comfyBtn'); if (!b) return;
+  const p = $('comfyPill');
   const c = comfyCfg();
   const nonDef = c.imagineMode || c.speed !== 'auto' || c.aspect !== 'auto' || c.family !== 'auto' || c.postPass !== 'none' || !!c.lora || !!(c.selectedLoras && c.selectedLoras.length) || !!c.checkpoint || !!c.controlnet || (c.adetailer && c.adetailer !== 'auto') || !c.director;
-  b.classList.toggle('on', !!nonDef);
+  b.classList.toggle('on', !!c.imagineMode);
+  if (p) {
+    p.classList.toggle('on', !!c.imagineMode);
+    p.classList.toggle('has-cfg', !c.imagineMode && !!nonDef);
+  }
   const qCnt = comfyQueuedSummary(c).length;
   const qSuf = qCnt ? (' · ' + qCnt) : '';
   const imagineLbls = {
@@ -7495,12 +7524,22 @@ if ($('comfyMenu')) {
   $('comfyMenu').addEventListener('click', (e) => { e.stopPropagation(); });
 }
 if ($('comfyBtn')) {
-  $('comfyBtn').onclick = async (e) => {
+  $('comfyBtn').onclick = () => {
+    const c = comfyCfg();
+    c.imagineMode = !c.imagineMode;
+    if (!c.imagineMode && cmdMenuMode === 'danbooru') closeCmdMenu();
+    saveCfg(); syncComfyBtn();
+    if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu();
+  };
+}
+if ($('comfyBtnExp')) {
+  $('comfyBtnExp').onclick = async (e) => {
     e.stopPropagation();
     const m = $('comfyMenu');
     const willOpen = m.hidden;
     closeAllComposerMenus('comfyMenu');
     m.hidden = !willOpen;
+    syncComposerExpAria();
     if (willOpen) { renderComfyMenu(); await loadComfyStudioInfo(true); if (!m.hidden) renderComfyMenu(); }
   };
 }
@@ -8986,6 +9025,7 @@ function syncLoopBtn() {
   const b = $('loopBtn'); if (!b) return;
   const on = !!cfg.loopThink;
   b.classList.toggle('on', on);
+  if ($('loopPill')) $('loopPill').classList.toggle('on', on);
   if (!on) { b.textContent = '⟳ Loop'; syncModeStrip(); return; }
   const n = Math.max(1, Math.min(12, Math.round(+cfg.loopCount || 4)));
   const isPar = (cfg.loopMode || 'parallel') === 'parallel';
@@ -9165,7 +9205,13 @@ function renderLoopMenu() {
   tip.textContent = 'Each loop gets its own expandable thought drawer inline as paragraphs develop.';
   s5.append(l5, c5, tip); bodyWrap.appendChild(s5);
 }
-if ($('loopBtn')) $('loopBtn').onclick = async e => {
+if ($('loopBtn')) $('loopBtn').onclick = () => {
+  cfg.loopThink = !cfg.loopThink;
+  if (cfg.loopThink && !cfg.think) { cfg.think = true; $('think').classList.add('on'); }
+  saveCfg(); syncLoopBtn();
+  if ($('loopMenu') && !$('loopMenu').hidden) renderLoopMenu();
+};
+if ($('loopBtnExp')) $('loopBtnExp').onclick = async e => {
   e.stopPropagation();
   const m = $('loopMenu');
   const willOpen = m.hidden;
@@ -9173,10 +9219,12 @@ if ($('loopBtn')) $('loopBtn').onclick = async e => {
   if (willOpen) {
     renderLoopMenu();
     m.hidden = false;
+    syncComposerExpAria();
     await activeRunnerSlots(true);
     if (!m.hidden) renderLoopMenu();
   } else {
     m.hidden = true;
+    syncComposerExpAria();
   }
 };
 const RESIST_LEVELS = [
@@ -9212,6 +9260,7 @@ function syncResistBtn() {
   const b = $('resistBtn'); if (!b) return;
   const on = !!cfg.resistOn;
   b.classList.toggle('on', on);
+  if ($('resistPill')) $('resistPill').classList.toggle('on', on);
   if (!on) { b.textContent = '🛡️ Spine'; b.title = 'Resistance & anti-sycophancy: OFF (click to configure levels & themes)'; syncModeStrip(); return; }
   const { lv, level, theme } = resistMeta();
   b.textContent = `${theme.icon} ${theme.short} · L${lv}`;
@@ -9299,20 +9348,27 @@ function renderResistMenu() {
   tip.textContent = 'Pushes back on logic, taste, and weak premises — never canned safety refusals.';
   s3.append(chk, tip); bodyWrap.appendChild(s3);
 }
-if ($('resistBtn')) $('resistBtn').onclick = e => {
+if ($('resistBtn')) $('resistBtn').onclick = () => {
+  cfg.resistOn = !cfg.resistOn;
+  saveCfg(); syncResistBtn();
+  if ($('resistMenu') && !$('resistMenu').hidden) renderResistMenu();
+};
+if ($('resistBtnExp')) $('resistBtnExp').onclick = e => {
   e.stopPropagation();
   const m = $('resistMenu');
   const willOpen = m.hidden;
   closeAllComposerMenus('resistMenu');
   if (willOpen) { renderResistMenu(); m.hidden = false; }
   else m.hidden = true;
+  syncComposerExpAria();
 };
 document.addEventListener('click', e => {
   if ($('attachMenu') && !e.target.closest('#attachMenu') && !e.target.closest('#attachMenuBtn')) $('attachMenu').hidden = true;
   if ($('presetMenu') && !e.target.closest('#presetMenu')) $('presetMenu').hidden = true;
-  if ($('loopMenu') && !e.target.closest('#loopMenu') && !e.target.closest('#loopBtn')) $('loopMenu').hidden = true;
-  if ($('resistMenu') && !e.target.closest('#resistMenu') && !e.target.closest('#resistBtn')) $('resistMenu').hidden = true;
-  if ($('comfyMenu') && !e.target.closest('#comfyMenu') && !e.target.closest('#comfyBtn')) $('comfyMenu').hidden = true;
+  if ($('loopMenu') && !e.target.closest('#loopMenu') && !e.target.closest('#loopPill')) $('loopMenu').hidden = true;
+  if ($('resistMenu') && !e.target.closest('#resistMenu') && !e.target.closest('#resistPill')) $('resistMenu').hidden = true;
+  if ($('comfyMenu') && !e.target.closest('#comfyMenu') && !e.target.closest('#comfyPill')) $('comfyMenu').hidden = true;
+  syncComposerExpAria();
   if (!e.target.closest('.fmenu-wrap')) document.querySelectorAll('.fdrop').forEach(x => { x.hidden = true; });
   if (!e.target.closest('.dimg-menu-wrap') && typeof closeDocImgMenus === 'function') closeDocImgMenus();
 });
@@ -12459,7 +12515,7 @@ function renderDocImgHwDrop(drop) {
   drop.append(_mkDropBtn({
     label: '🎛️ Open ComfyUI Studio',
     sub: 'settings',
-    run: () => { if ($('comfyBtn')) $('comfyBtn').click(); },
+    run: () => { if ($('comfyBtnExp')) $('comfyBtnExp').click(); },
   }));
 }
 

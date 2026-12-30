@@ -1304,7 +1304,7 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 .dimg-cap { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .dimg-name { font-size: 11.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dimg-sub { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#docImgViewer { flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+#docImgViewer { flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
 #docImgViewer[hidden] { display: none; }
 #docImgActBar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 9px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 45%, transparent); flex: none; min-width: 0; overflow: visible; position: relative; z-index: 7; font-size: 11.5px; }
 #docImgActBar > button, #docImgActBar > a { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; cursor: pointer; font-size: 11.5px; line-height: 1.25; white-space: nowrap; transition: border-color .14s, color .14s, background .14s; }
@@ -1348,6 +1348,11 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docImgMeta { flex: none; white-space: nowrap; }
 #docImgStrip { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; flex: none; background: color-mix(in srgb, var(--panel) 55%, transparent); }
 #docImgStrip[hidden] { display: none; }
+#docImgBotTray { display: flex; flex-direction: column; flex: none; min-width: 0; width: 100%; }
+#docCompactStatus { display: none; }
+.doc-compact-act { display: none; }
+#docImgStripPeek { display: none; }
+#docImgStripPeek[hidden] { display: none !important; }
 .dimg-mini { width: 44px; height: 44px; flex: none; border-radius: 6px; border: 2px solid transparent; overflow: hidden; background: #101319; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .dimg-mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .dimg-mini:hover { border-color: color-mix(in srgb, var(--accent) 65%, transparent); }
@@ -1372,6 +1377,32 @@ body.doc-open.doc-mobile-full #docEd, body.doc-open.doc-mobile-full #docPrev { p
 body.doc-open.doc-mobile-full #docImgBar, body.doc-open.doc-mobile-full #docImgActBar, body.doc-open.doc-mobile-full #docImgGrid, body.doc-open.doc-mobile-full #docImgStrip { padding-right: calc(10px + var(--duo-rail, 0px)); }
 body.doc-open.doc-mobile-full #docFoot { padding-right: calc(10px + var(--duo-rail, 0px)); padding-bottom: calc(8px + var(--duo-bot, env(safe-area-inset-bottom))); }
 body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
+/* Compact screens & iPhone Duo (cover + unfolded): single-row foldable top bar + pop-up scrolling bottom preview tray */
+body.doc-compact #docPane header { padding: max(8px, env(safe-area-inset-top)) calc(8px + var(--duo-rail, 0px)) 7px 10px; gap: 5px; min-height: 40px; }
+body.doc-compact #docImgHeadTitle { cursor: pointer; font-size: 12.5px; padding: 4px 2px; }
+body.doc-compact #docCompactStatus { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); white-space: nowrap; flex: none; cursor: pointer; }
+body.doc-compact #docCompactStatus[hidden] { display: none !important; }
+body.doc-compact .doc-compact-act { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; flex: none; cursor: pointer; }
+body.doc-compact .doc-compact-act[hidden] { display: none !important; }
+body.doc-compact #docTopToggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+body.doc-compact #docPane[data-top-open="0"] #docBar,
+body.doc-compact #docPane[data-top-open="0"] #docImgActBar,
+body.doc-compact #docPane[data-top-open="0"] #docImgBar,
+body.doc-compact #docPane[data-top-open="0"] #docFoot { display: none; }
+body.doc-compact #docPane[data-top-open="1"] #docBar,
+body.doc-compact #docPane[data-top-open="1"] #docImgActBar,
+body.doc-compact #docPane[data-top-open="1"] #docImgBar { padding-right: calc(10px + var(--duo-rail, 0px)); overflow: visible; }
+body.doc-compact #docPane[data-top-open="1"] #docFoot { padding-right: calc(10px + var(--duo-rail, 0px)); padding-bottom: calc(8px + var(--duo-bot, env(safe-area-inset-bottom))); }
+body.doc-compact #docImgStage:not(.zoomed) #docImgFull { inset: 6px; max-width: calc(100% - 12px); max-height: calc(100% - 12px); }
+body.doc-compact #docImgBotTray { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; background: color-mix(in srgb, var(--side) 88%, rgba(6, 10, 18, .86)); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); box-shadow: 0 -8px 26px rgba(0,0,0,.42); padding-bottom: calc(4px + var(--duo-bot, env(safe-area-inset-bottom))); transform: translateY(105%); opacity: 0; pointer-events: none; transition: transform .22s cubic-bezier(.22,.61,.36,1), opacity .18s ease; }
+body.doc-compact #docImgBotTray #docImgInfo { border-top: 0; background: transparent; padding-right: calc(10px + var(--duo-rail, 0px)); }
+body.doc-compact #docImgBotTray #docImgStrip { background: transparent; padding-right: calc(10px + var(--duo-rail, 0px)); }
+body.doc-compact #docImgBotTray.open,
+body.doc-compact #docPane[data-top-open="1"] #docImgBotTray { transform: translateY(0); opacity: 1; pointer-events: auto; }
+body.doc-compact #docImgStripPeek { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(8px + var(--duo-bot, env(safe-area-inset-bottom))); z-index: 5; display: inline-flex; align-items: center; gap: 4px; padding: 3px 11px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); background: color-mix(in srgb, var(--panel) 78%, rgba(6, 10, 18, .78)); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); cursor: pointer; opacity: .82; transition: opacity .18s ease; }
+body.doc-compact #docImgStripPeek:hover { opacity: 1; color: var(--accent); border-color: var(--accent); }
+body.doc-compact #docImgBotTray.open ~ #docImgStripPeek,
+body.doc-compact #docPane[data-top-open="1"] #docImgStripPeek { display: none !important; }
 </style>
 </head>
 <body>
@@ -1585,6 +1616,11 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     <span id="docDirty" hidden title="Unsaved changes"></span>
     <input id="docName" type="text" value="scratchpad.md" placeholder="filename.md" aria-label="Document filename">
     <span id="docImgHeadTitle" hidden>🖼 Workspace Images</span>
+    <span id="docCompactStatus" hidden title="Tap to expand toolbar"></span>
+    <button type="button" class="icon doc-compact-act" id="docCompactGrid" hidden title="Back to image grid" aria-label="Back to image grid">⊞</button>
+    <button type="button" class="icon doc-compact-act" id="docCompactIter" hidden title="Iterate from this image" aria-label="Iterate image">🔁</button>
+    <button type="button" class="icon doc-compact-act" id="docCompactSave" hidden title="Save document" aria-label="Save document">💾</button>
+    <button type="button" class="icon doc-compact-act" id="docTopToggle" hidden aria-expanded="false" title="Expand toolbar" aria-label="Expand toolbar">▾</button>
     <button class="icon" id="docMobileLive" hidden title="Peek at live inference chat">💬</button>
     <button class="icon" id="docExpand" title="Expand to fill the chat pane">⤢</button>
     <button class="icon" id="docClose" title="Close document pane">✕</button>
@@ -1674,8 +1710,11 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
           <button type="button" id="docImgNavNext" class="dimg-edge-nav next" aria-label="Next image" title="Next image (→)"><span>›</span></button>
         </div>
         <div id="docImgMetaDrawer" hidden></div>
-        <div id="docImgInfo"><span id="docImgPath">—</span><span id="docImgMeta">—</span></div>
-        <div id="docImgStrip"></div>
+        <div id="docImgBotTray">
+          <div id="docImgInfo"><span id="docImgPath">—</span><span id="docImgMeta">—</span></div>
+          <div id="docImgStrip"></div>
+        </div>
+        <button type="button" id="docImgStripPeek" hidden title="Show image preview strip" aria-label="Show image preview strip">▴</button>
       </div>
     </div>
     <div id="docLiveWrap" hidden>
@@ -12784,6 +12823,7 @@ function syncDocImgHardwarePills() {
     const d = $(id);
     if (d && !d.hidden) fn(d);
   }
+  if (typeof syncDocCompactHeader === 'function') syncDocCompactHeader();
 }
 function _mkDropHdr(title, badgeText = '', badgeCls = '') {
   const h = document.createElement('div'); h.className = 'dimg-drop-hdr';
@@ -13388,6 +13428,98 @@ const isConstrainedMobile = () => {
   const isCoverDuo = document.documentElement.hasAttribute('data-duo-cover');
   return window.innerWidth <= 760 || isCoverDuo || (window.innerWidth <= 920 && window.innerHeight <= 540);
 };
+function isCompactDocScreen() {
+  const rt = document.documentElement;
+  return rt.hasAttribute('data-duo-rail') || rt.hasAttribute('data-duo-cover') || window.innerWidth <= 900 || (window.innerWidth <= 1080 && window.innerHeight <= 780);
+}
+var docTopOpen = false, _docBotTrayTimer = null, _wasCompactDoc = false;
+function hideDocImgBotTray() {
+  if (_docBotTrayTimer) { clearTimeout(_docBotTrayTimer); _docBotTrayTimer = null; }
+  const t = $('docImgBotTray');
+  if (t) t.classList.remove('open');
+}
+function showDocImgBotTray(autoHideMs = 3600) {
+  if (!isCompactDocScreen() || docView !== 'images' || docImgMode !== 'viewer') return;
+  const t = $('docImgBotTray');
+  if (!t) return;
+  t.classList.add('open');
+  const activeMini = $('docImgStrip') && $('docImgStrip').querySelector('.dimg-mini.on');
+  if (activeMini) activeMini.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  if (_docBotTrayTimer) { clearTimeout(_docBotTrayTimer); _docBotTrayTimer = null; }
+  if (autoHideMs > 0) _docBotTrayTimer = setTimeout(hideDocImgBotTray, autoHideMs);
+}
+function setDocTopOpen(open) {
+  docTopOpen = !!open;
+  const pane = $('docPane');
+  if (pane) pane.dataset.topOpen = docTopOpen ? '1' : '0';
+  const tb = $('docTopToggle');
+  if (tb) {
+    tb.textContent = docTopOpen ? '▴' : '▾';
+    tb.setAttribute('aria-expanded', String(docTopOpen));
+    tb.title = docTopOpen ? 'Collapse toolbar' : 'Expand toolbar';
+  }
+  if (!docTopOpen && typeof closeDocImgMenus === 'function') closeDocImgMenus();
+  syncDocCompactHeader();
+}
+function syncDocCompactHeader() {
+  try {
+    if (typeof docPaneOpen === 'undefined' || !docPaneOpen) return;
+  } catch { return; }
+  const cmp = isCompactDocScreen();
+  const st = $('docCompactStatus'), tb = $('docTopToggle');
+  const gBtn = $('docCompactGrid'), iBtn = $('docCompactIter'), sBtn = $('docCompactSave');
+  const peek = $('docImgStripPeek');
+  if (!cmp) {
+    if (st) st.hidden = true;
+    if (tb) tb.hidden = true;
+    if (gBtn) gBtn.hidden = true;
+    if (iBtn) iBtn.hidden = true;
+    if (sBtn) sBtn.hidden = true;
+    if (peek) peek.hidden = true;
+    return;
+  }
+  if (tb) tb.hidden = false;
+  if (st) st.hidden = false;
+  if (docView === 'images') {
+    const hw = docImgHardwareState();
+    const list = docImgFiltered();
+    const inViewer = docImgMode === 'viewer';
+    const it = list[docImgIdx];
+    const canIter = !!(inViewer && it && it.ws_rel && !it.dataUrl && !/\.svg$/i.test(it.name || ''));
+    if (st) {
+      const cntTxt = (inViewer && list.length) ? `${docImgIdx + 1}/${list.length}` : `${list.length} img`;
+      st.innerHTML = `<span class="dimg-dot ${esc(hw.dotCls)}"></span><span>${esc(cntTxt)}</span>`;
+      st.title = `${hw.pillText} — tap to ${docTopOpen ? 'collapse' : 'expand'} toolbar`;
+    }
+    if (gBtn) gBtn.hidden = !inViewer;
+    if (iBtn) iBtn.hidden = !canIter;
+    if (sBtn) sBtn.hidden = true;
+    if (peek) {
+      peek.hidden = !(inViewer && list.length > 1);
+      if (!peek.hidden) peek.textContent = `▴ ${docImgIdx + 1}/${list.length}`;
+    }
+  } else if (docView === 'live') {
+    if (st) {
+      st.textContent = ($('liveVram') && $('liveVram').textContent.replace(/^VRAM\s*/i, '')) || 'Live';
+      st.title = `Tap to ${docTopOpen ? 'collapse' : 'expand'} toolbar`;
+    }
+    if (gBtn) gBtn.hidden = true;
+    if (iBtn) iBtn.hidden = true;
+    if (sBtn) sBtn.hidden = true;
+    if (peek) peek.hidden = true;
+  } else {
+    const txt = ($('docEd') && $('docEd').value) || '';
+    const lines = txt ? txt.split('\n').length : 0;
+    if (st) {
+      st.textContent = (docDirty ? '● ' : '') + lines + 'L';
+      st.title = `Tap to ${docTopOpen ? 'collapse' : 'expand'} toolbar`;
+    }
+    if (gBtn) gBtn.hidden = true;
+    if (iBtn) iBtn.hidden = true;
+    if (sBtn) sBtn.hidden = false;
+    if (peek) peek.hidden = true;
+  }
+}
 
 function docImgUrl(item, thumbPx = 0) {
   if (!item) return '';
@@ -13495,6 +13627,7 @@ function renderDocImgGrid() {
     card.onclick = () => {
       if (docImgSelectMode) { chk.checked = !chk.checked; chk.onclick(new MouseEvent('click')); return; }
       docImgIdx = idx; docImgZoom = 0; setDocImgMode('viewer');
+      if (isCompactDocScreen()) { setDocTopOpen(false); hideDocImgBotTray(); }
     };
     grid.append(card);
   });
@@ -13580,8 +13713,9 @@ function renderDocImgViewer() {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'dimg-mini' + (k === docImgIdx ? ' on' : ''); b.title = m.rel;
       const ti = document.createElement('img'); ti.src = docImgUrl(m, 128); ti.alt = m.name; ti.loading = 'lazy';
+      ti.onerror = () => { if (!ti.dataset.retried) { ti.dataset.retried = '1'; setTimeout(() => { ti.src = docImgUrl(m, 128) + '&r=' + Date.now(); }, 350); } };
       b.append(ti);
-      b.onclick = () => { docImgIdx = k; docImgZoom = 0; renderDocImgViewer(); };
+      b.onclick = () => { docImgIdx = k; docImgZoom = 0; renderDocImgViewer(); if (isCompactDocScreen()) showDocImgBotTray(2600); };
       strip.append(b);
     }
     const activeMini = strip.querySelector('.dimg-mini.on');
@@ -13673,6 +13807,7 @@ function updateDocStats() {
     } else {
       $('docStats').textContent = `${list.length} image${list.length === 1 ? '' : 's'}${docImgMode === 'grid' ? ' · Grid' : ''}`;
     }
+    syncDocCompactHeader();
     return;
   }
   const txt = $('docEd').value;
@@ -13680,6 +13815,7 @@ function updateDocStats() {
   const words = txt.trim() ? txt.trim().split(/\s+/).length : 0;
   $('docStats').textContent = `${lines} line${lines === 1 ? '' : 's'} · ${words} word${words === 1 ? '' : 's'} · ${txt.length} chars`;
   if ($('docPane').dataset.view !== 'edit') $('docPrev').innerHTML = md(txt || '*Empty document*');
+  syncDocCompactHeader();
 }
 function setDocDirty(d) {
   docDirty = !!d;
@@ -13725,8 +13861,21 @@ function setDocView(v) {
 function updateDocResponsive() {
   if (!docPaneOpen) return;
   const mob = isConstrainedMobile();
+  const cmp = isCompactDocScreen();
   document.body.classList.toggle('doc-mobile-full', mob);
+  document.body.classList.toggle('doc-compact', cmp);
   $('docMobileLive').hidden = !mob;
+  if (cmp && !_wasCompactDoc) {
+    _wasCompactDoc = true;
+    setDocTopOpen(false);
+    hideDocImgBotTray();
+  } else if (!cmp && _wasCompactDoc) {
+    _wasCompactDoc = false;
+    setDocTopOpen(true);
+    hideDocImgBotTray();
+  } else if (cmp && !$('docPane').dataset.topOpen) {
+    setDocTopOpen(false);
+  }
   if (mob) {
     document.body.classList.remove('doc-expanded');
     document.body.classList.toggle('doc-mobile-peek', docMobilePeeking);
@@ -13738,6 +13887,7 @@ function updateDocResponsive() {
     document.body.classList.toggle('doc-expanded', docExpanded);
   }
   setDocView(docView);
+  syncDocCompactHeader();
 }
 function revealChatForDocAction() {
   if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
@@ -13869,6 +14019,27 @@ $('docClose').onclick = closeDocPane;
 $('docExpand').onclick = () => setDocExpanded(!docExpanded);
 $('docMobileLive').onclick = () => { docMobilePeeking = true; updateDocResponsive(); };
 $('docMobileBack').onclick = () => { docMobilePeeking = false; updateDocResponsive(); };
+if ($('docTopToggle')) $('docTopToggle').onclick = (e) => { e.stopPropagation(); setDocTopOpen(!docTopOpen); };
+if ($('docCompactStatus')) $('docCompactStatus').onclick = (e) => { e.stopPropagation(); if (isCompactDocScreen()) setDocTopOpen(!docTopOpen); };
+if ($('docImgHeadTitle')) $('docImgHeadTitle').onclick = (e) => { if (isCompactDocScreen()) { e.stopPropagation(); setDocTopOpen(!docTopOpen); } };
+if ($('docPane').querySelector('header')) $('docPane').querySelector('header').addEventListener('click', (e) => {
+  if (!isCompactDocScreen()) return;
+  if (e.target.closest('button, input, select, a')) return;
+  setDocTopOpen(!docTopOpen);
+});
+if ($('docCompactGrid')) $('docCompactGrid').onclick = (e) => { e.stopPropagation(); closeDocImgMenus(); setDocImgMode('grid'); };
+if ($('docCompactIter')) $('docCompactIter').onclick = (e) => { e.stopPropagation(); if ($('docImgIterateBtn')) $('docImgIterateBtn').click(); };
+if ($('docCompactSave')) $('docCompactSave').onclick = (e) => { e.stopPropagation(); saveDocToWorkspace(); };
+if ($('docImgStripPeek')) $('docImgStripPeek').onclick = (e) => { e.stopPropagation(); showDocImgBotTray(5000); };
+if ($('docImgStrip')) {
+  for (const ev of ['touchstart', 'pointerdown', 'scroll']) {
+    $('docImgStrip').addEventListener(ev, () => {
+      if (isCompactDocScreen() && $('docImgBotTray') && $('docImgBotTray').classList.contains('open')) {
+        showDocImgBotTray(4000);
+      }
+    }, { passive: true });
+  }
+}
 $('docModes').querySelectorAll('button').forEach(b => b.onclick = () => setDocView(b.dataset.dview));
 $('docPicker').onchange = () => { if ($('docPicker').value) loadDocFromWorkspace($('docPicker').value); };
 $('docNew').onclick = () => { if (docView === 'images' || docView === 'live') setDocView('edit'); docRelPath = ''; $('docName').value = 'untitled.md'; $('docEd').value = ''; setDocDirty(false); $('docStatus').textContent = 'New document'; updateDocStats(); $('docEd').focus(); };
@@ -13977,6 +14148,7 @@ function stepDocImg(delta, { slide = false, keepEdgeNav = false } = {}) {
   }
   const w = $('docImgStageWrap');
   if (keepEdgeNav || (w && w.classList.contains('nav-vis'))) showDocImgEdgeNav();
+  if (isCompactDocScreen()) showDocImgBotTray(3600);
 }
 $('docImgPrev').onclick = () => stepDocImg(-1);
 $('docImgNext').onclick = () => stepDocImg(1);
@@ -14456,7 +14628,7 @@ $('docEd').addEventListener('keydown', e => {
   h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
 })();
 window.addEventListener('resize', updateDocResponsive);
-new MutationObserver(updateDocResponsive).observe(document.documentElement, { attributes: true, attributeFilter: ['data-duo-rail', 'data-duo-bot'] });
+new MutationObserver(updateDocResponsive).observe(document.documentElement, { attributes: true, attributeFilter: ['data-duo-rail', 'data-duo-bot', 'data-duo-cover', 'data-duo-land'] });
 
 refreshFluxHistory();
 startGlobalFluxWatcher();

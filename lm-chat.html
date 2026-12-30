@@ -972,14 +972,19 @@ html[data-duo-cover] #sideClose { display: inline-flex; align-items: center; jus
 .cmd-item:hover, .cmd-item.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .cmd-item .ck { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .cmd-item .cd { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmd-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px 5px; font-size: 10.5px; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); margin-bottom: 2px; letter-spacing: .01em; }
+.cmd-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding: 5px 10px 6px; font-size: 10.5px; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); margin-bottom: 2px; letter-spacing: .01em; }
+.dan-legend { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.dan-leg-it { display: inline-flex; align-items: center; gap: 3.5px; white-space: nowrap; }
 .dan-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-.dan-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: #38bdf8; }
-.dan-dot.dcat-general { background: #38bdf8; }
-.dan-dot.dcat-artist { background: #f87171; }
-.dan-dot.dcat-copyright { background: #c084fc; }
-.dan-dot.dcat-character { background: #4ade80; }
-.dan-dot.dcat-meta { background: #fbbf24; }
+.dan-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: var(--tcol, #38bdf8); }
+.cmd-item.tgrp-nsfw, .dan-leg-it.tgrp-nsfw { --tcol: #f472b6; }
+.cmd-item.tgrp-character, .dan-leg-it.tgrp-character { --tcol: #38bdf8; }
+.cmd-item.tgrp-place_thing, .dan-leg-it.tgrp-place_thing { --tcol: #4ade80; }
+.cmd-item.tgrp-quality, .dan-leg-it.tgrp-quality { --tcol: #fbbf24; }
+.cmd-item.tgrp-concept_action, .dan-leg-it.tgrp-concept_action { --tcol: #f87171; }
+.cmd-item[class*="tgrp-"] .ck { color: var(--tcol); }
+.cmd-item[class*="tgrp-"]:hover, .cmd-item[class*="tgrp-"].on { background: color-mix(in srgb, var(--tcol) 18%, transparent); }
+.cmd-item[class*="tgrp-"] .dan-slot { color: var(--tcol); border: 1px solid color-mix(in srgb, var(--tcol) 35%, transparent); background: color-mix(in srgb, var(--tcol) 12%, transparent); }
 .dan-alias { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dan-right { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; }
 .dan-slot { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--line) 65%, transparent); color: var(--muted); white-space: nowrap; }
@@ -4960,20 +4965,32 @@ function renderCmdMenu(items, mode) {
   m.textContent = ''; m.hidden = false;
   if (mode === 'danbooru') {
     const hd = document.createElement('div'); hd.className = 'cmd-head';
-    hd.innerHTML = '<span>🏷️ Danbooru Taxonomy · <b>Tab</b> or <b>Click</b> to fill</span><span>↑↓ navigate · Esc close</span>';
+    hd.innerHTML =
+      '<span class="dan-legend">' +
+        '<span class="dan-leg-it tgrp-nsfw"><span class="dan-dot"></span>NSFW</span>' +
+        '<span class="dan-leg-it tgrp-character"><span class="dan-dot"></span>People</span>' +
+        '<span class="dan-leg-it tgrp-place_thing"><span class="dan-dot"></span>Places/Things</span>' +
+        '<span class="dan-leg-it tgrp-quality"><span class="dan-dot"></span>Quality</span>' +
+        '<span class="dan-leg-it tgrp-concept_action"><span class="dan-dot"></span>Concepts/Actions</span>' +
+      '</span>' +
+      '<span><b>Tab</b> / <b>Click</b> fill · Esc close</span>';
     m.append(hd);
   }
   items.forEach((it, i) => {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'cmd-item' + (i === 0 ? ' on' : '');
+    const b = document.createElement('button'); b.type = 'button';
     if (mode === 'danbooru') {
+      const grp = String(it.group || 'concept_action').replace(/[^a-z_]/g, '') || 'concept_action';
+      b.className = `cmd-item tgrp-${grp}` + (i === 0 ? ' on' : '');
       const span = it._span || danbooruSpan;
       const useUnder = !!(span && span.rawToken && span.rawToken.includes('_'));
       const shown = useUnder ? it.tag : (it.display || it.tag.replace(/_/g, ' '));
       const dcat = String(it.dcat || 'general').replace(/[^a-z]/g, '') || 'general';
+      const gLabel = it.group_label || grp;
       b.innerHTML =
-        `<span class="dan-left"><span class="dan-dot dcat-${esc(dcat)}" title="${esc(dcat)}"></span><span class="ck">${esc(shown)}</span>${it.alias ? `<span class="dan-alias">← ${esc(it.alias)}</span>` : ''}</span>` +
+        `<span class="dan-left"><span class="dan-dot" title="${esc(gLabel + ' (' + (it.slot || dcat) + ')')}"></span><span class="ck">${esc(shown)}</span>${it.alias ? `<span class="dan-alias">← ${esc(it.alias)}</span>` : ''}</span>` +
         `<span class="dan-right"><span class="dan-slot">${esc(it.slot || dcat)}</span><span class="dan-cnt">${esc(it.count_fmt || '')}</span></span>`;
     } else {
+      b.className = 'cmd-item' + (i === 0 ? ' on' : '');
       b.innerHTML = `<span class="ck">${esc(it.key)}${it.arg ? ' ' + esc(it.arg) : ''}</span><span class="cd">${esc(it.desc || '')}</span>`;
     }
     b.onmousedown = e => { e.preventDefault(); applyCmdMenuItem(i); };

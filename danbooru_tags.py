@@ -10,6 +10,7 @@ Stored at D:\\LocalAI\\data\\danbooru_tag_taxonomy.csv (outside git).
 from __future__ import annotations
 
 import csv
+import re
 import threading
 import time
 import urllib.request
@@ -30,6 +31,86 @@ _CAT_INT_MAP = {
     "5": "meta",
 }
 
+_GROUP_LABELS = {
+    "nsfw": "NSFW",
+    "character": "People",
+    "place_thing": "Place/Thing",
+    "quality": "Quality",
+    "concept_action": "Concept/Action",
+}
+
+_NSFW_TAG_RE = re.compile(
+    r"(?:^|_)(?:"
+    r"nsfw|nude|nudity|naked|topless|bottomless|completely_nude|partially_undressed|undressing|"
+    r"sex|sexual|intercourse|vaginal|anal|oral|fellatio|cunnilingus|blowjob|handjob|footjob|titjob|paizuri|"
+    r"boobjob|thighjob|buttjob|rimjob|fingering|fisting|masturbat\w*|penetrat\w*|dp|threesome|foursome|gangbang|orgy|"
+    r"missionary|cowgirl|doggystyle|doggy_style|facesitting|mating_press|spooning|"
+    r"pussy|vulva|labia|clitoris|clit|vagina|penis|cock|dick|erection|testicles?|balls|scrotum|anus|butthole|rectum|"
+    r"nipples?|areolae?|areola|crotch|cameltoe|mons_pubis|pubic_hair|pubes|genitals?|genitalia|perineum|prolapse|gaping|gape|"
+    r"cum|semen|creampie|bukkake|facial|cumshot|ejaculat\w*|pussy_juice|precum|lactat\w*|squirting|"
+    r"hentai|ahegao|orgasm|erotic|ecchi|lewd|r-?18|porn\w*|explicit|uncensored|censored|mosaic_censoring|bar_censor|"
+    r"bdsm|bondage|shibari|rope_bondage|gag|ball_gag|dildo|vibrator|sex_toy|butt_plug|anal_beads|hitachi|magic_wand|"
+    r"upskirt|pantyshot|panty_pull|bra_pull|nipple_slip|wardrobe_malfunction|micro_bikini|lingerie|see-through|sheer|"
+    r"no_panties|no_bra|open_fly|lifted_skirt|skirt_lift|shirt_lift|dress_lift|bra_lift|panties_around_ankles|"
+    r"groping|molestation|fondling|spanking|futanari|futa|yaoi|hentai|incest|tentacle_sex|tentacles|"
+    r"breasts_out|exposed_breasts|exposed_nipples|hanging_breasts|bouncing_breasts|breast_squeeze|breast_grab|"
+    r"presenting|spread_legs|spread_pussy|spread_ass|ass_focus|pussy_focus|crotch_focus|upskirt"
+    r")(?:$|_)",
+    re.I,
+)
+
+_QUALITY_TAG_RE = re.compile(
+    r"(?:^|_)(?:"
+    r"highres|absurdres|incredibly_absurdres|lowres|bad_id|bad_pixiv_id|bad_anatomy|bad_hands|bad_feet|bad_proportions|"
+    r"masterpiece|best_quality|high_quality|good_quality|normal_quality|low_quality|worst_quality|amazing_quality|great_quality|"
+    r"score_\d+|aesthetic|very_aesthetic|displeasing|blurry|chromatic_aberration|depth_of_field|dof|bokeh|motion_blur|lens_flare|"
+    r"film_grain|halftone|jpeg_artifacts|compression_artifacts|noisy|noise|sharp_focus|out_of_focus|soft_focus|"
+    r"cinematic_lighting|dramatic_lighting|volumetric_lighting|rim_lighting|backlighting|studio_lighting|natural_lighting|"
+    r"ambient_occlusion|ray_tracing|global_illumination|chiaroscuro|bloom|hdr|uhd|4k|8k|wallpaper|official_art|official_style|"
+    r"photorealistic|hyperrealistic|realistic|3d|cgi|octane_render|unreal_engine|cel_shading|painterly|watercolor|oil_painting|"
+    r"lineart|flat_color|soft_shading|hard_shading|hatching|crosshatching|monochrome|greyscale|grayscale|sepia|limited_palette|"
+    r"high_contrast|low_contrast|vibrant_colors|muted_colors|neon_palette|pastel_colors|warm_lighting|cool_lighting|"
+    r"watermark|signature|artist_name|logo|username|text|subtitles|sample_watermark|error|extra_digits|fewer_digits|missing_finger"
+    r")(?:$|_)",
+    re.I,
+)
+
+_THING_UNCLASS_RE = re.compile(
+    r"(?:^|_)(?:"
+    r"kimono|yukata|apron|armor|armour|helmet|shield|cape|cloak|robe|coat|vest|jacket|suit|uniform|dress|skirt|shirt|sweater|"
+    r"scarf|tie|belt|collar|choker|necklace|bracelet|ring|crown|tiara|halo|wings?|tail|horns?|mask|lantern|candle|lamp|"
+    r"castle|temple|shrine|church|house|room|bedroom|kitchen|classroom|library|street|alley|bridge|tower|palace|garden|park|"
+    r"forest|woods|mountain|beach|ocean|sea|river|lake|pond|waterfall|sky|cloud|moon|sun|star|stars|flower|tree|grass|leaf|"
+    r"snow|rain|fire|smoke|water|ice|rock|stone|sand|chair|table|desk|bed|door|window|wall|floor|roof|mirror|book|scroll|"
+    r"car|train|ship|boat|plane|bicycle|motorcycle|sword|knife|spear|bow|arrow|gun|rifle|pistol|staff|wand|phone|camera|cup|bottle|"
+    r"bag|umbrella|fan|guitar|piano|drum|violin|cake|bread|apple|tea|coffee|wine|beer|soup|rice|ramen|sushi|cookie|candy|chocolate"
+    r")(?:$|_)",
+    re.I,
+)
+
+
+def _classify_tag_group(tag: str, dcat: str, slot: str) -> str:
+    """Map a Danbooru tag into one of 5 semantic color groups."""
+    if slot == "clothing:underwear":
+        return "nsfw"
+    if dcat not in ("character", "copyright") and _NSFW_TAG_RE.search(tag):
+        return "nsfw"
+    if dcat == "meta" or slot in ("other:meta", "other:style"):
+        return "quality"
+    if dcat == "general" and _QUALITY_TAG_RE.search(tag):
+        return "quality"
+    if dcat in ("character", "artist") or slot in ("other:character", "other:artist") or slot.startswith("appearance:"):
+        return "character"
+    if (
+        slot.startswith(("scenery:", "equipment:", "clothing:", "creature:"))
+        or dcat == "copyright"
+        or slot == "other:copyright"
+        or (slot == "other:unclassified" and _THING_UNCLASS_RE.search(tag))
+    ):
+        return "place_thing"
+    return "concept_action"
+
+
 _LOCK = threading.Lock()
 _LOAD_STARTED = False
 _READY = False
@@ -37,8 +118,8 @@ _DOWNLOADING = False
 _ERROR = ""
 _SOURCE = ""
 
-# Each entry: (tag, display_space, dcat, slot, count, aliases_tuple)
-_TAGS: list[tuple[str, str, str, str, int, tuple[str, ...]]] = []
+# Each entry: (tag, display_space, dcat, slot, count, aliases_tuple, group)
+_TAGS: list[tuple[str, str, str, str, int, tuple[str, ...], str]] = []
 _TAG_BUCKETS: dict[str, list[int]] = {}
 _ALIAS_BUCKETS: dict[str, list[tuple[int, str]]] = {}
 
@@ -99,7 +180,7 @@ def _parse_aliases(raw: str) -> tuple[str, ...]:
 
 def _load_from_disk(source_hint: str = "") -> None:
     global _TAGS, _TAG_BUCKETS, _ALIAS_BUCKETS, _SOURCE, _READY, _ERROR
-    rows: list[tuple[str, str, str, str, int, tuple[str, ...]]] = []
+    rows: list[tuple[str, str, str, str, int, tuple[str, ...], str]] = []
     source = source_hint
     with CSV_PATH.open("r", encoding="utf-8", errors="replace", newline="") as fh:
         peek = fh.readline()
@@ -119,7 +200,8 @@ def _load_from_disk(source_hint: str = "") -> None:
                 except (TypeError, ValueError):
                     cnt = 0
                 aliases = _parse_aliases(r.get("aliases") or "")
-                rows.append((tag, tag.replace("_", " "), dcat, slot, cnt, aliases))
+                grp = _classify_tag_group(tag, dcat, slot)
+                rows.append((tag, tag.replace("_", " "), dcat, slot, cnt, aliases, grp))
         else:
             source = source or "DominikDoom/danbooru.csv"
             reader = csv.reader(fh)
@@ -135,7 +217,8 @@ def _load_from_disk(source_hint: str = "") -> None:
                 except (TypeError, ValueError):
                     cnt = 0
                 aliases = _parse_aliases(r[3] if len(r) >= 4 else "")
-                rows.append((tag, tag.replace("_", " "), dcat, dcat, cnt, aliases))
+                grp = _classify_tag_group(tag, dcat, dcat)
+                rows.append((tag, tag.replace("_", " "), dcat, dcat, cnt, aliases, grp))
 
     rows.sort(key=lambda x: x[4], reverse=True)
     tag_buckets: dict[str, list[int]] = {}
@@ -231,13 +314,15 @@ def get_status() -> dict[str, Any]:
         }
 
 
-def _to_item(entry: tuple[str, str, str, str, int, tuple[str, ...]], alias: str = "") -> dict[str, Any]:
-    tag, disp, dcat, slot, cnt, _ = entry
+def _to_item(entry: tuple[str, str, str, str, int, tuple[str, ...], str], alias: str = "") -> dict[str, Any]:
+    tag, disp, dcat, slot, cnt, _, grp = entry
     return {
         "tag": tag,
         "display": disp,
         "dcat": dcat,
         "slot": slot,
+        "group": grp,
+        "group_label": _GROUP_LABELS.get(grp, grp),
         "count": cnt,
         "count_fmt": _fmt_count(cnt),
         "alias": alias,
@@ -353,13 +438,16 @@ def search_tags(query: str, limit: int = 14) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
+    from collections import Counter
     t0 = time.perf_counter()
     ok = ensure_loaded_sync()
     dt = time.perf_counter() - t0
     print(f"loaded={ok} secs={dt:.2f} status={get_status()}")
-    for q in ("1g", "blue_ey", "long ha", "blushing", "shrine"):
+    dist = Counter(e[6] for e in _TAGS)
+    print("group_distribution:", dist.most_common())
+    for q in ("ahegao", "nude", "hatsune_miku", "1girl", "shrine", "sword", "highres", "depth_of_field", "smile", "running"):
         s0 = time.perf_counter()
-        res = search_tags(q, limit=6)
+        res = search_tags(q, limit=3)
         ms = (time.perf_counter() - s0) * 1000.0
-        top = [(it["tag"], it["dcat"], it["slot"], it["count_fmt"], it["alias"]) for it in res["items"]]
+        top = [(it["tag"], it["group"], it["group_label"], it["slot"], it["count_fmt"]) for it in res["items"]]
         print(f"  q={q!r} ({ms:.2f}ms): {top}")

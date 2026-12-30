@@ -1193,6 +1193,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, danbooru_tags.get_status())
             except Exception as e:
                 return self._send(500, {"ok": False, "ready": False, "error": f"{type(e).__name__}: {e}"})
+        if parsed_req.path == "/flux/capabilities":
+            try:
+                import comfy_tools, comfy_pipelines
+                qs = parse_qs(parsed_req.query)
+                force = str((qs.get("force") or ["0"])[0]).lower() in ("1", "true", "yes")
+                rcfg = comfy_tools.remote_comfy_get_config()
+                rurl = comfy_tools._norm_comfy_url(rcfg.get("url") or "")
+                remote_caps = comfy_pipelines.get_capabilities(rurl, force=force) if rurl else {"ok": False, "error": "Remote disabled"}
+                local_caps = comfy_pipelines.get_capabilities("http://127.0.0.1:8188", force=force, timeout=1.5)
+                return self._send(200, {"ok": True, "remote": remote_caps, "local": local_caps})
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/danbooru-tags":
             try:
                 import danbooru_tags

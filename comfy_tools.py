@@ -4089,12 +4089,15 @@ def direct_remote_sdxl_prompt(
     use_cross_chat=False,
     research_brief="",
     looped_director=True,
+    caps=None,
     job_id=None,
     llm_base="http://127.0.0.1:8080/v1",
 ):
     """Full-Toolset LLM Director for the remote RTX 5070 Ti ComfyUI peer.
-    Controls checkpoint, 0-3 LoRAs, VAE, CLIP skip, sampler/scheduler, PAG, RescaleCFG, FreeU_V2,
-    img2img denoise + SDXL Canny ControlNet, and 2-pass Hires Fix + ESRGAN upscaler selection.
+    Controls checkpoint, 0-5 LoRAs, VAE, CLIP skip, sampler/scheduler, PAG/SAG/APG/Mahiro/CFGZero*/TCFG/PerpNeg/RescaleCFG/FreeU_V2/HyperTile,
+    latent CFG ops, seamless tiling, area-percentage regional prompting, prompt scheduling & blending,
+    img2img/outpaint/semantic inpainting/DifferentialDiffusion/multi-mode ControlNet & T2I-Adapters,
+    and opt-in 2-pass Hires Fix + ESRGAN upscaling.
     Returns (caption, negative, secs, model_id, tweaks_dict)."""
     import re
     raw = str(prompt or "").strip()
@@ -4102,10 +4105,19 @@ def direct_remote_sdxl_prompt(
     if not raw:
         return raw, SDXL_DEFAULT_NEGATIVE, 0.0, None, {}
 
+    try:
+        import comfy_pipelines
+        if caps is None:
+            rcfg = remote_comfy_get_config()
+            rurl = _norm_comfy_url(rcfg.get("url") or "")
+            caps = comfy_pipelines.get_capabilities(rurl) if rurl else None
+    except Exception:
+        comfy_pipelines = None
+
     short_loras = _shortlist_remote_loras(raw, loras, chat_context=chat_context, limit=45)
     vaes = list(vaes or [])
     upscalers = list(upscalers or [])
-    controlnets = list(controlnets or [])
+    controlnets = list(controlnets or ((caps or {}).get("controlnets") or []))
     has_sdxl_canny = any("canny" in c.lower() and "sdxl" in c.lower() for c in controlnets)
 
     ctx_lines = []
@@ -4153,14 +4165,16 @@ def direct_remote_sdxl_prompt(
            + ("6) Textual Inversions (Embeddings folder):\n"
               "   - `positive_tis`: 0 to 2 preset keywords chosen STRICTLY from AVAILABLE TEXTUAL INVERSIONS below with polarity POSITIVE matching the scene/style (never invent unlisted names!).\n"
               "   - `negative_tis`: 1 to 2 preset keywords chosen STRICTLY from AVAILABLE TEXTUAL INVERSIONS below with polarity NEGATIVE (include `lazyhand` if listed when people/hands appear).\n"
-              "   - Do NOT put negative TIs in `caption`/`positive_tis` or positive TIs in `negative`/`negative_tis`, and skip `lazyloli` unless explicitly requested or `lazynsfw` unless explicitly NSFW.\n\n" if embeddings_catalog else "\n"))
+              "   - Do NOT put negative TIs in `caption`/`positive_tis` or positive TIs in `negative`/`negative_tis`, and skip `lazyloli` unless explicitly requested or `lazynsfw` unless explicitly NSFW.\n" if embeddings_catalog else ""))
+        + (comfy_pipelines.build_director_toolset_prompt(caps, arch="sdxl", has_ref=has_ref, has_facedetailer=has_facedetailer) + "\n\n" if comfy_pipelines is not None else "\n")
         + "Return ONLY one compact JSON object (no markdown fences, no commentary) with keys:\n"
         "caption, negative, checkpoint, loras"
         + (", positive_tis, negative_tis" if embeddings_catalog else "")
         + ", aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
         + (" - MUST be \"keep\"" if user_set_size else "")
         + "), steps (24..36), cfg (4.5..7.5), sampler, scheduler, clip_skip, vae, pag_scale, rescale_cfg, freeu"
-        + (", denoise, controlnet, cn_strength" if has_ref else "")
+        + (", guidance_mode, sag_scale, hypertile, latent_op, seamless_tile, area_regions, prompt_schedule, blend_prompt, blend_ratio, sharpen" if comfy_pipelines is not None else "")
+        + (", denoise, edit_mode, outpaint, differential_diffusion, controlnet, cn_strength, cn_start, cn_end, cn_pure" if has_ref else "")
         + (", adetailer, noise_hook, regions" if (has_facedetailer and not user_adetailer) else "")
         + ", note (very short 4-9 word rationale)."
     )
@@ -4444,6 +4458,9 @@ def direct_remote_sdxl_prompt(
                     ]
                     if len(clean_regs) >= 2:
                         tw["regions"] = clean_regs
+            if comfy_pipelines is not None:
+                pipe_tw = comfy_pipelines.parse_director_pipeline_tweaks(obj, caps, arch="sdxl", has_ref=has_ref)
+                tw.update(pipe_tw)
             if isinstance(obj.get("positive_tis"), list):
                 tw["positive_tis"] = [str(x).strip() for x in obj["positive_tis"][:3] if str(x or "").strip()]
             if isinstance(obj.get("negative_tis"), list):
@@ -4475,6 +4492,7 @@ def direct_remote_dit_prompt(
     use_cross_chat=False,
     research_brief="",
     looped_director=True,
+    caps=None,
     job_id=None,
     llm_base="http://127.0.0.1:8080/v1",
 ):
@@ -4486,6 +4504,14 @@ def direct_remote_dit_prompt(
     def_neg = SDXL_DEFAULT_NEGATIVE if is_anima else ""
     if not raw:
         return raw, def_neg, 0.0, None, {}
+    try:
+        import comfy_pipelines
+        if caps is None:
+            rcfg = remote_comfy_get_config()
+            rurl = _norm_comfy_url(rcfg.get("url") or "")
+            caps = comfy_pipelines.get_capabilities(rurl) if rurl else None
+    except Exception:
+        comfy_pipelines = None
 
     model_ids = list(models or [])
     compat_loras = list(loras or [])
@@ -4519,7 +4545,8 @@ def direct_remote_dit_prompt(
             "Return ONLY one compact JSON object (no markdown fences) with keys: "
             "caption, negative, model, loras, aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
             + (" - MUST be \"keep\"" if user_set_size else "")
-            + "), steps, cfg, sampler, scheduler, note (4-8 words)."
+            + "), steps, cfg, sampler, scheduler, guidance_mode, hypertile, latent_op, seamless_tile, area_regions, prompt_schedule, blend_prompt, blend_ratio, sharpen, note (4-8 words)."
+            + (comfy_pipelines.build_director_toolset_prompt(caps, arch=arch, has_ref=has_ref, has_facedetailer=False) if comfy_pipelines is not None else "")
         )
     else:
         sys_msg = (
@@ -4530,7 +4557,8 @@ def direct_remote_dit_prompt(
             "Return ONLY one compact JSON object (no markdown fences) with keys: "
             "caption, negative (empty string for turbo), model, loras, aspect (\"keep\"|\"1:1\"|\"16:9\"|\"9:16\"|\"3:2\"|\"2:3\"|\"4:3\"|\"3:4\""
             + (" - MUST be \"keep\"" if user_set_size else "")
-            + "), steps, cfg, sampler, scheduler, note (4-8 words)."
+            + "), steps, cfg, sampler, scheduler, guidance_mode, hypertile, latent_op, seamless_tile, area_regions, prompt_schedule, blend_prompt, blend_ratio, sharpen, note (4-8 words)."
+            + (comfy_pipelines.build_director_toolset_prompt(caps, arch=arch, has_ref=has_ref, has_facedetailer=False) if comfy_pipelines is not None else "")
         )
 
     parts = []
@@ -4713,6 +4741,9 @@ def direct_remote_dit_prompt(
             sch = str(obj.get("scheduler") or "").strip().lower()
             if sch in _SDXL_SCHEDULERS:
                 tw["scheduler"] = sch
+            if comfy_pipelines is not None:
+                pipe_tw = comfy_pipelines.parse_director_pipeline_tweaks(obj, caps, arch=arch, has_ref=has_ref)
+                tw.update(pipe_tw)
             if isinstance(obj.get("positive_tis"), list):
                 tw["positive_tis"] = [str(x).strip() for x in obj["positive_tis"][:3] if str(x or "").strip()]
             if isinstance(obj.get("negative_tis"), list):
@@ -4946,6 +4977,12 @@ def flux_generate(
                 else:
                     locked_vae = vae_lookup_r.get(user_vae_raw.lower()) or next((v for v in rem_vaes if Path(v).stem.lower() == Path(user_vae_raw).stem.lower()), "")
 
+            try:
+                import comfy_pipelines as _cp
+                rem_caps = _cp.get_capabilities(base_url)
+            except Exception:
+                _cp = None
+                rem_caps = None
             do_dir = (True if upsample is None else bool(upsample))
             effective_prompt = str(prompt)
             neg_prompt = str(negative_prompt or "").strip() or SDXL_DEFAULT_NEGATIVE
@@ -4967,7 +5004,7 @@ def flux_generate(
                     user_upscaler=str(upscaler or "").strip(), user_negative=str(negative_prompt or "").strip(),
                     user_embeddings=str(embeddings or "").strip(), user_post_pass=user_post_pass,
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
-                    research_brief=research_brief, looped_director=bool(looped_director), job_id=job_id,
+                    research_brief=research_brief, looped_director=bool(looped_director), caps=rem_caps, job_id=job_id,
                 )
                 director_tweaks = tw or {}
                 if (not user_locked_ckpt) and director_tweaks.get("checkpoint"):
@@ -5235,35 +5272,64 @@ def flux_generate(
                 model_ref, clip_ref = [lnode, 0], [lnode, 1]
 
             model_base_ref = model_ref
-            if use_freeu:
-                # Safe SDXL FreeU v2 parameters (SD 1.5 defaults 1.3/1.4 blow up SDXL latents!)
-                wf["m_freeu"] = {"class_type": "FreeU_V2", "inputs": {"model": model_ref, "b1": 1.1, "b2": 1.2, "s1": 0.9, "s2": 0.2}}
-                model_ref = ["m_freeu", 0]
-            if pag_scale >= 1.0:
-                wf["m_pag"] = {"class_type": "PerturbedAttentionGuidance", "inputs": {"model": model_ref, "scale": min(2.5, pag_scale)}}
-                model_ref = ["m_pag", 0]
-            if rescale_cfg > 0:
-                wf["m_rcfg"] = {"class_type": "RescaleCFG", "inputs": {"model": model_ref, "multiplier": rescale_cfg}}
-                model_ref = ["m_rcfg", 0]
+            pipe_plan = dict(director_tweaks or {})
+            pipe_plan["freeu"] = use_freeu
+            pipe_plan["pag_scale"] = pag_scale
+            pipe_plan["rescale_cfg"] = rescale_cfg
+            if canny_cn and not pipe_plan.get("controlnet"):
+                pipe_plan["controlnet"] = canny_cn
+            pipe_plan["cn_strength"] = cn_strength
+            patcher_node_ids = []
+            pipe_labels = []
+            if _cp is not None:
+                model_ref, vae_ref, p_lbls, p_nids = _cp.apply_model_patchers(
+                    wf, model_ref, vae_ref, clip_ref, pipe_plan, rem_caps,
+                    arch="sdxl", is_realism=is_realism_ckpt,
+                )
+                pipe_labels.extend(p_lbls)
+                patcher_node_ids.extend(p_nids)
+            else:
+                if use_freeu:
+                    wf["m_freeu"] = {"class_type": "FreeU_V2", "inputs": {"model": model_ref, "b1": 1.1, "b2": 1.2, "s1": 0.9, "s2": 0.2}}
+                    model_ref = ["m_freeu", 0]; patcher_node_ids.append("m_freeu")
+                if pag_scale >= 1.0:
+                    wf["m_pag"] = {"class_type": "PerturbedAttentionGuidance", "inputs": {"model": model_ref, "scale": min(2.5, pag_scale)}}
+                    model_ref = ["m_pag", 0]; patcher_node_ids.append("m_pag")
+                if rescale_cfg > 0:
+                    wf["m_rcfg"] = {"class_type": "RescaleCFG", "inputs": {"model": model_ref, "multiplier": rescale_cfg}}
+                    model_ref = ["m_rcfg", 0]; patcher_node_ids.append("m_rcfg")
 
             wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": clip_ref}}
             wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": neg_prompt, "clip": clip_ref}}
             pos_ref, neg_ref = ["4", 0], ["5", 0]
+            if _cp is not None:
+                pos_ref, neg_ref, c_lbls = _cp.apply_conditioning_ops(wf, clip_ref, pos_ref, neg_ref, pipe_plan, rem_caps)
+                pipe_labels.extend(c_lbls)
             denoise_v = 1.0
+            out_w, out_h = w, h
             if refs:
                 ref_name = _upload(refs[0], f"lmr_rem_ref_{stamp}{Path(refs[0]).suffix or '.png'}", base_url=base_url)
-                wf["6a"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
-                wf["6b"] = {"class_type": "ImageScale", "inputs": {"image": ["6a", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
-                wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6b", 0], "vae": vae_ref}}
-                denoise_v = float(director_tweaks.get("denoise") or 0.65)
-                if canny_cn:
-                    wf["cn_load"] = {"class_type": "ControlNetLoader", "inputs": {"control_net_name": canny_cn}}
-                    wf["cn_prep"] = {"class_type": "Canny", "inputs": {"image": ["6b", 0], "low_threshold": 0.35, "high_threshold": 0.75}}
-                    wf["cn_apply"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {
-                        "positive": pos_ref, "negative": neg_ref, "control_net": ["cn_load", 0],
-                        "image": ["cn_prep", 0], "strength": cn_strength, "start_percent": 0.0, "end_percent": 0.85,
-                    }}
-                    pos_ref, neg_ref = ["cn_apply", 0], ["cn_apply", 1]
+                if _cp is not None:
+                    rw = _cp.wire_ref_manipulation(
+                        wf, ref_name, model_ref, vae_ref, pos_ref, neg_ref, w, h,
+                        pipe_plan, rem_caps, arch="sdxl",
+                        detectors=rem_dets, sam_models=rem_sams, controlnets=rem_cns,
+                        default_denoise=float(director_tweaks.get("denoise") or 0.65),
+                    )
+                    model_ref = rw["model_ref"]
+                    pos_ref = rw["pos_ref"]
+                    neg_ref = rw["neg_ref"]
+                    denoise_v = rw["denoise"]
+                    out_w, out_h = rw["width"], rw["height"]
+                    if rw.get("controlnet"):
+                        canny_cn = rw["controlnet"]
+                    pipe_labels.extend(rw.get("labels") or [])
+                    patcher_node_ids.extend(rw.get("extra_node_ids") or [])
+                else:
+                    wf["6a"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+                    wf["6b"] = {"class_type": "ImageScale", "inputs": {"image": ["6a", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
+                    wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6b", 0], "vae": vae_ref}}
+                    denoise_v = float(director_tweaks.get("denoise") or 0.65)
             else:
                 wf["6"] = {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}}
 
@@ -5271,7 +5337,7 @@ def flux_generate(
             if reg_list and len(reg_list) >= 2:
                 reg_lat = _build_impact_regional_sampler(
                     wf, ["6", 0], model_ref, clip_ref, vae_ref, pos_ref, neg_ref,
-                    regions=reg_list, w=w, h=h, seed=sd, steps=st, cfg=c,
+                    regions=reg_list, w=out_w, h=out_h, seed=sd, steps=st, cfg=c,
                     sampler_name=sampler_name, scheduler_name=scheduler_name, denoise=denoise_v,
                 )
             if reg_lat is not None:
@@ -5283,7 +5349,6 @@ def flux_generate(
                 }}
                 wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": vae_ref}}
             final_img_ref = ["12", 0]
-            out_w, out_h = w, h
             upscaled_meta = None
             ad_applied = []
             if eff_adetailer not in ("", "none", "off"):
@@ -5318,7 +5383,15 @@ def flux_generate(
                 out_w, out_h = tw, th
                 upscaled_meta = {"scale": (1.5 if do_hires else int(upscale or 2)), "model": chosen_up, "hires": do_hires, "width": tw, "height": th}
 
+            if _cp is not None:
+                final_img_ref, fx_lbls = _cp.apply_post_fx(wf, final_img_ref, pipe_plan, rem_caps)
+                pipe_labels.extend(fx_lbls)
             wf["13"] = {"class_type": "SaveImage", "inputs": {"images": final_img_ref, "filename_prefix": f"lmrunner/rem_{stamp}"}}
+
+            if pipe_labels:
+                extra_pl = [x for x in pipe_labels if x not in director_note]
+                if extra_pl:
+                    director_note = director_note + " · " + " ".join(extra_pl)
 
             imgs, secs = _run(wf, timeout=360, job_id=job_id, stage_prefix="5070 Ti", base_url=base_url)
             if not imgs:
@@ -5326,14 +5399,14 @@ def flux_generate(
             final_img_info = imgs[0]
             _fetch_output_image(final_img_info, out, base_url=base_url)
             # Guard against NaN black frames (CLIPSetLastLayer mismatch, FP16 VAE overflow, or unstable sampler/guidance combos):
-            # retry once cleanly without CLIPSetLastLayer/hooks and with FP16-safe SDXL VAE
+            # retry once cleanly without CLIPSetLastLayer/hooks/patchers and with FP16-safe SDXL VAE
             try:
                 from PIL import Image, ImageStat
                 st_chk = ImageStat.Stat(Image.open(out).convert("RGB"))
                 if max(st_chk.mean) < 3.0 and max(st_chk.stddev) < 2.0:
                     if job_id:
                         flux_job_update(job_id, stage="sampling", label="5070 Ti · Detected blank NaN frame, retrying cleanly…", step=0, pct=15)
-                    for k_drop in ("m_freeu", "m_pag", "m_rcfg", "2"):
+                    for k_drop in set(["m_freeu", "m_pag", "m_rcfg", "2"] + patcher_node_ids):
                         wf.pop(k_drop, None)
                     for nobj in wf.values():
                         inp = nobj.get("inputs") if isinstance(nobj, dict) else None
@@ -5341,6 +5414,8 @@ def flux_generate(
                             for ik, iv in list(inp.items()):
                                 if iv == ["2", 0]:
                                     inp[ik] = ["1", 1]
+                                elif iv == ["v_tile", 0]:
+                                    inp[ik] = (["1v", 0] if "1v" in wf else ["1", 2])
                     if fp16_fix_vae and ext_vae != fp16_fix_vae:
                         wf["1v"] = {"class_type": "VAELoader", "inputs": {"vae_name": fp16_fix_vae}}
                         for nobj in wf.values():
@@ -5370,6 +5445,7 @@ def flux_generate(
                 "width": out_w, "height": out_h, "steps": st, "cfg": c, "alpha": None,
                 "sampler": sampler_name, "scheduler": scheduler_name,
                 "pag_scale": pag_scale or None, "rescale_cfg": rescale_cfg or None, "freeu": use_freeu,
+                "pipeline": pipe_labels,
                 "controlnet": canny_cn or None, "upscaled": upscaled_meta,
                 "adetailer": ("+".join(ad_applied) if ad_applied else None),
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,
@@ -5438,6 +5514,12 @@ def flux_generate(
             sampler_name = "euler" if is_turbo_default else ("er_sde" if dit_arch == "anima" else "euler")
             scheduler_name = "simple"
 
+            try:
+                import comfy_pipelines as _cp_d
+                dit_caps = _cp_d.get_capabilities(base_url)
+            except Exception:
+                _cp_d = None
+                dit_caps = None
             do_dir = (True if upsample is None else bool(upsample))
             effective_prompt = str(prompt)
             neg_prompt = str(negative_prompt or "").strip() or (SDXL_DEFAULT_NEGATIVE if (dit_arch == "anima" and c > 1.05) else "")
@@ -5456,7 +5538,7 @@ def flux_generate(
                     user_set_size=bool(user_set_size), user_set_steps=bool(user_set_steps or steps is not None),
                     user_model=chosen_model, user_lora=str(lora or "").strip(),
                     chat_context=chat_context, ref_rels=ref_rels, use_cross_chat=bool(use_cross_chat),
-                    research_brief=research_brief, looped_director=bool(looped_director), job_id=job_id,
+                    research_brief=research_brief, looped_director=bool(looped_director), caps=dit_caps, job_id=job_id,
                 )
                 director_tweaks = tw or {}
                 if (not user_locked_model) and director_tweaks.get("model"):
@@ -5577,6 +5659,7 @@ def flux_generate(
                 "3": {"class_type": "VAELoader", "inputs": {"vae_name": finfo["vae"]}},
             }
             model_ref = ["1", 0]
+            vae_ref = ["3", 0]
             applied_loras = []
             for lidx, (lname, lstr) in enumerate(resolved_loras):
                 applied_loras.append(f"{lname}:{lstr:.2f}")
@@ -5585,26 +5668,36 @@ def flux_generate(
                 lnode = f"lora_{lidx}"
                 wf[lnode] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model_ref, "lora_name": lname, "strength_model": lstr}}
                 model_ref = [lnode, 0]
+            dit_pipe_labels = []
+            if _cp_d is not None:
+                model_ref, vae_ref, dp_l, _ = _cp_d.apply_model_patchers(
+                    wf, model_ref, vae_ref, ["2", 0], director_tweaks, dit_caps, arch=dit_arch, is_realism=False,
+                )
+                dit_pipe_labels.extend(dp_l)
             wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": effective_prompt, "clip": ["2", 0]}}
             if c <= 1.05:
                 wf["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
             else:
                 wf["5"] = {"class_type": "CLIPTextEncode", "inputs": {"text": neg_prompt, "clip": ["2", 0]}}
+            pos_ref, neg_ref = ["4", 0], ["5", 0]
+            if _cp_d is not None:
+                pos_ref, neg_ref, dc_l = _cp_d.apply_conditioning_ops(wf, ["2", 0], pos_ref, neg_ref, director_tweaks, dit_caps)
+                dit_pipe_labels.extend(dc_l)
             denoise_v = 1.0
             if refs:
                 ref_name = _upload(refs[0], f"lmr_{dit_arch}_ref_{stamp}{Path(refs[0]).suffix or '.png'}", base_url=base_url)
                 wf["6a"] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
                 wf["6b"] = {"class_type": "ImageScale", "inputs": {"image": ["6a", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}}
-                wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6b", 0], "vae": ["3", 0]}}
+                wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["6b", 0], "vae": vae_ref}}
                 denoise_v = float(director_tweaks.get("denoise") or 0.65)
             else:
                 lat_cls = "EmptySD3LatentImage" if dit_arch == "anima" else "EmptyLatentImage"
                 wf["6"] = {"class_type": lat_cls, "inputs": {"width": w, "height": h, "batch_size": 1}}
             wf["11"] = {"class_type": "KSampler", "inputs": {
-                "model": model_ref, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
+                "model": model_ref, "positive": pos_ref, "negative": neg_ref, "latent_image": ["6", 0],
                 "seed": sd, "steps": st, "cfg": c, "sampler_name": sampler_name, "scheduler": scheduler_name, "denoise": denoise_v,
             }}
-            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["3", 0]}}
+            wf["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": vae_ref}}
             final_img_ref = ["12", 0]
             out_w, out_h = w, h
             upscaled_meta = None
@@ -5621,6 +5714,11 @@ def flux_generate(
                 final_img_ref = ["22", 0]
                 out_w, out_h = tw, th
                 upscaled_meta = {"scale": int(upscale or 2), "model": chosen_up, "hires": False, "width": tw, "height": th}
+            if _cp_d is not None:
+                final_img_ref, dfx_l = _cp_d.apply_post_fx(wf, final_img_ref, director_tweaks, dit_caps)
+                dit_pipe_labels.extend(dfx_l)
+            if dit_pipe_labels:
+                director_note = director_note + " · " + " ".join(dit_pipe_labels)
             wf["13"] = {"class_type": "SaveImage", "inputs": {"images": final_img_ref, "filename_prefix": f"lmrunner/{dit_arch}_{stamp}"}}
 
             imgs, secs = _run(wf, timeout=360, job_id=job_id, stage_prefix=f"5070 Ti {dit_label}", base_url=base_url)

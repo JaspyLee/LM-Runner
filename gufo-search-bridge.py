@@ -1875,64 +1875,90 @@ class Handler(BaseHTTPRequestHandler):
                                       else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"))))
                 )
                 comfy_tools.flux_job_init(job_id, variant=init_var, width=w, height=h, prompt=prompt, chat_id=chat_id)
-                saved, secs, meta = comfy_tools.flux_generate(
-                    prompt, out, width=w, height=h, steps=steps, seed=seed,
-                    images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
-                    upscale=upscale, upscale_anime=upscale_anime, hires=hires, upscaler=upscaler,
-                    model_family=model_family, upsample=upsample, job_id=job_id,
-                    fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
-                    chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
-                    checkpoint=checkpoint, adetailer=adetailer, vae=vae, controlnet=controlnet,
-                    negative_prompt=negative_prompt, embeddings=embeddings, locked_layout=locked_layout,
-                    pipeline_overrides=pipeline_overrides, wiring_family=wiring_family,
-                    research_brief=research_brief, looped_director=looped_director, vision_tag=vision_tag,
-                )
-                rel = _ws_rel(saved)
-                if meta.get("wiring_family"):
+
+                def _run_job():
                     try:
-                        import wiring_families as _wf_rec
-                        _wf_rec.record_image_family(rel, meta["wiring_family"])
-                    except Exception:
-                        pass
-                grid_rel = None
-                if meta.get("grid_path"):
-                    gp = Path(meta["grid_path"])
-                    if gp.is_file():
-                        grid_rel = _ws_rel(gp)
-                res_payload = {
-                    "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
-                    "grid_rel": grid_rel,
-                    "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
-                    "prompt": prompt, **meta,
-                }
-                if save_history:
-                    comfy_tools.flux_history_record({
-                        "rel": rel,
-                        "chat_id": chat_id,
-                        "chat_title": chat_title,
-                        "user_prompt": prompt,
-                        "director_prompt": meta.get("upsampled_prompt") or prompt,
-                        "director_note": meta.get("director_note"),
-                        "vision_caption": meta.get("vision_caption"),
-                        "vision_model": meta.get("vision_model"),
-                        "upsample_model": meta.get("upsample_model"),
-                        "variant": meta.get("variant"),
-                        "width": meta.get("width"),
-                        "height": meta.get("height"),
-                        "steps": meta.get("steps"),
-                        "alpha": meta.get("alpha"),
-                        "seed": meta.get("seed"),
-                        "refs": meta.get("refs", 0),
-                    })
-                comfy_tools.flux_job_finish(job_id, res_payload)
-                return self._send(200, res_payload)
+                        saved, secs, meta = comfy_tools.flux_generate(
+                            prompt, out, width=w, height=h, steps=steps, seed=seed,
+                            images=refs or None, best_of=best_of, expected_text=expected_text, strict=strict, lora=lora,
+                            upscale=upscale, upscale_anime=upscale_anime, hires=hires, upscaler=upscaler,
+                            model_family=model_family, upsample=upsample, job_id=job_id,
+                            fast=fast, alpha=alpha, user_set_size=user_set_size, user_set_steps=user_set_steps,
+                            chat_context=chat_context, ref_rels=ref_rels or None, use_cross_chat=use_cross_chat,
+                            checkpoint=checkpoint, adetailer=adetailer, vae=vae, controlnet=controlnet,
+                            negative_prompt=negative_prompt, embeddings=embeddings, locked_layout=locked_layout,
+                            pipeline_overrides=pipeline_overrides, wiring_family=wiring_family,
+                            research_brief=research_brief, looped_director=looped_director, vision_tag=vision_tag,
+                        )
+                        rel = _ws_rel(saved)
+                        if meta.get("wiring_family"):
+                            try:
+                                import wiring_families as _wf_rec
+                                _wf_rec.record_image_family(rel, meta["wiring_family"])
+                            except Exception:
+                                pass
+                        grid_rel = None
+                        if meta.get("grid_path"):
+                            gp = Path(meta["grid_path"])
+                            if gp.is_file():
+                                grid_rel = _ws_rel(gp)
+                        res_payload = {
+                            "ok": True, "job_id": job_id, "chat_id": chat_id, "rel": rel, "url": f"/ws-image?path={urllib.parse.quote(rel)}",
+                            "grid_rel": grid_rel,
+                            "grid_url": (f"/ws-image?path={urllib.parse.quote(grid_rel)}" if grid_rel else None),
+                            "prompt": prompt, **meta,
+                        }
+                        if save_history:
+                            comfy_tools.flux_history_record({
+                                "rel": rel,
+                                "chat_id": chat_id,
+                                "chat_title": chat_title,
+                                "user_prompt": prompt,
+                                "director_prompt": meta.get("upsampled_prompt") or prompt,
+                                "director_note": meta.get("director_note"),
+                                "vision_caption": meta.get("vision_caption"),
+                                "vision_model": meta.get("vision_model"),
+                                "upsample_model": meta.get("upsample_model"),
+                                "variant": meta.get("variant"),
+                                "width": meta.get("width"),
+                                "height": meta.get("height"),
+                                "steps": meta.get("steps"),
+                                "alpha": meta.get("alpha"),
+                                "seed": meta.get("seed"),
+                                "refs": meta.get("refs", 0),
+                            })
+                        comfy_tools.flux_job_finish(job_id, res_payload)
+                        return res_payload, None
+                    except Exception as e:
+                        err_str = f"{type(e).__name__}: {e}"
+                        try:
+                            comfy_tools.flux_job_update(job_id, stage="error", done=True, error=err_str)
+                        except Exception:
+                            pass
+                        return None, err_str
+
+                if bool(req.get("async_job")):
+                    import threading
+                    threading.Thread(target=_run_job, daemon=True, name=f"flux-{job_id}").start()
+                    return self._send(202, {"ok": True, "accepted": True, "job_id": job_id, "chat_id": chat_id})
+
+                res_payload, err_str = _run_job()
+                try:
+                    if err_str is not None:
+                        return self._send(500, {"ok": False, "error": err_str})
+                    return self._send(200, res_payload)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
             except Exception as e:
                 try:
                     if "job_id" in locals() and job_id:
                         comfy_tools.flux_job_update(job_id, stage="error", done=True, error=f"{type(e).__name__}: {e}")
                 except Exception:
                     pass
-                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+                try:
+                    return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
         if self.path == "/flux/wiring-families":
             try:
                 import wiring_families

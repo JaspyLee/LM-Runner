@@ -2497,6 +2497,8 @@ def flux_job_update(job_id, **kw):
             rec["sample_started_at"] = now
         if kw.get("step") == 0 and kw.get("stage") in ("upscaling", "loading", "starting"):
             rec["sample_started_at"] = None
+        if kw.get("done") and rec.get("finished_at") is None:
+            rec["finished_at"] = now
         rec["updated_at"] = now
 
 

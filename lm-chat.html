@@ -363,9 +363,9 @@ body.noside #side { margin-left: -260px; }
 #delMsgDlg .btns button.danger-soft:hover { background: color-mix(in srgb, var(--danger) 20%, var(--bg)); }
 /* Dynamic ComfyUI Studio Popover (#comfyMenu) */
 #comfyBtn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-#comfyMenu { position: absolute; bottom: 52px; left: 8px; right: 8px; max-width: 660px; z-index: 12; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 14px; box-shadow: var(--shadow), 0 10px 32px rgba(0,0,0,.38); padding: 12px 14px; font-size: 12.5px; max-height: 76vh; overflow-y: auto; }
+#comfyMenu { position: absolute; bottom: 52px; left: 8px; right: 8px; max-width: 660px; z-index: 12; background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 14px; box-shadow: var(--shadow), 0 10px 32px rgba(0,0,0,.38); padding: 0 14px 12px; font-size: 12.5px; max-height: 76vh; overflow-y: auto; }
 #comfyMenu[hidden] { display: none; }
-#comfyMenu .cm-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; flex-wrap: wrap; }
+#comfyMenu .cm-head { position: sticky; top: 0; z-index: 10; flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; flex-wrap: wrap; background: color-mix(in srgb, var(--panel) 96%, var(--bg)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 #comfyMenu .cm-tabs { display: inline-flex; gap: 3px; padding: 2px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); }
 #comfyMenu .cm-tab { padding: 3px 10px; border-radius: 7px; border: none; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 #comfyMenu .cm-tab.on { background: var(--accent); color: #051018; }
@@ -376,10 +376,11 @@ body.noside #side { margin-left: -260px; }
   inset: max(18px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
   width: auto; max-width: none; height: auto; max-height: none;
   z-index: 65; display: flex; flex-direction: column;
-  padding: 14px 18px;
+  padding: 0 18px 14px;
   box-shadow: 0 24px 70px rgba(0,0,0,.65);
   overflow: hidden;
 }
+#comfyMenu[data-cm-tab="browser"] .cm-head, #comfyMenu[data-cm-tab="advanced"] .cm-head { padding: 14px 0 8px; }
 #comfyMenu[data-cm-tab="browser"] .mb-items { flex: 1 1 auto; max-height: none; min-height: 0; }
 #comfyMenu[data-cm-tab="browser"] .mb-items.grid { grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; }
 #comfyMenu[data-cm-tab="browser"] .mb-thumb { height: 120px; }
@@ -6159,6 +6160,9 @@ function renderComfyMenu() {
   const prevMenuScroll = m.scrollTop;
   const prevCmTab = m.dataset.cmTab || '';
   m.dataset.cmTab = _cmTab;
+  if (!m.hidden && (_cmTab === 'browser' || _cmTab === 'advanced') && typeof docPaneOpen !== 'undefined' && docPaneOpen && typeof closeDocPane === 'function') {
+    closeDocPane();
+  }
   const c = comfyCfg();
   const rem = _comfyAssets.remote || { online: false, enabled: true, url: 'https://jaspers-pc.tail56c836.ts.net', checkpoints: [], loras: [] };
   const remFams = getRemoteFamilies(rem);

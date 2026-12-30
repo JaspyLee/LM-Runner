@@ -755,7 +755,14 @@ details.ver-drawer > summary .vd-models { margin-left: auto; font-size: 11px; co
 .msg.user .chips2 { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-bottom: 6px; max-width: 85%; }
 .msg.user .edit { font-size: 12px; color: var(--muted); padding: 2px 8px; margin-top: 3px; visibility: hidden; }
 .msg.user:hover .edit, .msg.user .edit:focus-visible { visibility: visible; } .msg.user .edit:hover { background: var(--side); color: var(--text); }
-#search { margin: 0 12px 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: 13.5px; }
+#search { margin: 0 12px 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: 13.5px; }
+#catBar { margin: 0 12px 8px; display: flex; align-items: center; gap: 6px; }
+#catSel { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+#catSortBtn { flex: none; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 13px; line-height: 1; cursor: pointer; }
+#catSortBtn:hover { color: var(--accent); border-color: var(--accent); }
+#catSortBtn.busy { color: var(--accent); animation: flPulse 1.1s ease-in-out infinite; }
+.conv-cat-empty { padding: 14px 12px; font-size: 12.5px; color: var(--muted); text-align: center; }
+.conv-cat-tag { color: var(--accent); opacity: .88; }
 #box { position: relative; }
 #presetMenu { position: absolute; bottom: 46px; left: 12px; z-index: 4; min-width: 260px; max-width: 420px; max-height: 300px; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; }
 #presetMenu .row { display: flex; align-items: center; border-radius: 8px; }
@@ -1373,6 +1380,12 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
   <header><div class="logo" aria-label="L³M — Local Large Language Model"><svg class="lm-mark" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="M18 26h10v39h18v9H18zM53 26h9l5.5 23L73 26h9v48h-8.5V43l-4.5 18h-3l-4.5-18v31H53z"/><text class="l3" x="40.5" y="46" text-anchor="middle" dominant-baseline="central" font-size="25" font-weight="800" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif">3</text></svg></div><h1>LM Chat</h1><button type="button" class="icon" id="sideClose" title="Close chat list" aria-label="Close chat list">✕</button></header>
   <button id="newChat">+ New chat</button>
   <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
+  <div id="catBar">
+    <select id="catSel" aria-label="Chat category" title="Filter chats by auto-sorted concept category">
+      <option value="__all__">All</option>
+    </select>
+    <button type="button" id="catSortBtn" title="Auto-categorize chats by concept using the active model" aria-label="Auto-categorize chats">✨</button>
+  </div>
   <div id="list"></div>
   <div id="engine">
     <div class="vram-head"><label>VRAM allocation</label><span id="vramHint"></span></div>
@@ -2145,6 +2158,9 @@ function mergeChatsLocal(remoteChats, remoteDeleted) {
   merged.sort((a, b) => (+b.updatedAt || 0) - (+a.updatedAt || 0));
   if (!changed && merged.length === chats.length) return;
   chats = merged; saveLocal();
+  if (chats.some(c => c && c.msgs && c.msgs.length && !(c.category || '').trim())) {
+    scheduleAutoCategorize(chats, 1200);
+  }
   if (!ctrl && cur) {
     const updatedCur = chats.find(c => c.id === cur.id);
     if (updatedCur && updatedCur !== cur) { cur = updatedCur; applyChatFeaturesToUI(cur); renderAll(); return; }
@@ -2216,11 +2232,139 @@ function openChat(id) {
   if (innerWidth < 760) document.body.classList.add('noside');
   renderAll(); syncGenBgUI(); if (typeof _fluxWatcherPoke === 'function') _fluxWatcherPoke();
 }
+let activeChatCategory = '__all__', _catBusy = false, _catTimer = null;
+function renderCategorySelect() {
+  const sel = $('catSel');
+  if (!sel) return;
+  const counts = new Map();
+  let uncatCount = 0;
+  for (const c of chats) {
+    if (!c) continue;
+    const cat = String(c.category || '').trim();
+    if (!cat) { uncatCount++; continue; }
+    counts.set(cat, (counts.get(cat) || 0) + 1);
+  }
+  const sortedCats = [...counts.entries()].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
+  const prevVal = activeChatCategory || '__all__';
+  sel.textContent = '';
+  const optAll = document.createElement('option');
+  optAll.value = '__all__';
+  optAll.textContent = chats.length ? `All (${chats.length})` : 'All';
+  sel.append(optAll);
+  for (const [cat, cnt] of sortedCats) {
+    const o = document.createElement('option');
+    o.value = cat;
+    o.textContent = `${cat} (${cnt})`;
+    sel.append(o);
+  }
+  if (uncatCount > 0 && sortedCats.length > 0) {
+    const oU = document.createElement('option');
+    oU.value = '__uncat__';
+    oU.textContent = `Uncategorized (${uncatCount})`;
+    sel.append(oU);
+  }
+  const hasPrev = [...sel.options].some(o => o.value === prevVal);
+  activeChatCategory = hasPrev ? prevVal : '__all__';
+  sel.value = activeChatCategory;
+}
+function buildChatCatSnippet(c) {
+  if (!c || !Array.isArray(c.msgs) || !c.msgs.length) return { snippet: '', has_images: false, has_code: false };
+  const users = c.msgs.filter(m => m && m.role === 'user').slice(0, 2).map(m => String(m.text || '').trim()).filter(Boolean);
+  const firstBot = c.msgs.find(m => m && m.role === 'assistant' && String(m.text || '').trim());
+  const parts = [...users];
+  if (firstBot) parts.push(String(firstBot.text || '').trim().slice(0, 140));
+  return {
+    snippet: parts.join(' | ').replace(/\s+/g, ' ').slice(0, 320),
+    has_images: c.msgs.some(m => (m.genImages && m.genImages.length) || m.directImagine || m.fluxOpts),
+    has_code: c.msgs.some(m => /```/.test(m.text || '')),
+  };
+}
+async function categorizeChats(targets = chats, { force = false } = {}) {
+  if (_catBusy) return;
+  const list = Array.isArray(targets) ? targets : chats;
+  const valid = list.filter(c => c && c.id && Array.isArray(c.msgs) && c.msgs.length > 0);
+  const todo = force ? valid : valid.filter(c => !String(c.category || '').trim());
+  if (!todo.length) return;
+  _catBusy = true;
+  if ($('catSortBtn')) $('catSortBtn').classList.add('busy');
+  try {
+    const existingCats = [...new Set(chats.map(c => String((c && c.category) || '').trim()).filter(Boolean))];
+    let updatedAny = false;
+    for (let i = 0; i < todo.length; i += 20) {
+      const batch = todo.slice(i, i + 20);
+      const payload = {
+        existing_categories: existingCats,
+        chats: batch.map(c => {
+          const info = buildChatCatSnippet(c);
+          return {
+            id: c.id,
+            title: String(c.title || '').slice(0, 90),
+            snippet: info.snippet,
+            has_images: info.has_images,
+            has_code: info.has_code,
+          };
+        }),
+      };
+      const r = await fetch(BRIDGE + '/chats/categorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(18000),
+      });
+      if (!r.ok) continue;
+      const d = await r.json();
+      if (!d || !d.ok || !d.categories || typeof d.categories !== 'object') continue;
+      for (const c of batch) {
+        const cat = String(d.categories[c.id] || '').trim();
+        if (cat && cat !== c.category) {
+          c.category = cat;
+          c.categoryAt = Date.now();
+          c.updatedAt = Math.max(+c.updatedAt || 0, Date.now());
+          if (!existingCats.includes(cat)) existingCats.push(cat);
+          updatedAny = true;
+        }
+      }
+    }
+    if (updatedAny) {
+      save();
+      renderList();
+    }
+  } catch { } finally {
+    _catBusy = false;
+    if ($('catSortBtn')) $('catSortBtn').classList.remove('busy');
+  }
+}
+function scheduleAutoCategorize(targets = null, delayMs = 900) {
+  clearTimeout(_catTimer);
+  _catTimer = setTimeout(() => {
+    if (ctrl) {
+      scheduleAutoCategorize(targets, 3000);
+      return;
+    }
+    categorizeChats(targets || chats, { force: false });
+  }, delayMs);
+}
+if ($('catSel')) $('catSel').onchange = () => {
+  activeChatCategory = $('catSel').value || '__all__';
+  renderList();
+};
+if ($('catSortBtn')) $('catSortBtn').onclick = () => {
+  categorizeChats(chats.filter(c => c && c.msgs && c.msgs.length), { force: true });
+};
 function renderList() {
+  renderCategorySelect();
   const list = $('list'); list.textContent = '';
   const q = $('search').value.trim().toLowerCase();
+  let shownCount = 0;
   for (const c of chats) {
-    if (q && !c.title.toLowerCase().includes(q) && !c.msgs.some(m => (m.text || '').toLowerCase().includes(q))) continue;
+    const cCat = String(c.category || '').trim();
+    if (activeChatCategory === '__uncat__') {
+      if (cCat) continue;
+    } else if (activeChatCategory !== '__all__') {
+      if (cCat !== activeChatCategory) continue;
+    }
+    if (q && !c.title.toLowerCase().includes(q) && !cCat.toLowerCase().includes(q) && !c.msgs.some(m => (m.text || '').toLowerCase().includes(q))) continue;
+    shownCount++;
     const d = document.createElement('div'); d.className = 'conv' + (cur && c.id === cur.id ? ' on' : '');
     if (ctrl && genChat && c.id === genChat.id) {
       const gb = document.createElement('span'); gb.className = 'gen-badge';
@@ -2229,7 +2373,20 @@ function renderList() {
       d.append(gb);
     }
     const s = document.createElement('span'); s.textContent = c.title; s.title = c.title; s.onclick = () => openChat(c.id);
-    if (c.modelName) { const sm = document.createElement('small'); sm.textContent = c.modelName; s.append(sm); s.title = c.title + ' (' + c.modelName + ')'; }
+    if (cCat || c.modelName) {
+      const sm = document.createElement('small');
+      if (cCat) {
+        const tag = document.createElement('span');
+        tag.className = 'conv-cat-tag';
+        tag.textContent = cCat;
+        sm.append(tag);
+        if (c.modelName) sm.append(' · ' + c.modelName);
+      } else {
+        sm.textContent = c.modelName;
+      }
+      s.append(sm);
+      s.title = c.title + (cCat ? ' [' + cCat + ']' : '') + (c.modelName ? ' (' + c.modelName + ')' : '');
+    }
     const b = document.createElement('button'); b.textContent = '✕'; b.title = 'Delete this chat';
     b.onclick = () => {
       if (!confirm('Delete "' + c.title + '"?')) return;
@@ -2238,6 +2395,12 @@ function renderList() {
       chats = chats.filter(x => x !== c); save(); if (cur === c) newChat(); else renderList();
     };
     d.append(s, b); list.append(d);
+  }
+  if (!shownCount && chats.length) {
+    const emp = document.createElement('div');
+    emp.className = 'conv-cat-empty';
+    emp.textContent = q ? 'No matching chats in this category' : 'No chats in this category';
+    list.append(emp);
   }
 }
 function renderAll(keepScroll = false) {
@@ -3706,7 +3869,10 @@ async function send() {
       } catch { }
     }
   }
-  if (!cur.msgs.length) cur.title = (text || (pendingDocs[0] && pendingDocs[0].name.split('/').pop()) || 'Image').replace(/\s+/g, ' ').slice(0, 48);
+  if (!cur.msgs.length) {
+    cur.title = (text || (pendingDocs[0] && pendingDocs[0].name.split('/').pop()) || 'Image').replace(/\s+/g, ' ').slice(0, 48);
+    if (activeChatCategory !== '__all__') activeChatCategory = '__all__';
+  }
   if (!chats.includes(cur)) chats.unshift(cur);
   cur.updatedAt = Date.now();
   const attachedMeta = pending.map(u => pendingImgMeta.get(u)).filter(Boolean);
@@ -5049,6 +5215,8 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
         { raw: rawUserPrompt, attachToMsg: m, targetChatOverride: targetChat, researchBrief: brief }
       );
     }
+  } else if (!wasAborted && !m.error && targetChat && !(targetChat.category || '').trim()) {
+    scheduleAutoCategorize([targetChat], 700);
   }
 }
 function hasContinuableContext() {
@@ -8444,6 +8612,7 @@ async function executeFluxImagine(opts, { raw = '', reuseUser = false, priorVers
       if (typeof _fluxWatcherPoke === 'function') _fluxWatcherPoke();
     }
     syncGenBgUI();
+    if (targetChat && !(targetChat.category || '').trim()) scheduleAutoCategorize([targetChat], 700);
   }
 }
 async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersions = null } = {}) {
@@ -8506,6 +8675,7 @@ async function executeStudioTurn(opts, { raw = '', reuseUser = false, priorVersi
     targetChat.updatedAt = Date.now(); save();
     if (cur === targetChat) renderAll(true); else renderList();
     syncGenBgUI();
+    if (targetChat && !(targetChat.category || '').trim()) scheduleAutoCategorize([targetChat], 700);
   }
 }
 async function runSlashCommand(raw) {
@@ -12513,6 +12683,7 @@ newChat({ force: true }); grow(); syncVram().then(fillEngines).then(check); setI
   if (chats.includes(cur) === false && cur.msgs.length) chats.unshift(cur);
   renderList();
   await syncChats(true);
+  scheduleAutoCategorize(chats, 700);
 })();
 // ---------- Doc Viewer / Editor Right Pane + Image Viewer & Grid Browser + Mobile / iPhone Duo Auto-Fullscreen ----------
 let docExpanded = false, docDirty = false, docRelPath = '', docSideWasOpen = false, docMobilePeeking = false;

@@ -745,6 +745,131 @@ def _tail_log_file(path: Path, max_lines: int = 32, max_bytes: int = 16384) -> l
         return []
 
 
+def _categorize_chats_payload(req):
+    import re, urllib.request
+    items = req.get("chats") if isinstance(req, dict) else None
+    if not isinstance(items, list) or not items:
+        return {"ok": True, "categories": {}, "used_llm": False, "model": ""}
+    items = items[:24]
+    existing_raw = req.get("existing_categories") if isinstance(req, dict) else None
+    existing_cats = []
+    if isinstance(existing_raw, list):
+        for ec in existing_raw:
+            s = re.sub(r"\s+", " ", str(ec or "").strip())
+            if s and s.lower() not in ("all", "uncategorized", "none") and s not in existing_cats:
+                existing_cats.append(s[:28])
+    existing_lower = {c.lower(): c for c in existing_cats}
+
+    def _clean_cat(raw):
+        s = str(raw or "").strip()
+        s = re.sub(r"[\"'`\[\]{}()]+", "", s)
+        s = re.sub(r"[^\w\s&/+.-]", " ", s)
+        s = re.sub(r"\s+", " ", s).strip(" .-/")
+        words = s.split()[:3]
+        s = " ".join(words)[:28].strip()
+        if not s or s.lower() in ("all", "none", "other", "misc", "uncategorized", "unknown", "n/a", "na"):
+            return "General"
+        if s.lower() in existing_lower:
+            return existing_lower[s.lower()]
+        fixed = []
+        for w in s.split():
+            if w in ("&", "/", "+", "-") or (len(w) <= 3 and w.isupper()):
+                fixed.append(w)
+            else:
+                fixed.append(w[:1].upper() + w[1:])
+        return " ".join(fixed) or "General"
+
+    def _heuristic_cat(it):
+        txt = f"{it.get('title') or ''} {it.get('snippet') or ''}".lower()
+        has_img = bool(it.get("has_images"))
+        has_code = bool(it.get("has_code"))
+        if has_img or any(k in txt for k in ("comfyui", "lora", "illustrious", "krea", "flux", "adetailer", "/imagine", "render", "masterpiece", "best quality")):
+            if any(k in txt for k in ("character", "anime", "portrait", "cosplay", "hero", "waifu", "snake", "marvel", "girl", "boy", "outfit")):
+                return _clean_cat("Character Art")
+            return _clean_cat("Image Studio")
+        if has_code or any(k in txt for k in ("python", "javascript", "html", "css", "rust", "cargo", "git ", "bug", "function ", "script", "api ", "endpoint", "refactor", "debug")):
+            return _clean_cat("Coding & Dev")
+        if any(k in txt for k in ("5070", "8060", "z13", "vram", "gpu", "rocm", "vulkan", "tailscale", "windows", "driver", "lm-runner", "gguf", "quant")):
+            return _clean_cat("System & Hardware")
+        if any(k in txt for k in ("story", "chapter", "novel", "poem", "roleplay", "dialogue", "fiction", "screenplay", "fanfic")):
+            return _clean_cat("Writing & Story")
+        if any(k in txt for k in ("metal gear", "rpg", "boss", "quest", "build", "marvel", "game", "movie", "music", "album")):
+            return _clean_cat("Gaming & Media")
+        if any(k in txt for k in ("explain", "research", "compare", "analyze", "science", "history", "math", "physics")):
+            return _clean_cat("Research & Ideas")
+        return _clean_cat("General")
+
+    compact_rows = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        cid = str(it.get("id") or "").strip()
+        if not cid:
+            continue
+        compact_rows.append({
+            "id": cid,
+            "title": str(it.get("title") or "")[:90],
+            "snippet": str(it.get("snippet") or "")[:280],
+            "has_images": bool(it.get("has_images")),
+            "has_code": bool(it.get("has_code")),
+        })
+    if not compact_rows:
+        return {"ok": True, "categories": {}, "used_llm": False, "model": ""}
+
+    result_map = {}
+    used_llm = False
+    model_id = ""
+    sys_msg = (
+        "You categorize chat conversations into concise 1-3 word Title-Case concept categories "
+        "(for example: \"Character Art\", \"Image Studio\", \"Coding & Dev\", \"System & Hardware\", "
+        "\"Writing & Story\", \"Gaming & Media\", \"Research & Ideas\", \"General\", or another crisp 1-3 word concept when clearly warranted). "
+        + (f"Prefer reusing a fitting category from existing_categories={json.dumps(existing_cats)} when it matches cleanly. " if existing_cats else "")
+        + "Return ONLY compact valid JSON mapping each chat id to its category string, with no markdown or explanation."
+    )
+    usr_msg = json.dumps({"chats": compact_rows}, ensure_ascii=False)
+    for base_url in ("http://127.0.0.1:8080/v1", "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base_url + "/models", timeout=2.0) as mr:
+                model_id = (json.load(mr).get("data") or [{}])[0].get("id") or "local"
+            body = json.dumps({
+                "model": model_id,
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
+                "temperature": 0.2,
+                "max_tokens": 450,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            r = urllib.request.Request(base_url + "/chat/completions", body, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(r, timeout=14.0) as cr:
+                msg = json.load(cr)["choices"][0]["message"]
+                txt = (msg.get("content") or "") or (msg.get("reasoning_content") or "")
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            i0 = txt.find("{")
+            if i0 >= 0:
+                parsed, _ = json.JSONDecoder().raw_decode(txt, i0)
+                if isinstance(parsed, dict):
+                    for row in compact_rows:
+                        cid = row["id"]
+                        if cid in parsed and str(parsed[cid] or "").strip():
+                            result_map[cid] = _clean_cat(parsed[cid])
+                    if result_map:
+                        used_llm = True
+                        break
+        except Exception:
+            continue
+
+    for row in compact_rows:
+        cid = row["id"]
+        if cid not in result_map:
+            result_map[cid] = _heuristic_cat(row)
+
+    _live_emit(
+        "chat",
+        f"Categorized {len(result_map)} chat(s)",
+        f"via={model_id if used_llm else 'heuristic'} · cats={sorted(set(result_map.values()))}",
+    )
+    return {"ok": True, "categories": result_map, "used_llm": used_llm, "model": model_id}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "gufo-search-bridge"
 
@@ -2148,6 +2273,13 @@ class Handler(BaseHTTPRequestHandler):
                     max_upload=int(req.get("max_upload") or 40),
                 )
                 return self._send(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/chats/categorize":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) if 0 < n < 500_000 else b"{}")
+                return self._send(200, _categorize_chats_payload(req))
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if self.path == "/flux/classify-models":

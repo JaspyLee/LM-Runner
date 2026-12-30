@@ -2206,22 +2206,20 @@ function syncGenBgUI() {
 if ($('genBgPill')) $('genBgPill').onclick = () => { if (genChat) openChat(genChat.id); };
 
 function newChat(opts = {}) {
-  const force = !!(opts && opts.force);
-  const doStart = (keepWiring = false) => {
-    if (cur) syncActiveChatFeaturesFromCfg(cur);
-    const prevComfy = (keepWiring && cur && cur.features && cur.features.comfy) ? cloneComfyObj(cur.features.comfy) : null;
-    cur = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: 'New chat', msgs: [], updatedAt: Date.now(), features: defaultChatFeatures() };
-    if (keepWiring && prevComfy) cur.features.comfy = prevComfy;
-    else resetComfyForNewChat(cur);
-    applyChatFeaturesToUI(cur);
-    if (innerWidth < 760) document.body.classList.add('noside');
-    renderAll(); syncGenBgUI(); if (typeof _fluxWatcherPoke === 'function') _fluxWatcherPoke(); if (innerWidth >= 760) $('input').focus();
-  };
-  if (force || typeof guardWiringTransition !== 'function') {
-    doStart(false);
-    return;
+  const keepWiring = !!(opts && opts.keepWiring);
+  if (cur) {
+    syncActiveChatFeaturesFromCfg(cur);
+    if (!keepWiring && cur.features && cur.features.comfy && typeof autoFileComfyWiring === 'function') {
+      autoFileComfyWiring(cur.features.comfy, cur);
+    }
   }
-  guardWiringTransition('Starting a new chat', () => doStart(false), () => doStart(true));
+  const prevComfy = (keepWiring && cur && cur.features && cur.features.comfy) ? cloneComfyObj(cur.features.comfy) : null;
+  cur = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: 'New chat', msgs: [], updatedAt: Date.now(), features: defaultChatFeatures() };
+  if (keepWiring && prevComfy) cur.features.comfy = prevComfy;
+  else resetComfyForNewChat(cur);
+  applyChatFeaturesToUI(cur);
+  if (innerWidth < 760) document.body.classList.add('noside');
+  renderAll(); syncGenBgUI(); if (typeof _fluxWatcherPoke === 'function') _fluxWatcherPoke(); if (innerWidth >= 760) $('input').focus();
 }
 function openChat(id) {
   const found = chats.find(c => c.id === id);
@@ -5780,6 +5778,9 @@ function snapshotWiringConfig(c) {
   const keys = ['family','checkpoint','vae','adetailer','steps','alpha','speed','aspect','postPass','upscaler','bestOf','negativePrompt','lora','loraStrength','loraAuto','sampler','scheduler','cfgScale','clipSkip','guidanceMode','pagScale','sagScale','rescaleCfg','freeu','hypertile','latentOp','seamlessTile','editMode','controlnet','cnStrength','cnPure','diffDiff','denoise','sharpen','blendPrompt','blendRatio','schedEarly','schedLate','schedSwitch'];
   const out = {};
   for (const k of keys) out[k] = c[k];
+  if (Array.isArray(c.selectedLoras) && c.selectedLoras.length) out.selectedLoras = JSON.parse(JSON.stringify(c.selectedLoras));
+  if (Array.isArray(c.selectedAdetailers) && c.selectedAdetailers.length) out.selectedAdetailers = c.selectedAdetailers.slice();
+  if (Array.isArray(c.selectedEmbeddings) && c.selectedEmbeddings.length) out.selectedEmbeddings = JSON.parse(JSON.stringify(c.selectedEmbeddings));
   return out;
 }
 function summarizeActiveWiring(c) {
@@ -5803,26 +5804,47 @@ function markWiringDirty() {
   const c = comfyCfg();
   if (isComplexComfyWiring(c)) c.wiringDirty = true;
 }
+function autoFileComfyWiring(comfySnap, sourceChat = null) {
+  if (!comfySnap || !isComplexComfyWiring(comfySnap)) return;
+  if (!comfySnap.wiringDirty && comfySnap.wiringFamilyId) return;
+  const config = snapshotWiringConfig(comfySnap);
+  comfySnap.wiringDirty = false;
+  let promptHint = '';
+  if (sourceChat && Array.isArray(sourceChat.msgs) && sourceChat.msgs.length) {
+    const lastU = [...sourceChat.msgs].reverse().find(x => x && x.role === 'user' && x.text);
+    const lastImg = [...sourceChat.msgs].reverse().find(x => x && Array.isArray(x.genImages) && x.genImages.length);
+    promptHint = (lastImg && lastImg.genImages[0] && lastImg.genImages[0].prompt) || (lastU && lastU.text) || '';
+  }
+  fetch(BRIDGE + '/flux/wiring-families', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'auto_file',
+      config,
+      chat_title: (sourceChat && sourceChat.title) || '',
+      chat_category: (sourceChat && sourceChat.category) || '',
+      prompt_hint: String(promptHint || '').slice(0, 240),
+      parent_id: comfySnap.wiringFamilyId || '',
+    }),
+  }).then(r => r.ok ? r.json() : null).then(d => {
+    if (!d || !d.ok || !d.item) return;
+    if (sourceChat && sourceChat.features && sourceChat.features.comfy) {
+      const sc = sourceChat.features.comfy;
+      sc.wiringFamilyId = d.item.id;
+      sc.wiringFamilyName = d.item.family;
+      sc.wiringSubfamilyName = d.item.subfamily;
+      sc.wiringTags = Array.isArray(d.item.tags) ? d.item.tags.slice() : [];
+      sc.wiringDirty = false;
+      saveLocal();
+    }
+    if ($('comfyMenu') && !$('comfyMenu').hidden && _cmTab === 'advanced' && typeof loadWiringFamilies === 'function') {
+      loadWiringFamilies(true).then(() => { if ($('comfyMenu') && !$('comfyMenu').hidden) renderComfyMenu(); });
+    }
+  }).catch(() => {});
+}
 function guardWiringTransition(reason, onDiscard, onKeep) {
-  const c = comfyCfg();
-  const needsGuard = isComplexComfyWiring(c) && (c.wiringDirty || !c.wiringFamilyId);
-  if (!needsGuard) { onDiscard(); return; }
-  const dlg = $('wiringGuardDlg');
-  if (!dlg) { onDiscard(); return; }
-  $('wgTitle').textContent = `${reason} — Unsaved ComfyUI Wiring`;
-  $('wgPrev').textContent = summarizeActiveWiring(c);
-  $('wgKeep').hidden = (typeof onKeep !== 'function');
-  $('wgCancel').onclick = () => dlg.close();
-  $('wgDiscard').onclick = () => { dlg.close(); onDiscard(); };
-  $('wgKeep').onclick = () => { dlg.close(); if (onKeep) onKeep(); };
-  $('wgSave').onclick = async () => {
-    dlg.close();
-    _cmTab = 'advanced';
-    const m = $('comfyMenu');
-    if (m) { m.hidden = false; renderComfyMenu(); await loadWiringFamilies(true); if (!m.hidden) renderComfyMenu(); }
-    const famInp = $('wfFamInput'); if (famInp) famInp.focus();
-  };
-  dlg.showModal();
+  autoFileComfyWiring(comfyCfg(), cur);
+  onDiscard();
 }
 const COMFY_ASPECT_DIMS = {
   '1:1': [1024, 1024], 'duo': [1248, 880], 'duo-cover': [848, 1264],

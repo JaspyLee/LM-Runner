@@ -2215,6 +2215,18 @@ class Handler(BaseHTTPRequestHandler):
                     res = wiring_families.toggle_lock(str(req.get("id") or ""), bool(req.get("locked", False)))
                 elif action == "delete":
                     res = wiring_families.delete_family(str(req.get("id") or ""), force=bool(req.get("force", False)))
+                elif action == "auto_file":
+                    res = wiring_families.auto_file_wiring(
+                        config=req.get("config") if isinstance(req.get("config"), dict) else {},
+                        chat_title=str(req.get("chat_title") or ""),
+                        chat_category=str(req.get("chat_category") or ""),
+                        prompt_hint=str(req.get("prompt_hint") or ""),
+                        parent_id=str(req.get("parent_id") or ""),
+                    )
+                    if res.get("ok") and res.get("item"):
+                        it = res["item"]
+                        tag = "deduped" if res.get("deduped") else ("auto-filed" + (f" via {res.get('model')}" if res.get("used_llm") else ""))
+                        _live_emit("comfy", f"Wiring {tag} · {it.get('family')} / {it.get('subfamily')}", it.get("summary") or it.get("description") or "")
                 else:
                     res = wiring_families.save_family(req, force_overwrite=bool(req.get("force_overwrite", False)))
                 return self._send(int(res.get("status") or (200 if res.get("ok") else 400)), res)

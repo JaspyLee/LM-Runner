@@ -39,6 +39,7 @@ _PROVENANCE_KEYS = (
     "raw_workflow_file",
     "node_audit",
     "hints",
+    "config_fingerprint",
 )
 
 _LOCK = threading.Lock()
@@ -657,10 +658,205 @@ def config_to_pipeline_overrides(cfg: dict[str, Any] | None) -> dict[str, Any]:
     if str(c.get("blendPrompt") or "").strip():
         ov["blend_prompt"] = str(c["blendPrompt"]).strip()
         ov["blend_ratio"] = float(c.get("blendRatio") or 0.35)
-    if str(c.get("schedEarly") or "").strip() and str(c.get("schedLate") or "").strip():
+    if float(c.get("schedSwitch") or 0) and (str(c.get("schedEarly") or "").strip() and str(c.get("schedLate") or "").strip()):
         ov["prompt_schedule"] = {
             "early_prompt": str(c["schedEarly"]).strip(),
             "late_prompt": str(c["schedLate"]).strip(),
             "switch_at": float(c.get("schedSwitch") or 0.45),
         }
     return ov
+
+
+def _config_fingerprint(cfg: dict[str, Any] | None) -> str:
+    """Return a canonical 16-char SHA-256 fingerprint of meaningful ComfyUI wiring fields."""
+    import hashlib
+    c = cfg if isinstance(cfg, dict) else {}
+    ignore = {
+        "seed", "lastSeed", "wiringDirty", "wiringFamilyId", "wiringFamilyName",
+        "wiringSubfamilyName", "wiringTags", "wiringLocked", "lastDirectorLoras",
+        "imagineMode",
+    }
+    defaults = {
+        "family": "auto", "vae": "auto", "adetailer": "auto", "steps": 0,
+        "alpha": 0, "speed": "auto", "aspect": "auto", "postPass": "none",
+        "upscaler": "", "bestOf": 1, "negativePrompt": "", "lora": "",
+        "loraStrength": 1.0, "loraAuto": True, "sampler": "auto",
+        "scheduler": "auto", "cfgScale": 0, "clipSkip": 0,
+        "guidanceMode": "auto", "pagScale": 0, "sagScale": 0, "rescaleCfg": 0,
+        "freeu": False, "hypertile": False, "latentOp": "none",
+        "seamlessTile": "none", "editMode": "auto", "controlnet": "",
+        "cnStrength": 0.65, "cnPure": False, "diffDiff": False,
+        "denoise": 0, "sharpen": 0, "blendPrompt": "", "blendRatio": 0.35,
+        "schedEarly": "", "schedLate": "", "schedSwitch": 0.45,
+        "selectedLoras": [], "selectedAdetailers": [], "selectedEmbeddings": [],
+    }
+    norm: dict[str, Any] = {}
+    for k, v in c.items():
+        if k in ignore:
+            continue
+        if v is None or v == "" or v == [] or v == {}:
+            continue
+        if k in defaults and v == defaults[k]:
+            continue
+        norm[k] = v
+    raw = json.dumps(norm, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def auto_file_wiring(
+    config: dict[str, Any] | None,
+    chat_title: str = "",
+    chat_category: str = "",
+    prompt_hint: str = "",
+    parent_id: str = "",
+) -> dict[str, Any]:
+    """Automatically name, categorize, tag, deduplicate, and save an unnamed/dirty ComfyUI wiring
+    into `wiring_families` for the ComfyUI Director's future reuse."""
+    import urllib.request
+    c = config if isinstance(config, dict) else {}
+    fp = _config_fingerprint(c)
+    with _LOCK:
+        all_items = _load_all_unlocked()
+
+    for ex in all_items:
+        ex_fp = str(ex.get("config_fingerprint") or "") or _config_fingerprint(ex.get("config") or {})
+        if ex_fp == fp:
+            return {"ok": True, "status": 200, "deduped": True, "used_llm": False, "model": "", "item": ex}
+
+    existing_families = sorted({str(x.get("family") or "").strip() for x in all_items if x.get("family")})
+    existing_ids = {str(x.get("id") or "") for x in all_items}
+    summary = _summarize_config(c)
+
+    # Extract concise non-default fields for LLM naming
+    compact_cfg = {k: v for k, v in c.items() if v not in (None, "", [], {}, False, 0, "auto", "none")}
+    used_llm = False
+    model_id = ""
+    family = ""
+    subfamily = ""
+    tags: list[str] = []
+    description = ""
+
+    sys_msg = (
+        "You name and categorize a ComfyUI image-generation wiring setup for future reuse by an AI Director. "
+        + (f"Prefer reusing a fitting family category from existing_families={json.dumps(existing_families)} when appropriate. " if existing_families else "")
+        + "Return ONLY compact valid JSON (no markdown, no explanation) with keys: "
+        "\"family\" (1-3 word Title-Case category), \"subfamily\" (2-4 word Title-Case preset name), "
+        "\"tags\" (3-6 lowercase hyphenated tags), \"description\" (1 concise sentence explaining what this wiring does and when to pick it)."
+    )
+    usr_msg = json.dumps({
+        "summary": summary,
+        "config": compact_cfg,
+        "chat_title": str(chat_title or "")[:80],
+        "chat_category": str(chat_category or "")[:40],
+        "prompt_hint": str(prompt_hint or "")[:240],
+    }, ensure_ascii=False)
+
+    for base_url in ("http://127.0.0.1:8080/v1", "http://127.0.0.1:8000/api/v1"):
+        try:
+            with urllib.request.urlopen(base_url + "/models", timeout=2.0) as mr:
+                model_id = (json.load(mr).get("data") or [{}])[0].get("id") or "local"
+            body = json.dumps({
+                "model": model_id,
+                "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
+                "temperature": 0.25,
+                "max_tokens": 260,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }).encode("utf-8")
+            r = urllib.request.Request(base_url + "/chat/completions", body, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(r, timeout=10.0) as cr:
+                msg = json.load(cr)["choices"][0]["message"]
+                txt = (msg.get("content") or "") or (msg.get("reasoning_content") or "")
+            txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
+            i0 = txt.find("{")
+            if i0 >= 0:
+                parsed, _ = json.JSONDecoder().raw_decode(txt, i0)
+                if isinstance(parsed, dict) and str(parsed.get("family") or "").strip():
+                    family = str(parsed.get("family") or "").strip()[:48]
+                    subfamily = str(parsed.get("subfamily") or "").strip()[:48]
+                    tags = _norm_tags(parsed.get("tags"))
+                    description = str(parsed.get("description") or "").strip()[:360]
+                    used_llm = True
+                    break
+        except Exception:
+            continue
+
+    # Deterministic fallback if LLM is offline/busy/malformed
+    if not family:
+        ckpt_l = str(c.get("checkpoint") or "").lower()
+        fam_l = str(c.get("family") or "").lower()
+        hint_l = f"{ckpt_l} {prompt_hint or ''} {chat_title or ''}".lower()
+        if c.get("seamlessTile") and c.get("seamlessTile") != "none":
+            family = "Seamless Pattern"
+        elif (c.get("editMode") and c.get("editMode") not in ("auto", "img2img")) or c.get("diffDiff"):
+            family = "Canvas Manipulation"
+        elif fam_l == "remote_anima":
+            family = "Anima Studio"
+        elif fam_l in ("remote_krea2", "krea2"):
+            family = "Krea 2 Studio"
+        elif fam_l in ("flux2", "flux3", "zimage"):
+            family = "FLUX Studio"
+        elif any(k in hint_l for k in ("real", "photo", "cyberrealistic", "jibmix", "editorial")):
+            family = "Editorial Realism"
+        elif any(k in hint_l for k in ("anime", "illustrious", "hassaku", "wai", "toon")):
+            family = "Illustrious Anime"
+        elif chat_category and str(chat_category).strip().lower() not in ("general", "all"):
+            family = str(chat_category).strip()[:48]
+        else:
+            family = "Custom Studio"
+
+    if not subfamily:
+        ckpt_stem = Path(str(c.get("checkpoint") or "")).stem.replace("_", " ").strip()[:24] if c.get("checkpoint") else ""
+        tweak_lbl = ""
+        if c.get("guidanceMode") and c.get("guidanceMode") not in ("auto", "standard"):
+            tweak_lbl = str(c["guidanceMode"]).upper()
+        elif c.get("sampler") and c.get("sampler") != "auto":
+            tweak_lbl = str(c["sampler"])
+        elif c.get("selectedLoras"):
+            tweak_lbl = f"{len(c['selectedLoras'])} LoRA"
+        elif c.get("freeu"):
+            tweak_lbl = "FreeU"
+        elif c.get("controlnet") and c.get("controlnet") not in ("", "auto", "none"):
+            tweak_lbl = "ControlNet"
+        title_stem = " ".join(re.findall(r"[A-Za-z0-9]+", str(chat_title or ""))[:3])[:22]
+        subfamily = " ".join(x for x in (ckpt_stem or title_stem or "Custom", tweak_lbl) if x).strip()[:48] or "Auto Setup"
+
+    if not tags:
+        tags = _norm_tags([
+            c.get("family") or "",
+            c.get("guidanceMode") if c.get("guidanceMode") not in ("auto", "standard") else "",
+            c.get("sampler") if c.get("sampler") != "auto" else "",
+            "lora" if (c.get("selectedLoras") or c.get("lora")) else "",
+            "auto-filed",
+        ])
+    elif "auto-filed" not in tags:
+        tags = (tags + ["auto-filed"])[:16]
+
+    if not description:
+        description = f"Auto-filed wiring ({summary or 'custom setup'})" + (f" from '{str(chat_title).strip()[:48]}'" if chat_title and chat_title != "New chat" else "") + "."
+
+    # Ensure unique ID without ever overwriting an existing/locked family
+    base_sub = subfamily
+    n = 2
+    while _make_id(family, subfamily) in existing_ids:
+        subfamily = f"{base_sub[:42]} v{n}"
+        n += 1
+    fam_id = _make_id(family, subfamily)
+
+    res = save_family({
+        "id": fam_id,
+        "family": family,
+        "subfamily": subfamily,
+        "tags": tags,
+        "description": description,
+        "director_selectable": True,
+        "locked": False,
+        "parent_id": parent_id,
+        "source": "auto_filed",
+        "config_fingerprint": fp,
+        "config": c,
+    }, force_overwrite=False)
+    if res.get("ok"):
+        res["deduped"] = False
+        res["used_llm"] = used_llm
+        res["model"] = model_id
+    return res

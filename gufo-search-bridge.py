@@ -23,6 +23,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -694,6 +695,54 @@ try:
     ALLOWED_ARGS.update(creative_tools.ALLOWED)
 except Exception as e:      # the bridge still serves search and code tools without them
     sys.stderr.write(f"creative tools unavailable: {type(e).__name__}: {e}\n")
+
+
+import collections
+
+_LIVE_LOG_LOCK = threading.Lock()
+_LIVE_LOG_BUF = collections.deque(maxlen=250)
+_LIVE_LOG_SEQ = 0
+_CODE_TOOL_NAMES = {
+    "run_command", "edit_file", "write_file", "read_file", "read_lines", "list_files",
+    "list_functions", "replace_function", "add_function", "check_code", "test_page",
+    "git_status", "git_diff", "revert_file", "repo_map", "remember_fact", "spawn_subagent",
+}
+
+
+def _live_emit(kind: str, title: str, detail: str = "", level: str = "info", ms: float | None = None, meta: dict | None = None):
+    global _LIVE_LOG_SEQ
+    try:
+        with _LIVE_LOG_LOCK:
+            _LIVE_LOG_SEQ += 1
+            rec = {
+                "seq": _LIVE_LOG_SEQ,
+                "ts": time.time(),
+                "kind": str(kind or "info"),
+                "level": str(level or "info"),
+                "title": str(title or "")[:180],
+                "detail": str(detail or "")[:1600],
+                "ms": round(float(ms), 1) if ms is not None else None,
+            }
+            if isinstance(meta, dict) and meta:
+                rec["meta"] = meta
+            _LIVE_LOG_BUF.append(rec)
+    except Exception:
+        pass
+
+
+def _tail_log_file(path: Path, max_lines: int = 32, max_bytes: int = 16384) -> list[str]:
+    try:
+        if not path.is_file():
+            return []
+        sz = path.stat().st_size
+        with path.open("rb") as f:
+            if sz > max_bytes:
+                f.seek(sz - max_bytes)
+            chunk = f.read(max_bytes).decode("utf-8", errors="replace")
+        lines = [ln.rstrip("\r") for ln in chunk.splitlines() if ln.strip()]
+        return lines[-max_lines:]
+    except Exception:
+        return []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1368,6 +1417,56 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, comfy_tools.flux_active_jobs())
             except Exception as e:
                 return self._send(500, {"ok": False, "active": [], "recent": [], "error": str(e)})
+        if parsed_req.path == "/live/verbose":
+            try:
+                import comfy_tools
+                qs = parse_qs(parsed_req.query)
+                try:
+                    since = int((qs.get("since") or ["0"])[0] or 0)
+                except (TypeError, ValueError):
+                    since = 0
+                want_tails = str((qs.get("tails") or ["0"])[0]).lower() in ("1", "true", "yes")
+                with _LIVE_LOG_LOCK:
+                    cur_seq = _LIVE_LOG_SEQ
+                    if since > 0:
+                        evts = [x for x in _LIVE_LOG_BUF if x["seq"] > since]
+                    else:
+                        evts = list(_LIVE_LOG_BUF)[-120:]
+                with _CODER_LOCK:
+                    cjobs = [
+                        {
+                            "id": j.get("id"), "status": j.get("status"), "task": str(j.get("task") or "")[:120],
+                            "dir": j.get("dir"), "mode": j.get("mode"), "stats": j.get("stats") or {},
+                            "events": (j.get("events") or [])[-4:], "error": j.get("error"),
+                        }
+                        for j in sorted(_CODER_JOBS.values(), key=lambda x: x.get("started_at", 0), reverse=True)[:5]
+                    ]
+                rem_st = None
+                try:
+                    rem_st = comfy_tools.remote_comfy_status(force=False)
+                except Exception:
+                    pass
+                tails = None
+                if want_tails:
+                    tails = {
+                        "comfyui": _tail_log_file(lm_paths.LOGS_DIR / "comfyui.log", 32),
+                        "gufo": _tail_log_file(Path(r"D:\LocalAI\logs\server.err.log"), 32),
+                    }
+                return self._send(200, {
+                    "ok": True,
+                    "seq": cur_seq,
+                    "events": evts,
+                    "vram": vram_status(),
+                    "comfy": {
+                        "local_up": bool(getattr(comfy_tools, "_comfy_up", lambda **kw: False)(timeout=0.35)),
+                        "remote": rem_st,
+                        "jobs": comfy_tools.flux_active_jobs(recent_secs=120),
+                    },
+                    "coder": {"jobs": cjobs},
+                    "tails": tails,
+                })
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/history":
             try:
                 import comfy_tools
@@ -1707,6 +1806,7 @@ class Handler(BaseHTTPRequestHandler):
                     project_context.CheckpointStore(proj).create(f"doc-edit: {rel}", {rel: prev}, [rel])
                 except Exception:
                     pass
+                _live_emit("code", f"Saved {rel}", f"{len(content.splitlines())} lines · {len(content.encode('utf-8'))} bytes")
                 return self._send(200, {"ok": True, "dir": str(proj), "path": str(target), "rel": rel, "bytes": len(content.encode("utf-8")), "lines": len(content.splitlines())})
             except Exception as e:
                 return self._send(400, {"error": str(e)})
@@ -1751,8 +1851,11 @@ class Handler(BaseHTTPRequestHandler):
                 cmd = str(req.get("command") or "").strip() or project_context.detect_test_command(proj)
                 if not cmd:
                     return self._send(200, {"ok": False, "command": "", "exit_code": 1, "output": "No test runner auto-detected. Pass a command (e.g. '/test pytest -q')."})
+                import time as _t
+                t0_test = _t.time()
                 sb = lm_coder.ProjectSandbox(proj, policy="safe", trusted_verify_cmd=cmd)
                 rc, out = sb.tool_run_command(cmd, ".", timeout=90, trusted=False)
+                _live_emit("code", f"/test: {cmd} (rc={rc})", out[:1400], level=("info" if rc == 0 else "error"), ms=(_t.time() - t0_test) * 1000)
                 return self._send(200, {"ok": rc == 0, "command": cmd, "exit_code": rc, "output": out[:8000]})
             except Exception as e:
                 return self._send(500, {"error": str(e)})
@@ -1875,6 +1978,7 @@ class Handler(BaseHTTPRequestHandler):
                                       else ("FLUX.2 Klein" if model_family == "flux2" else "FLUX 3 Image Klein"))))
                 )
                 comfy_tools.flux_job_init(job_id, variant=init_var, width=w, height=h, prompt=prompt, chat_id=chat_id)
+                _live_emit("comfy", f"Render started · {init_var} {w}×{h}", f"job={job_id} family={model_family or 'auto'} ckpt={checkpoint or 'auto'} lora={lora or 'none'}\nprompt={prompt[:220]}")
 
                 def _run_job():
                     try:
@@ -1928,9 +2032,16 @@ class Handler(BaseHTTPRequestHandler):
                                 "refs": meta.get("refs", 0),
                             })
                         comfy_tools.flux_job_finish(job_id, res_payload)
+                        _live_emit(
+                            "comfy",
+                            f"Render finished · {meta.get('variant') or init_var}",
+                            f"rel={rel}\nckpt={meta.get('checkpoint') or '-'} · sampler={meta.get('sampler') or '-'}/{meta.get('scheduler') or '-'} · steps={meta.get('steps')} · seed={meta.get('seed')}\nloras={meta.get('loras') or []}",
+                            ms=float(secs or 0) * 1000,
+                        )
                         return res_payload, None
                     except Exception as e:
                         err_str = f"{type(e).__name__}: {e}"
+                        _live_emit("comfy", f"Render failed · {job_id}", err_str, level="error")
                         try:
                             comfy_tools.flux_job_update(job_id, stage="error", done=True, error=err_str)
                         except Exception:
@@ -2880,6 +2991,8 @@ class Handler(BaseHTTPRequestHandler):
             verdict = safety_policy.classify_command(str(args.get("command") or ""))
             if verdict["tier"] != "safe":
                 return self._send(200, {"result": f"Refused: command not eligible for Safe Auto-Code ({verdict['reason']})."})
+        import time as _t
+        t0_tool = _t.time()
         try:
             if agent_code.garbled(args):      # the server's tool-call parser cut the call up: do not apply it
                 result = ("Rejected: the arguments contain tool-call markup (</parameter>, <tool_call>), so the call was garbled. "
@@ -2902,6 +3015,20 @@ class Handler(BaseHTTPRequestHandler):
                     out_payload["path"] = ep.relative_to(WORKSPACE.resolve()).as_posix()
             except Exception:
                 pass
+        arg_summary = ", ".join(f"{k}={str(v)[:48]}" for k, v in list(args.items())[:3])
+        res_str = str(result)
+        is_err = res_str.startswith(("Tool call failed:", "Refused:", "Rejected:", "Search failed"))
+        det_parts = []
+        if out_payload.get("diff"):
+            det_parts.append(out_payload["diff"][:900])
+        det_parts.append(res_str[:900])
+        _live_emit(
+            "code" if name in _CODE_TOOL_NAMES else "tool",
+            f"{name}({arg_summary})",
+            "\n---\n".join(det_parts),
+            level=("error" if is_err else "info"),
+            ms=(_t.time() - t0_tool) * 1000,
+        )
         self._send(200, out_payload)
 
 

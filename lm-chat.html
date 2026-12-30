@@ -106,7 +106,6 @@
 #mascot canvas { width: 220px; height: 300px; pointer-events: auto; cursor: pointer; filter: drop-shadow(0 0 14px rgba(25, 230, 255, .18)); transition: filter .35s ease; }
 :root[data-theme="amber"] #mascot canvas { filter: drop-shadow(0 0 16px rgba(232, 145, 58, .22)) sepia(.08) saturate(1.04); }
 :root[data-theme="amber"] #mascot.behind canvas { filter: drop-shadow(0 0 12px rgba(232, 145, 58, .14)) sepia(.12) saturate(.92); }
-body.live-open #mascot { right: 310px; }
 #mascot { transition: right .35s ease, bottom .35s ease, transform .25s ease, opacity .35s ease; transform-origin: bottom right; }
 #mascot.dragging, #mascotVeil.dragging { transition: none !important; }
 /* Narrow window: she slides over and tucks in behind the message box, peeking over it (the page sits in front of her) */
@@ -151,7 +150,6 @@ body.mascot-behind:not(.mascot-off) #gridVeil { opacity: 1; }
     radial-gradient(320px 175px at 78% 100%, rgba(232, 145, 58, .17), transparent 72%),
     radial-gradient(260px 145px at 54% 100%, rgba(207, 103, 40, .12), transparent 74%),
     linear-gradient(to top, rgba(13, 9, 6, .98) 0%, rgba(13, 9, 6, .84) 38%, rgba(18, 12, 8, .54) 68%, rgba(22, 14, 9, .20) 88%, transparent 100%); }
-body.live-open #mascotVeil { right: 300px; }
 body.mascot-behind #mascotVeil, body.mascot-tucked #mascotVeil { z-index: 1; }
 body.mascot-fade:not(.mascot-off) #mascotVeil { opacity: 1; }
 #main { position: relative; z-index: 2; }
@@ -163,7 +161,6 @@ body.mhover #scroll { cursor: pointer; }
   background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 0; }
 :root[data-theme="cyber"] #mdlg { background: #0c0f18; border-color: rgba(25, 230, 255, .26); box-shadow: 0 0 28px rgba(25, 230, 255, .10), 0 18px 44px rgba(0, 0, 0, .65); }
 :root[data-theme="amber"] #mdlg { background: #150e09; border-color: rgba(232, 145, 58, .28); box-shadow: 0 0 28px rgba(232, 145, 58, .10), 0 18px 44px rgba(0, 0, 0, .65); }
-body.live-open #mdlg { right: 540px; }
 #mdlg .mdlg-grab { display: none; width: 38px; height: 4px; border-radius: 99px; background: color-mix(in srgb, var(--muted) 42%, transparent); margin: 8px auto 0; flex: none; }
 #mdlg header { flex: none; display: flex; align-items: center; gap: 8px; padding: 11px 14px 9px; border-bottom: 1px solid var(--line); }
 #mdlg header .mhead-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -866,31 +863,61 @@ dialog#xdlg { width: min(740px, 95vw); max-height: 88vh; overflow-y: auto; }
 .snippet button { position: absolute; top: 6px; right: 6px; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line); background: var(--panel); }
 .pbar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 6px; }
 .pbar i { display: block; height: 100%; background: var(--accent); }
-/* Live output panel: what each local server is doing, polled once a second while the panel is open */
+/* Live telemetry & code logging integrated inside #docPane (data-view="live") */
 #liveBtn.on, #mascotBtn.on { color: var(--accent); }
-#live { width: 300px; flex: none; background: var(--side); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-#live[hidden] { display: none; }
-#live > header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
-#live > header h2 { font-size: 14px; margin: 0; flex: 1; }
-#live .note { font-size: 11.5px; color: var(--muted); padding: 0 14px 8px; }
-#liveCards { padding: 0 10px; display: flex; flex-direction: column; gap: 8px; }
-.lcard { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 12.5px; }
-.lcard.off { opacity: .55; }
+#docLiveWrap { flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+#docLiveWrap[hidden] { display: none; }
+#liveBar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 50%, transparent); flex: none; }
+#liveBar .live-flt { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 11.5px; cursor: pointer; }
+#liveBar .live-flt:hover { color: var(--text); border-color: var(--accent); }
+#liveBar .live-flt.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+#liveVram { margin-left: auto; font-size: 11px; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#liveBar .live-act { padding: 3px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 11.5px; cursor: pointer; }
+#liveBar .live-act:hover { color: var(--text); border-color: var(--accent); }
+#liveBar .live-act.on { border-color: #d69a1f; color: #f3b060; }
+#liveScroll { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+#liveCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 8px; }
+.lcard { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lcard.off { opacity: .56; }
 .lcard .row { display: flex; align-items: center; gap: 7px; }
-.lcard .name { font-weight: 600; flex: 1; min-width: 0; }
-.lcard .model { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lcard .rate { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 15px; }
-.lcard .phase { color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 3px; }
-.lcard .ctx { height: 4px; background: var(--line); border-radius: 3px; margin-top: 6px; overflow: hidden; }
-.lcard .ctx i { display: block; height: 100%; background: var(--accent); width: 0; }
+.lcard .name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcard .model { color: var(--accent); font-size: 11px; font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcard .lcard-sub { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcard .rate { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 13.5px; color: var(--text); }
+.lcard .phase { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.lcard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; margin-top: 2px; padding-top: 5px; border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.lkv { display: flex; justify-content: space-between; gap: 4px; color: var(--muted); }
+.lkv b { color: var(--text); font-weight: 600; }
+.lcard .ctx { height: 4px; background: var(--line); border-radius: 3px; margin-top: 3px; overflow: hidden; }
+.lcard .ctx i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .25s ease; }
 .ldot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .ldot.idle { background: #3e9b6f; } .ldot.busy { background: #3b7dd8; animation: lpulse 1s infinite; } .ldot.off { background: var(--line); }
 @keyframes lpulse { 50% { opacity: .35; } }
-#liveLog { flex: 1; min-height: 0; overflow-y: auto; margin: 10px 0 0; padding: 6px 14px 14px; border-top: 1px solid var(--line); font: 11.5px/1.45 ui-monospace, Consolas, monospace; color: var(--muted); }
-#liveLog div { padding: 2px 0; } #liveLog b { color: var(--text); font-weight: 600; }
+#liveLogHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding-top: 4px; border-top: 1px solid var(--line); }
+#liveLog { display: flex; flex-direction: column; gap: 5px; font: 11.5px/1.45 ui-monospace, Consolas, monospace; color: var(--muted); }
+.llog-row { border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: 8px; background: var(--panel); padding: 6px 8px; }
+.llog-row.error { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); background: color-mix(in srgb, var(--danger) 7%, var(--panel)); }
+.llog-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ll-ts { font-size: 10.5px; color: var(--muted); flex: none; }
+.ll-tag { font-size: 9.5px; font-weight: 700; text-transform: uppercase; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); flex: none; }
+.ll-tag.model { color: #38bdf8; border-color: rgba(56,189,248,.4); background: rgba(56,189,248,.1); }
+.ll-tag.code { color: #4ade80; border-color: rgba(74,222,128,.4); background: rgba(74,222,128,.1); }
+.ll-tag.tool { color: #fbbf24; border-color: rgba(251,191,36,.4); background: rgba(251,191,36,.1); }
+.ll-tag.comfy { color: #f472b6; border-color: rgba(244,114,182,.4); background: rgba(244,114,182,.1); }
+.ll-tag.coder { color: #c084fc; border-color: rgba(192,132,252,.4); background: rgba(192,132,252,.1); }
+.ll-tag.error { color: #f87171; border-color: rgba(248,113,113,.45); background: rgba(248,113,113,.12); }
+.ll-title { color: var(--text); font-weight: 600; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.ll-ms { font-size: 10.5px; color: var(--muted); margin-left: auto; flex: none; }
+.ll-det { margin-top: 4px; }
+.ll-det summary { cursor: pointer; font-size: 10.5px; color: var(--accent); user-select: none; }
+.ll-det pre { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--code); border: 1px solid var(--line); color: var(--text); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; }
+#liveTails { display: flex; flex-direction: column; gap: 8px; }
+#liveTails[hidden] { display: none; }
+.ltail-box { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); padding: 7px 9px; }
+.ltail-box h4 { margin: 0 0 5px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.ltail-pre { margin: 0; padding: 7px 8px; border-radius: 6px; background: var(--code); border: 1px solid var(--line); max-height: 220px; overflow: auto; font: 11px/1.4 ui-monospace, Consolas, monospace; color: var(--text); white-space: pre-wrap; word-break: break-word; }
 @media (prefers-reduced-motion: reduce) { .ldot.busy { animation: none; } }
 @media (max-width: 760px) {
-  #live { position: fixed; right: 0; z-index: 6; height: 100%; box-shadow: var(--shadow); }
   #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; height: 100%; max-width: calc(100vw - var(--duo-rail, 0px) - 36px); margin-left: 0 !important; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
   body.noside #side { display: none; }
   body:not(.noside) #side { display: flex; }
@@ -1156,7 +1183,8 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docName { flex: 1 1 0; min-width: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; font: 600 13px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; }
 #docImgHeadTitle { flex: 1 1 0; min-width: 0; font: 600 13px/1.25 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 4px; }
 #docImgHeadTitle[hidden] { display: none; }
-#docPane[data-view="images"] #docName, #docPane[data-view="images"] #docDirty { display: none; }
+#docPane[data-view="images"] #docName, #docPane[data-view="images"] #docDirty,
+#docPane[data-view="live"] #docName, #docPane[data-view="live"] #docDirty { display: none; }
 #docDirty { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 #docDirty[hidden] { display: none; }
 #docBar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 55%, transparent); flex: none; min-width: 0; overflow: hidden; }
@@ -1173,7 +1201,8 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docPrev img { max-width: 100%; height: auto; border-radius: 8px; margin: 8px 0; border: 1px solid var(--line); display: block; cursor: pointer; }
 #docPrev[hidden], #docEd[hidden], #docImgWrap[hidden] { display: none; }
 #docPane[data-view="preview"] #docPrev { border-left: 0; }
-#docPane[data-view="images"] #docBar > :not(#docOpenLocal):not(#docModes) { display: none; }
+#docPane[data-view="images"] #docBar > :not(#docOpenLocal):not(#docModes),
+#docPane[data-view="live"] #docBar > :not(#docModes) { display: none; }
 #docImgWrap { flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
 #docImgWrap[data-imode="viewer"] #docImgBar { display: none; }
 #docImgBar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 50%, transparent); flex: none; min-width: 0; overflow: visible; position: relative; z-index: 7; }
@@ -1542,6 +1571,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
       <button type="button" data-dview="split">Split</button>
       <button type="button" data-dview="preview">Preview</button>
       <button type="button" data-dview="images" title="Browse & inspect workspace images">🖼 Images</button>
+      <button type="button" data-dview="live" title="Verbose model telemetry, ComfyUI status, and code/tool execution logs">◉ Live</button>
     </div>
   </div>
   <div id="docBody">
@@ -1617,17 +1647,30 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
         <div id="docImgStrip"></div>
       </div>
     </div>
+    <div id="docLiveWrap" hidden>
+      <div id="liveBar">
+        <button type="button" class="live-flt on" data-lflt="all">All</button>
+        <button type="button" class="live-flt" data-lflt="models">Models</button>
+        <button type="button" class="live-flt" data-lflt="code">Code/Tools</button>
+        <button type="button" class="live-flt" data-lflt="comfy">ComfyUI</button>
+        <button type="button" class="live-flt" data-lflt="logs">Logs</button>
+        <span id="liveVram">VRAM —</span>
+        <button type="button" class="live-act" id="livePause" title="Pause auto-scrolling log updates">⏸ Pause</button>
+        <button type="button" class="live-act" id="liveClear" title="Clear log entries">🧹 Clear</button>
+        <button type="button" class="live-act" id="liveRefresh" title="Refresh telemetry now">↻</button>
+      </div>
+      <div id="liveScroll">
+        <div id="liveCards"></div>
+        <div id="liveLogHead"><span id="liveLogCount">Verbose Event &amp; Code Stream</span><span id="liveLogFilterLbl">All events</span></div>
+        <div id="liveLog" aria-live="polite"></div>
+        <div id="liveTails" hidden></div>
+      </div>
+    </div>
   </div>
   <div id="docFoot"><span id="docStatus">Scratchpad (local)</span><span id="docStats">0 lines · 0 words</span></div>
   <input type="file" id="docFileInput" hidden>
 </aside>
 <button type="button" id="docMobileBack" hidden>📄 Back to Doc</button>
-<aside id="live" hidden aria-label="Live output">
-  <header><h2>Live output</h2><button class="icon" id="liveClose" title="Close">✕</button></header>
-  <div class="note">Every local model, including agents and scripts using them. Updates once a second while open.</div>
-  <div id="liveCards"></div>
-  <div id="liveLog" aria-live="polite"></div>
-</aside>
 <input type="file" id="file" multiple hidden>
 <input type="file" id="dir" webkitdirectory multiple hidden>
 <dialog id="modelMetaDlg" aria-label="Model metadata inspector">
@@ -4802,14 +4845,27 @@ async function answer(priorVersions = null, { directImagine = false } = {}) {
             else step.note = '';
           }
         }
-        if (result === undefined) try {
-          const tBody = { name: c.name, arguments: args };
-          if (autoSafeApproved) tBody.auto_safe = true;
-          const tr = await fetch(BRIDGE + '/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tBody), signal: ctrl.signal });
-          const tj = await tr.json();
-          result = tj.result || ('Tool error: ' + (tj.error || tr.status));
-          if (tj.diff) { diffTxt = tj.diff; editPath = tj.path || args.path || ''; }
-        } catch (e) { if (e.name === 'AbortError') throw e; result = 'Tool error: the search bridge did not answer.'; }
+        if (result === undefined) {
+          const _tTool0 = performance.now();
+          try {
+            const tBody = { name: c.name, arguments: args };
+            if (autoSafeApproved) tBody.auto_safe = true;
+            const tr = await fetch(BRIDGE + '/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tBody), signal: ctrl.signal });
+            const tj = await tr.json();
+            result = tj.result || ('Tool error: ' + (tj.error || tr.status));
+            if (tj.diff) { diffTxt = tj.diff; editPath = tj.path || args.path || ''; }
+            if (typeof liveEmit === 'function') {
+              const isCodeT = /^(run_command|edit_file|write_file|read_file|read_lines|list_files|list_functions|replace_function|add_function|check_code|test_page|git_|revert_file|repo_map)/.test(c.name);
+              const argS = Object.entries(args || {}).slice(0, 3).map(([k, v]) => `${k}=${String(v).slice(0, 42)}`).join(', ');
+              const det = (diffTxt ? diffTxt.slice(0, 900) + '\n---\n' : '') + String(result).slice(0, 900);
+              liveEmit({ kind: isCodeT ? 'code' : 'tool', level: (!tr.ok || /^Tool error/.test(result)) ? 'error' : 'info', title: `${c.name}(${argS})`, detail: det, ms: Math.round(performance.now() - _tTool0) });
+            }
+          } catch (e) {
+            if (e.name === 'AbortError') throw e;
+            result = 'Tool error: the search bridge did not answer.';
+            if (typeof liveEmit === 'function') liveEmit({ kind: 'tool', level: 'error', title: `${c.name} failed`, detail: String(e.message || e) });
+          }
+        }
         if (diffTxt) { step.diff = diffTxt; step.path = editPath; }
         if (/^(Search failed|Image search failed|Image inspect (?:failed|refused)|Fetch failed|Browse failed|Blocked:|Refused|Tool |Brave search is not set up|Download failed|No such)/.test(result)) { step.bad = true; step.note = result.slice(0, 160); }
         else if ((c.name === 'write_file' || c.name === 'download_file') && /^(Wrote|Appended to|Downloaded) /.test(result)) step.note = result.replace(/\.?( It was saved only.*)?$/, '').replace(/^(Wrote|Appended to|Downloaded) /, '');
@@ -11476,7 +11532,7 @@ function mdlgPlace() {
   const el = $('mascot');
   if (!el.classList.contains('tucked')) {
     const scale = charDisp().size / 100;
-    const baseRight = (cfg.live ? 310 : 10) + Math.round(220 * scale) + 12;
+    const baseRight = 10 + Math.round(220 * scale) + 12;
     d.style.right = Math.min(baseRight, Math.max(10, innerWidth - d.offsetWidth - 10)) + 'px';
     return;
   }
@@ -11699,7 +11755,7 @@ window.addEventListener('pointermove', () => { if (mAsleep) mascotWake(); else m
 // Where she stands: in the free corner beside the message box when there is room (it is centred, at most 820 px
 // wide), so she never covers the Send button. On narrower screens (including phones) she tucks behind the message
 // box, peeking above its top edge with the page in front of her.
-function mascotMode() { const w = $('main').clientWidth - (cfg.live ? 300 : 0); return (w - 840) / 2 >= 200 ? 'corner' : 'tucked'; }
+function mascotMode() { const w = $('main').clientWidth; return (w - 840) / 2 >= 200 ? 'corner' : 'tucked'; }
 function mascotPlace(mode, sliding) {
   const el = $('mascot'), veil = $('mascotVeil');
   el.classList.toggle('tucked', mode === 'tucked');
@@ -11929,24 +11985,37 @@ $('mascotHide').onclick = () => mascotShow(false);
 document.addEventListener('visibilitychange', mascotRun);
 lookUI();
 if (cfg.mascot !== false) mascotShow(true);
-// ---------- live output ticker ----------
-// Polls each server's /slots once a second (and /metrics every 5 s) only while the panel is open and the page is
-// visible. These are cheap status reads that llama.cpp answers between decoding steps.
+// ---------- live output telemetry & code logging (integrated inside #docPane Live view) ----------
 const LIVE = [
   { id: 'gufo', name: 'Gufo', url: IS_WEB ? '/proxy/gufo' : 'http://127.0.0.1:8080' },
   { id: 'hb', name: 'halo-box', url: HB },
   { id: 'brain', name: 'halo-box planner', url: BRAIN },
   { id: 'lm', name: 'Lemonade', url: LM_SLOTS },
-].map(s => Object.assign(s, { up: false, seen: false, nostats: false, next: 0, task: null, dec: 0, t: 0, rate: 0, first: 0, start: 0, ptok: 0, nctx: 0, phase: '', model: '', acc: null }));
+].map(s => Object.assign(s, { up: false, seen: false, nostats: false, next: 0, task: null, dec: 0, t: 0, rate: 0, first: 0, start: 0, ptok: 0, pcache: 0, pproc: 0, promptMs: 0, predMs: 0, draftProp: 0, draftAcc: 0, totalSlots: 1, nctx: 0, phase: '', model: '', modelPath: '', modalities: null, acc: null }));
 let liveTimer = null, liveTick = 0;
-const fmtN = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n);
-function liveLog(html) {
-  const d = document.createElement('div'); const t = new Date();
-  d.innerHTML = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')} ${html}`;
-  const log = $('liveLog'); log.prepend(d); while (log.childElementCount > 80) log.lastChild.remove();
+let _liveFilter = 'all', _livePaused = false, _liveBridgeSeq = 0;
+let _liveEntries = [], _liveBridgeState = { vram: null, comfy: null, coder: null, tails: null };
+const fmtN = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(Math.round(n || 0));
+const _fmtClock = ts => { const d = new Date(ts || Date.now()); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`; };
+function liveEmit(entry) {
+  if (!entry || !entry.title) return;
+  const rec = {
+    seq: entry.seq || null,
+    ts: entry.ts ? (entry.ts < 1e12 ? entry.ts * 1000 : entry.ts) : Date.now(),
+    kind: entry.kind || 'model',
+    level: entry.level || 'info',
+    title: String(entry.title).slice(0, 180),
+    detail: String(entry.detail || '').slice(0, 1600),
+    ms: entry.ms != null ? Number(entry.ms) : null,
+  };
+  _liveEntries.unshift(rec);
+  if (_liveEntries.length > 220) _liveEntries.length = 220;
+  if (!_livePaused && docPaneOpen && docView === 'live') liveRenderLog();
 }
-// The server's running total of generated tokens (updated when a request ends): the exact size of short requests
-// that finish between two polls.
+function liveLog(html) {
+  const plain = String(html || '').replace(/<[^>]+>/g, '');
+  liveEmit({ kind: 'model', title: plain });
+}
 async function livePredicted(s) {
   try { const t = await (await fetch(s.url + '/metrics', { signal: AbortSignal.timeout(900) })).text(); const m = t.match(/^llamacpp:tokens_predicted_total ([\d.e+]+)/m); return m ? +m[1] : null; } catch { return null; }
 }
@@ -11954,8 +12023,15 @@ async function liveFinished(s, now) {
   const total = await livePredicted(s);
   const n = total != null && s.pred != null && total >= s.pred ? total - s.pred : s.dec;
   if (total != null) s.pred = total;
-  const secs = (now - s.start) / 1000;
-  liveLog(`<b>${esc(s.name)}</b> finished: ${fmtN(n)} tokens in ${secs.toFixed(1)} s${n && secs > 0.5 ? ` · ${(n / secs).toFixed(0)} tok/s overall` : ''}`);
+  const secs = Math.max(0.05, (now - s.start) / 1000);
+  const kvPct = s.ptok > 0 ? Math.round((s.pcache || 0) * 100 / s.ptok) : 0;
+  const pRate = s.promptMs > 0 ? ((s.pproc || s.ptok || 0) / (s.promptMs / 1000)).toFixed(0) : null;
+  liveEmit({
+    kind: 'model',
+    title: `${s.name} finished · ${fmtN(n)} tok in ${secs.toFixed(1)}s (${(n / secs).toFixed(1)} tok/s)`,
+    detail: `model=${s.model || s.name} · task=${s.task}\nprompt=${s.ptok} tok (${s.pcache || 0} cached, ${kvPct}% KV hit${pRate ? `, ${pRate} p/s` : ''}) · decode=${n} tok (${s.predMs ? (s.predMs / 1000).toFixed(2) + 's' : secs.toFixed(1) + 's'})`,
+    ms: Math.round(secs * 1000),
+  });
   s.task = null; s.dec = 0;
 }
 async function livePollOne(s, now) {
@@ -11963,70 +12039,222 @@ async function livePollOne(s, now) {
   try {
     const r = await fetch(s.url + '/slots', { signal: AbortSignal.timeout(900) });
     if (!r.ok) { s.nostats = true; s.up = true; s.next = now + 15000; return; }
-    const slots = await r.json(); const sl = slots.find(x => x.is_processing) || slots[0];
-    if (!s.up && s.seen) liveLog(`<b>${esc(s.name)}</b> is up`);
-    s.up = s.seen = true; s.nostats = false; s.nctx = sl.n_ctx || s.nctx;
+    const slots = await r.json();
+    const arr = Array.isArray(slots) ? slots : [slots];
+    const sl = arr.find(x => x && x.is_processing) || arr[0] || {};
+    if (!s.up && s.seen) liveEmit({ kind: 'model', title: `${s.name} is back online`, detail: `slots=${arr.length} · n_ctx=${sl.n_ctx || '?'}` });
+    s.up = s.seen = true; s.nostats = false; s.totalSlots = arr.length; s.nctx = sl.n_ctx || s.nctx;
+    if (sl.model && !s.model) s.model = String(sl.model);
     if (sl.is_processing) {
-      const nt = Array.isArray(sl.next_token) ? sl.next_token[0] : sl.next_token;      // llama.cpp sends a one-item list
+      const nt = Array.isArray(sl.next_token) ? sl.next_token[0] : sl.next_token;
       const dec = (nt && nt.n_decoded) || 0;
-      if (s.task !== null && s.task !== sl.id_task) await liveFinished(s, now);     // one ended and the next began between polls
+      if (s.task !== null && s.task !== sl.id_task) await liveFinished(s, now);
       if (s.task !== sl.id_task) {
-        s.task = sl.id_task; s.start = now; s.first = 0; s.dec = 0; s.rate = 0; s.t = now; s.ptok = sl.n_prompt_tokens || 0;
-        liveLog(`<b>${esc(s.name)}</b> started: ${fmtN(s.ptok)} prompt tokens${sl.n_prompt_tokens_cache ? ` (${fmtN(sl.n_prompt_tokens_cache)} cached)` : ''}`);
+        s.task = sl.id_task; s.start = now; s.first = 0; s.dec = 0; s.rate = 0; s.t = now;
+        s.ptok = sl.n_prompt_tokens || 0; s.pcache = sl.n_prompt_tokens_cache || 0;
+        const kvPct = s.ptok > 0 ? Math.round(s.pcache * 100 / s.ptok) : 0;
+        liveEmit({
+          kind: 'model',
+          title: `${s.name} started task #${sl.id_task} · ${fmtN(s.ptok)} prompt tok (${kvPct}% KV)`,
+          detail: `model=${s.model || s.name} · n_ctx=${s.nctx} · cached=${s.pcache} · speculative=${!!sl.speculative}`,
+        });
       }
+      s.pcache = sl.n_prompt_tokens_cache ?? s.pcache;
+      s.pproc = sl.n_prompt_tokens_processed ?? s.pproc;
+      s.promptMs = sl.prompt_ms ?? s.promptMs;
+      s.predMs = sl.predicted_ms ?? s.predMs;
+      s.draftProp = sl.draft_proposed ?? 0;
+      s.draftAcc = sl.draft_accepted ?? 0;
       if (dec > s.dec) { const inst = (dec - s.dec) / Math.max(0.2, (now - s.t) / 1000); s.rate = s.rate ? s.rate * 0.5 + inst * 0.5 : inst; if (!s.first) s.first = s.t; }
       s.dec = dec; s.t = now;
-      s.phase = dec ? `writing · ${fmtN(dec)} tokens · ${((now - s.start) / 1000).toFixed(0)} s` : `reading prompt · ${fmtN(sl.n_prompt_tokens_processed || 0)} / ${fmtN(sl.n_prompt_tokens || 0)}`;
+      s.phase = dec ? `decoding · ${fmtN(dec)} tok · ${((now - s.start) / 1000).toFixed(0)}s` : `prefill · ${fmtN(s.pproc || 0)} / ${fmtN(s.ptok || 0)} tok`;
     } else {
       if (s.task !== null) await liveFinished(s, now);
       s.rate = 0; s.phase = 'idle';
       if (s.pred == null) s.pred = await livePredicted(s);
     }
   } catch {
-    if (s.up && !s.nostats) liveLog(`<b>${esc(s.name)}</b> stopped answering`);
-    s.up = false; s.task = null; s.rate = 0; s.next = now + 10000;      // offline: check again in 10 s, not every second
+    if (s.up && !s.nostats) liveEmit({ kind: 'model', level: 'error', title: `${s.name} stopped answering` });
+    s.up = false; s.task = null; s.rate = 0; s.next = now + 10000;
   }
 }
-async function liveMeta() {      // model names and speculative-decoding acceptance, every 5 s
+async function liveMeta() {
   const hi = await hbInfo();
   if (hi) { LIVE[1].model = String(hi.running || '').split('|').join(' · '); LIVE[2].model = String(hi.brain || '').split('|').join(' · '); }
   try { const h = await (await fetch(LM + '/api/v1/health', { signal: AbortSignal.timeout(1500) })).json(); LIVE[3].model = String(h.model_loaded || '').replace(/^(user|extra|builtin)\./, ''); } catch { }
   const giLive = LIVE[0].up ? await gufoInfo() : null;
   LIVE[0].model = LIVE[0].up ? prettyModel((giLive && giLive.served_model) || (giLive && giLive.model) || 'Flash-Next') : '';
-  for (const s of LIVE.slice(1)) {
+  for (const s of LIVE) {
     if (!s.up) continue;
     try {
-      const t = await (await fetch(s.url + '/metrics', { signal: AbortSignal.timeout(900) })).text();
-      const v = k => { const m = t.match(new RegExp('^llamacpp:' + k + ' ([\\d.e+]+)', 'm')); return m ? +m[1] : 0; };
-      const dr = v('spec_decode_num_draft_tokens_total'); s.acc = dr ? v('spec_decode_num_accepted_tokens_total') / dr : null;
+      const pr = await (await fetch(s.url + '/props', { signal: AbortSignal.timeout(900) })).json();
+      if (pr && typeof pr === 'object') {
+        if (pr.model_alias) s.model = prettyModel(pr.model_alias);
+        if (pr.model_path) s.modelPath = String(pr.model_path);
+        if (pr.total_slots) s.totalSlots = Number(pr.total_slots) || s.totalSlots;
+        if (pr.modalities) s.modalities = pr.modalities;
+      }
     } catch { }
+    if (s.id !== 'gufo') {
+      try {
+        const t = await (await fetch(s.url + '/metrics', { signal: AbortSignal.timeout(900) })).text();
+        const v = k => { const m = t.match(new RegExp('^llamacpp:' + k + ' ([\\d.e+]+)', 'm')); return m ? +m[1] : 0; };
+        const dr = v('spec_decode_num_draft_tokens_total'); s.acc = dr ? v('spec_decode_num_accepted_tokens_total') / dr : null;
+      } catch { }
+    }
   }
 }
+async function liveBridgePoll(wantTails = false) {
+  try {
+    const r = await fetch(`${BRIDGE}/live/verbose?since=${_liveBridgeSeq}&tails=${wantTails ? 1 : 0}`, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d || !d.ok) return;
+    if (typeof d.seq === 'number' && d.seq > _liveBridgeSeq) _liveBridgeSeq = d.seq;
+    _liveBridgeState.vram = d.vram || _liveBridgeState.vram;
+    _liveBridgeState.comfy = d.comfy || _liveBridgeState.comfy;
+    _liveBridgeState.coder = d.coder || _liveBridgeState.coder;
+    if (d.tails) _liveBridgeState.tails = d.tails;
+    if (Array.isArray(d.events) && d.events.length) {
+      for (const ev of d.events) liveEmit(ev);
+    }
+  } catch { }
+}
+function liveRenderLog() {
+  const box = $('liveLog'), tailsBox = $('liveTails'), cntEl = $('liveLogCount'), fltEl = $('liveLogFilterLbl');
+  if (!box) return;
+  const flt = _liveFilter;
+  const matchKind = (k) => {
+    if (flt === 'all') return true;
+    if (flt === 'models') return k === 'model';
+    if (flt === 'code') return k === 'code' || k === 'tool' || k === 'coder';
+    if (flt === 'comfy') return k === 'comfy';
+    if (flt === 'logs') return false;
+    return true;
+  };
+  const shown = _liveEntries.filter(e => matchKind(e.kind));
+  if (cntEl) cntEl.textContent = `Verbose Event & Code Stream (${shown.length})`;
+  if (fltEl) fltEl.textContent = flt === 'all' ? 'All events' : flt.toUpperCase();
+  if (flt === 'logs') {
+    box.hidden = true;
+    if (tailsBox) {
+      tailsBox.hidden = false;
+      const t = _liveBridgeState.tails || {};
+      const cLines = (t.comfyui || []).join('\n') || '(comfyui.log empty or unavailable)';
+      const gLines = (t.gufo || []).join('\n') || '(server.err.log empty or unavailable)';
+      tailsBox.innerHTML =
+        `<div class="ltail-box"><h4>ComfyUI Log Tail (comfyui.log)</h4><pre class="ltail-pre">${esc(cLines)}</pre></div>` +
+        `<div class="ltail-box"><h4>Gufo / Runner Log Tail (server.err.log)</h4><pre class="ltail-pre">${esc(gLines)}</pre></div>`;
+    }
+    return;
+  }
+  box.hidden = false;
+  if (tailsBox) tailsBox.hidden = true;
+  box.innerHTML = shown.length ? shown.slice(0, 120).map(e => {
+    const tagCls = e.level === 'error' ? 'error' : (e.kind || 'model');
+    const msTxt = e.ms != null ? `<span class="ll-ms">${e.ms >= 1000 ? (e.ms / 1000).toFixed(2) + 's' : Math.round(e.ms) + 'ms'}</span>` : '';
+    const detHtml = e.detail ? `<details class="ll-det"${e.level === 'error' ? ' open' : ''}><summary>Inspect output / diff</summary><pre>${esc(e.detail)}</pre></details>` : '';
+    return `<div class="llog-row${e.level === 'error' ? ' error' : ''}"><div class="llog-top"><span class="ll-ts">${_fmtClock(e.ts)}</span><span class="ll-tag ${esc(tagCls)}">${esc(e.kind)}</span><span class="ll-title">${esc(e.title)}</span>${msTxt}</div>${detHtml}</div>`;
+  }).join('') : '<div style="padding:10px;color:var(--muted)">No events in this filter yet. Run a prompt, code tool, or ComfyUI render to stream verbose logs.</div>';
+}
 function liveRender() {
-  $('liveCards').innerHTML = LIVE.filter(s => s.up || s.seen).map(s => {
+  const vr = _liveBridgeState.vram;
+  if ($('liveVram') && vr) {
+    $('liveVram').textContent = `VRAM ${vr.usable_gb || vr.mode || '?'} GB (${vr.mode || '?'} mode)`;
+  }
+  const cards = LIVE.filter(s => s.up || s.seen).map(s => {
     const busy = s.up && s.task !== null, used = s.nctx ? Math.min(100, (s.ptok + s.dec) / s.nctx * 100) : 0;
+    const kvPct = s.ptok > 0 ? Math.round((s.pcache || 0) * 100 / s.ptok) : 0;
+    const pRate = s.promptMs > 0 ? `${((s.pproc || s.ptok || 0) / (s.promptMs / 1000)).toFixed(0)} tok/s` : '—';
+    const modBadges = s.modalities ? Object.entries(s.modalities).filter(([, v]) => v).map(([k]) => k).join(', ') : '';
+    const pathLeaf = s.modelPath ? s.modelPath.split(/[\\/]/).pop() : '';
     return `<div class="lcard${s.up ? '' : ' off'}"><div class="row"><span class="ldot ${!s.up ? 'off' : busy ? 'busy' : 'idle'}"></span><span class="name">${esc(s.name)}</span>` +
-      `<span class="rate">${busy && s.rate ? s.rate.toFixed(0) + ' tok/s' : ''}</span></div>` +
-      (s.model ? `<div class="model" title="${esc(s.model)}">${esc(s.model)}</div>` : '') +
-      `<div class="phase">${!s.up ? 'not running' : s.nostats ? 'running · no live stats from this server' : esc(s.phase)}${s.up && s.acc != null && !s.nostats ? ` · drafts accepted ${(s.acc * 100).toFixed(0)}%` : ''}</div>` +
-      (busy && s.nctx ? `<div class="ctx" title="Context used by this request: ${fmtN(s.ptok + s.dec)} of ${fmtN(s.nctx)}"><i style="width:${used}%"></i></div>` : '') + '</div>';
-  }).join('') || '<div class="lcard">No local model is answering. Start LM-Runner.</div>';
+      `<span class="rate">${busy && s.rate ? s.rate.toFixed(1) + ' tok/s' : (s.up ? 'idle' : 'off')}</span></div>` +
+      (s.model ? `<div class="model" title="${esc(s.modelPath || s.model)}">${esc(s.model)}</div>` : '') +
+      (pathLeaf || modBadges ? `<div class="lcard-sub">${esc([pathLeaf, modBadges ? ('modalities: ' + modBadges) : ''].filter(Boolean).join(' · '))}</div>` : '') +
+      `<div class="phase">${!s.up ? 'offline' : s.nostats ? 'running · no /slots stats' : esc(s.phase)}</div>` +
+      `<div class="lcard-grid">` +
+        `<div class="lkv"><span>Ctx</span><b>${s.nctx ? `${fmtN(s.ptok + s.dec)}/${fmtN(s.nctx)}` : '—'}</b></div>` +
+        `<div class="lkv"><span>KV Hit</span><b>${s.ptok ? `${kvPct}% (${fmtN(s.pcache)})` : '—'}</b></div>` +
+        `<div class="lkv"><span>Prompt</span><b>${pRate}</b></div>` +
+        `<div class="lkv"><span>Slots</span><b>${s.totalSlots || 1}${s.task != null ? ` · #${s.task}` : ''}</b></div>` +
+      `</div>` +
+      (busy && s.nctx ? `<div class="ctx"><i style="width:${used}%"></i></div>` : '') + `</div>`;
+  });
+  const cm = _liveBridgeState.comfy;
+  if (cm) {
+    const rem = cm.remote || {};
+    const act = (cm.jobs && cm.jobs.active && cm.jobs.active[0]) || null;
+    const remUp = !!rem.online, locUp = !!cm.local_up;
+    cards.push(`<div class="lcard"><div class="row"><span class="ldot ${act ? 'busy' : (remUp || locUp ? 'idle' : 'off')}"></span><span class="name">ComfyUI Pipelines</span><span class="rate">${act ? (act.pct + '%') : (remUp ? '5070 Ti' : (locUp ? 'Z13' : 'standby'))}</span></div>` +
+      `<div class="model">${esc(act ? (act.variant || act.stage) : (remUp ? 'RTX 5070 Ti + Local Z13' : (locUp ? 'Local Z13 Online' : 'Standby')))}</div>` +
+      `<div class="phase">${esc(act ? (act.label || act.stage) : 'Idle · ready for /imagine')}</div>` +
+      `<div class="lcard-grid">` +
+        `<div class="lkv"><span>5070 Ti</span><b>${remUp ? `${rem.checkpoints_count || 0} ckpt · ${rem.loras_count || 0} LoRA` : 'offline'}</b></div>` +
+        `<div class="lkv"><span>Local Z13</span><b>${locUp ? 'ready' : 'standby'}</b></div>` +
+      `</div></div>`);
+  }
+  const cdJobs = (_liveBridgeState.coder && _liveBridgeState.coder.jobs) || [];
+  if (cdJobs.length) {
+    const j0 = cdJobs[0];
+    const st = j0.stats || {};
+    cards.push(`<div class="lcard"><div class="row"><span class="ldot ${j0.status === 'running' ? 'busy' : 'idle'}"></span><span class="name">Auto-Coder (${esc(j0.mode || 'solo')})</span><span class="rate">${esc(j0.status || '')}</span></div>` +
+      `<div class="model" title="${esc(j0.task || '')}">${esc(j0.task || '')}</div>` +
+      `<div class="lcard-grid"><div class="lkv"><span>Turns</span><b>${st.turns || 0}</b></div><div class="lkv"><span>KV</span><b>${st.cache_hit_pct || 0}%</b></div></div></div>`);
+  }
+  $('liveCards').innerHTML = cards.join('') || '<div class="lcard">No local model is answering. Start LM-Runner.</div>';
+  if (!_livePaused) liveRenderLog();
 }
 async function liveLoop() {
-  if (!cfg.live || document.hidden) return;
+  if (!docPaneOpen || docView !== 'live' || document.hidden) return;
   const now = Date.now();
-  await Promise.all(LIVE.map(s => livePollOne(s, now)));
+  await Promise.all([
+    ...LIVE.map(s => livePollOne(s, now)),
+    liveBridgePoll(_liveFilter === 'logs' || liveTick % 5 === 0),
+  ]);
   if (liveTick++ % 5 === 0) await liveMeta();
   liveRender();
 }
-function liveShow(on) {
-  cfg.live = on; saveCfg(); $('live').hidden = !on; $('liveBtn').classList.toggle('on', on); document.body.classList.toggle('live-open', on); if (cfg.mascot) mascotShow(true, true);
-  clearInterval(liveTimer); liveTimer = null;
-  if (on) { for (const s of LIVE) s.next = 0; liveTick = 0; liveLoop(); liveTimer = setInterval(liveLoop, 1000); }
+function stopLivePolling() {
+  clearInterval(liveTimer);
+  liveTimer = null;
 }
-$('liveBtn').onclick = () => liveShow(!cfg.live);
-$('liveClose').onclick = () => liveShow(false);
-if (cfg.live) liveShow(true);
+function startLivePolling() {
+  stopLivePolling();
+  for (const s of LIVE) s.next = 0;
+  liveTick = 0;
+  liveLoop();
+  liveTimer = setInterval(liveLoop, 1000);
+}
+function liveShow(on) {
+  cfg.live = !!on; saveCfg();
+  if (on) {
+    if (!docPaneOpen) openDocPane();
+    setDocView('live');
+  } else if (docPaneOpen && docView === 'live') {
+    closeDocPane();
+  }
+  if ($('liveBtn')) $('liveBtn').classList.toggle('on', !!(docPaneOpen && docView === 'live'));
+}
+if ($('liveBtn')) $('liveBtn').onclick = () => liveShow(!(docPaneOpen && docView === 'live'));
+if ($('liveBar')) {
+  $('liveBar').querySelectorAll('.live-flt').forEach(b => {
+    b.onclick = () => {
+      _liveFilter = b.dataset.lflt || 'all';
+      $('liveBar').querySelectorAll('.live-flt').forEach(x => x.classList.toggle('on', x === b));
+      if (_liveFilter === 'logs') liveBridgePoll(true).then(liveRenderLog);
+      else liveRenderLog();
+    };
+  });
+}
+if ($('livePause')) $('livePause').onclick = () => {
+  _livePaused = !_livePaused;
+  $('livePause').classList.toggle('on', _livePaused);
+  $('livePause').textContent = _livePaused ? '▶ Resume' : '⏸ Pause';
+  if (!_livePaused) liveRenderLog();
+};
+if ($('liveClear')) $('liveClear').onclick = () => { _liveEntries = []; liveRenderLog(); };
+if ($('liveRefresh')) $('liveRefresh').onclick = () => { liveTick = 0; liveLoop(); };
 applyTheme(); $('think').classList.toggle('on', cfg.think); syncLoopBtn(); syncResistBtn(); syncComfyBtn(); $('web').classList.toggle('on', !!cfg.web); agentShow(); if (cfg.agent) agentInfo().then(agentShow); loadComfyStudioInfo(false);
 if (innerWidth < 760) document.body.classList.add('noside');
 newChat({ force: true }); grow(); syncVram().then(fillEngines).then(check); setInterval(() => { if (!ctrl) { syncVram(true).then(check); } }, 10000);
@@ -13028,16 +13256,24 @@ function setDocDirty(d) {
   if (docDirty) $('docStatus').textContent = (docRelPath ? docRelPath + ' · ' : 'Scratchpad · ') + 'Unsaved changes';
 }
 function setDocView(v) {
-  if (!['edit', 'split', 'preview', 'images'].includes(v)) v = 'edit';
+  if (!['edit', 'split', 'preview', 'images', 'live'].includes(v)) v = 'edit';
   docView = v;
   store.set('gufo.docView', v);
   const eff = (v === 'split' && isConstrainedMobile()) ? 'edit' : v;
   $('docPane').dataset.view = eff;
-  $('docEd').hidden = eff === 'preview' || eff === 'images';
-  $('docPrev').hidden = eff === 'edit' || eff === 'images';
+  $('docEd').hidden = eff === 'preview' || eff === 'images' || eff === 'live';
+  $('docPrev').hidden = eff === 'edit' || eff === 'images' || eff === 'live';
   $('docImgWrap').hidden = eff !== 'images';
-  $('docImgHeadTitle').hidden = eff !== 'images';
+  if ($('docLiveWrap')) $('docLiveWrap').hidden = eff !== 'live';
+  $('docImgHeadTitle').hidden = eff !== 'images' && eff !== 'live';
+  if (eff === 'live') $('docImgHeadTitle').textContent = '◉ Live Models & Code Telemetry';
   $('docModes').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.dview === v));
+  if ($('liveBtn')) $('liveBtn').classList.toggle('on', !!(docPaneOpen && eff === 'live'));
+  if (eff === 'live' && docPaneOpen) {
+    startLivePolling();
+  } else {
+    stopLivePolling();
+  }
   if (eff === 'images') {
     applyDocImgDensity();
     syncDocImgHardwarePills();
@@ -13050,7 +13286,7 @@ function setDocView(v) {
     } else if (Date.now() - _lastSmImgSync > 60000 && _comfyAssets.remote && _comfyAssets.remote.online) {
       syncRemoteSmImages(false);
     }
-  } else if (eff !== 'edit') {
+  } else if (eff !== 'edit' && eff !== 'live') {
     $('docPrev').innerHTML = md($('docEd').value || '*Empty document*');
   }
   updateDocStats();
@@ -13106,7 +13342,7 @@ async function loadDocFromWorkspace(relPath) {
     setDocImgMode('viewer');
     return;
   }
-  if (docView === 'images') setDocView('edit');
+  if (docView === 'images' || docView === 'live') setDocView('edit');
   $('docStatus').textContent = 'Loading ' + p + '…';
   try {
     const r = await fetch(BRIDGE + '/workspace/file?dir=' + encodeURIComponent(activeProjectDir()) + '&path=' + encodeURIComponent(p));
@@ -13184,11 +13420,13 @@ function openDocPane(filePath = '') {
 }
 function closeDocPane() {
   if (typeof hideDocImgEdgeNav === 'function') hideDocImgEdgeNav();
+  if (typeof stopLivePolling === 'function') stopLivePolling();
   docPaneOpen = false;
   docMobilePeeking = false;
   if (docExpanded) setDocExpanded(false);
   $('docPane').hidden = true;
   $('docBtn').classList.remove('on');
+  if ($('liveBtn')) $('liveBtn').classList.remove('on');
   $('docMobileBack').hidden = true;
   document.body.classList.remove('doc-open', 'doc-expanded', 'doc-mobile-full', 'doc-mobile-peek');
   // Re-enable mascot seamlessly when Doc Pane closes
@@ -13202,7 +13440,7 @@ $('docMobileLive').onclick = () => { docMobilePeeking = true; updateDocResponsiv
 $('docMobileBack').onclick = () => { docMobilePeeking = false; updateDocResponsive(); };
 $('docModes').querySelectorAll('button').forEach(b => b.onclick = () => setDocView(b.dataset.dview));
 $('docPicker').onchange = () => { if ($('docPicker').value) loadDocFromWorkspace($('docPicker').value); };
-$('docNew').onclick = () => { if (docView === 'images') setDocView('edit'); docRelPath = ''; $('docName').value = 'untitled.md'; $('docEd').value = ''; setDocDirty(false); $('docStatus').textContent = 'New document'; updateDocStats(); $('docEd').focus(); };
+$('docNew').onclick = () => { if (docView === 'images' || docView === 'live') setDocView('edit'); docRelPath = ''; $('docName').value = 'untitled.md'; $('docEd').value = ''; setDocDirty(false); $('docStatus').textContent = 'New document'; updateDocStats(); $('docEd').focus(); };
 $('docSave').onclick = saveDocToWorkspace;
 $('docPull').onclick = pullLatestReplyToDoc;
 $('docPullLive').onclick = pullLatestReplyToDoc;
@@ -13253,7 +13491,7 @@ $('docFileInput').onchange = async () => {
   }
   try {
     const txt = await readDoc(f, f.name);
-    if (docView === 'images') setDocView('edit');
+    if (docView === 'images' || docView === 'live') setDocView('edit');
     docRelPath = '';
     $('docName').value = f.name;
     $('docEd').value = txt;

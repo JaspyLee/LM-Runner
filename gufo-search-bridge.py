@@ -256,6 +256,14 @@ spec_mg.loader.exec_module(model_guide_tools)
 TOOLS.update(model_guide_tools.TOOLS)
 ALLOWED_ARGS.update(model_guide_tools.ALLOWED)
 
+# CivitAI ComfyUI workflow search, download, node audit & Wiring Family importer
+spec_cw = importlib.util.spec_from_file_location("civitai_workflows", Path(__file__).with_name("civitai_workflows.py"))
+civitai_workflows = importlib.util.module_from_spec(spec_cw)
+sys.modules["civitai_workflows"] = civitai_workflows
+spec_cw.loader.exec_module(civitai_workflows)
+TOOLS.update(civitai_workflows.TOOLS)
+ALLOWED_ARGS.update(civitai_workflows.ALLOWED)
+
 # ---- Agent mode: file tools that work only inside one folder ----
 # The model can list, read and write files and download from the web, all inside WORKSPACE (never outside it: paths
 # are resolved and checked). Nothing is ever run or opened. Downloads go to WORKSPACE\downloads, http(s) only, not
@@ -1220,6 +1228,47 @@ class Handler(BaseHTTPRequestHandler):
                 ))
             except Exception as e:
                 return self._send(500, {"ok": False, "items": [], "error": f"{type(e).__name__}: {e}"})
+        if parsed_req.path == "/flux/wiring-families/export":
+            try:
+                import wiring_families
+                qs = parse_qs(parsed_req.query)
+                fam_id = (qs.get("id") or [""])[0].strip()
+                if not fam_id:
+                    return self._send(400, {"ok": False, "error": "Provide id"})
+                blob, fname = wiring_families.get_raw_workflow_bytes(fam_id)
+                if blob is None or not fname:
+                    return self._send(404, {"ok": False, "error": f"Wiring family '{fam_id}' not found"})
+                safe_fname = re.sub(r'[^a-zA-Z0-9._\-]', '_', Path(fname).name) or "workflow.json"
+                self.send_response(200)
+                origin = self.headers.get("Origin")
+                if origin and remote_web.origin_ok(self.headers):
+                    self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{safe_fname}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(blob)))
+                self.end_headers(); self.wfile.write(blob)
+                return
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if parsed_req.path == "/flux/civitai-workflows":
+            try:
+                import civitai_workflows
+                qs = parse_qs(parsed_req.query)
+                try:
+                    lim = max(1, min(30, int((qs.get("limit") or ["12"])[0])))
+                except (TypeError, ValueError):
+                    lim = 12
+                res = civitai_workflows.search_civitai_workflows(
+                    query=(qs.get("q") or [""])[0],
+                    base_model=(qs.get("base") or [""])[0],
+                    tag=(qs.get("tag") or [""])[0],
+                    sort=(qs.get("sort") or ["Most Downloaded"])[0],
+                    limit=lim,
+                )
+                return self._send(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                return self._send(500, {"ok": False, "items": [], "error": f"{type(e).__name__}: {e}"})
         if parsed_req.path == "/flux/capabilities":
             try:
                 import comfy_tools, comfy_pipelines
@@ -1906,6 +1955,27 @@ class Handler(BaseHTTPRequestHandler):
                     res = wiring_families.delete_family(str(req.get("id") or ""), force=bool(req.get("force", False)))
                 else:
                     res = wiring_families.save_family(req, force_overwrite=bool(req.get("force_overwrite", False)))
+                return self._send(int(res.get("status") or (200 if res.get("ok") else 400)), res)
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        if self.path == "/flux/civitai-workflows/import":
+            try:
+                import civitai_workflows
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 12_000_000:
+                    return self._send(413, {"ok": False, "error": "Payload too large (max 12 MB)."})
+                req = json.loads(self.rfile.read(n) if n > 0 else b"{}")
+                res = civitai_workflows.import_civitai_workflow(
+                    source=str(req.get("source") or ""),
+                    raw_json=req.get("raw_json"),
+                    entry_name=str(req.get("entry_name") or ""),
+                    import_all=bool(req.get("import_all", False)),
+                    family_name=str(req.get("family_name") or ""),
+                    subfamily_name=str(req.get("subfamily_name") or ""),
+                    tags=req.get("tags"),
+                    locked=True if req.get("locked") is None else bool(req.get("locked")),
+                    director_selectable=True if req.get("director_selectable") is None else bool(req.get("director_selectable")),
+                )
                 return self._send(int(res.get("status") or (200 if res.get("ok") else 400)), res)
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})

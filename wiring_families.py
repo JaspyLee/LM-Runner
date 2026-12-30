@@ -28,7 +28,18 @@ if str(Path(__file__).parent) not in sys.path:
 import lm_paths
 
 FAMILIES_DIR: Path = lm_paths.JSON_DIR / "wiring_families"
+RAW_WORKFLOWS_DIR: Path = FAMILIES_DIR / "workflows"
 IMAGE_INDEX_FILE: Path = FAMILIES_DIR / "image_family_index.json"
+
+_PROVENANCE_KEYS = (
+    "source",
+    "source_url",
+    "civitai_model_id",
+    "civitai_version_id",
+    "raw_workflow_file",
+    "node_audit",
+    "hints",
+)
 
 _LOCK = threading.Lock()
 _IMG_CACHE: dict[str, Any] = {"mtime": 0.0, "data": {}}
@@ -373,6 +384,7 @@ def save_family(payload: dict[str, Any], force_overwrite: bool = False) -> dict[
         created_at = now
         use_count = 0
         starter = False
+        prov: dict[str, Any] = {}
         if p.is_file():
             try:
                 old = json.loads(p.read_text(encoding="utf-8"))
@@ -390,8 +402,14 @@ def save_family(payload: dict[str, Any], force_overwrite: bool = False) -> dict[
                     if not parent_id:
                         parent_id = str(old.get("parent_id") or "")
                     starter = bool(old.get("starter", False))
+                    for k in _PROVENANCE_KEYS:
+                        if k in old and old[k] not in (None, "", {}, []):
+                            prov[k] = old[k]
             except Exception:
                 pass
+        for k in _PROVENANCE_KEYS:
+            if k in payload and payload[k] not in (None, ""):
+                prov[k] = payload[k]
         rec = {
             "id": fam_id,
             "family": family,
@@ -407,6 +425,7 @@ def save_family(payload: dict[str, Any], force_overwrite: bool = False) -> dict[
             "updated_at": now,
             "config": cfg,
         }
+        rec.update(prov)
         _atomic_write_json(p, rec)
         rec["summary"] = _summarize_config(cfg)
     return {"ok": True, "status": 200, "item": rec}
@@ -442,7 +461,7 @@ def fork_family(
     merged_cfg = dict(src.get("config") or {})
     if isinstance(config, dict) and config:
         merged_cfg.update(config)
-    return save_family({
+    fork_payload: dict[str, Any] = {
         "id": new_id,
         "family": new_fam,
         "subfamily": base_sub,
@@ -452,7 +471,11 @@ def fork_family(
         "locked": bool(locked),
         "parent_id": src["id"],
         "config": merged_cfg,
-    }, force_overwrite=False)
+    }
+    for k in _PROVENANCE_KEYS:
+        if k in src and src[k] not in (None, ""):
+            fork_payload[k] = src[k]
+    return save_family(fork_payload, force_overwrite=False)
 
 
 def toggle_lock(fam_id: str, locked: bool) -> dict[str, Any]:
@@ -478,8 +501,55 @@ def delete_family(fam_id: str, force: bool = False) -> dict[str, Any]:
         rec = json.loads(p.read_text(encoding="utf-8"))
         if rec.get("locked") and not force:
             return {"ok": False, "status": 409, "locked": True, "error": "Unlock this wiring family before deleting it."}
+        raw_name = Path(str(rec.get("raw_workflow_file") or "")).name
         p.unlink()
+        if raw_name:
+            still_used = False
+            for other_p in FAMILIES_DIR.glob("*.json"):
+                if other_p.name == IMAGE_INDEX_FILE.name:
+                    continue
+                try:
+                    other = json.loads(other_p.read_text(encoding="utf-8"))
+                    if isinstance(other, dict) and Path(str(other.get("raw_workflow_file") or "")).name == raw_name:
+                        still_used = True
+                        break
+                except Exception:
+                    continue
+            if not still_used:
+                raw_path = RAW_WORKFLOWS_DIR / raw_name
+                if raw_path.is_file():
+                    try:
+                        raw_path.unlink()
+                    except Exception:
+                        pass
     return {"ok": True, "status": 200, "deleted": fam_id}
+
+
+def save_raw_workflow(fam_id: str, wf_json: dict[str, Any]) -> str:
+    """Atomically store a raw ComfyUI workflow JSON under RAW_WORKFLOWS_DIR and return its basename."""
+    safe = re.sub(r"[^a-z0-9_\-]", "", str(fam_id or "").lower()) or "custom__default"
+    fname = f"{safe}.json"
+    with _LOCK:
+        RAW_WORKFLOWS_DIR.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(RAW_WORKFLOWS_DIR / fname, wf_json)
+    return fname
+
+
+def get_raw_workflow_bytes(fam_id: str) -> tuple[bytes, str] | tuple[None, None]:
+    """Return (json_bytes, download_filename) preferring the raw ComfyUI workflow if stored."""
+    rec = get_family(fam_id)
+    if not rec:
+        return (None, None)
+    raw_name = Path(str(rec.get("raw_workflow_file") or "")).name
+    if raw_name:
+        rp = RAW_WORKFLOWS_DIR / raw_name
+        if rp.is_file():
+            try:
+                return (rp.read_bytes(), raw_name)
+            except Exception:
+                pass
+    safe = re.sub(r"[^a-z0-9_\-]", "", str(rec.get("id") or fam_id).lower()) or "wiring_family"
+    return (json.dumps(rec, indent=2, ensure_ascii=False).encode("utf-8"), f"{safe}.wiring-family.json")
 
 
 def record_image_family(rel_path: str, fam_info: dict[str, Any] | None) -> None:
@@ -537,7 +607,8 @@ def build_director_families_context(prompt: str = "", limit: int = 8) -> str:
     ]
     for it in selectable[:limit]:
         tstr = ", ".join((it.get("tags") or [])[:5])
-        lines.append(f"- `{it['id']}` = {it.get('family')} / {it.get('subfamily')} [{tstr}] — {it.get('summary') or it.get('description', '')[:80]}")
+        src_tag = " (CivitAI)" if str(it.get("source") or "").lower() == "civitai" else ""
+        lines.append(f"- `{it['id']}` = {it.get('family')} / {it.get('subfamily')}{src_tag} [{tstr}] — {it.get('summary') or it.get('description', '')[:80]}")
     return "\n".join(lines)
 
 

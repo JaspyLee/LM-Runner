@@ -4178,7 +4178,7 @@ def direct_remote_sdxl_prompt(
         + (", guidance_mode, sag_scale, hypertile, latent_op, seamless_tile, area_regions, prompt_schedule, blend_prompt, blend_ratio, sharpen" if comfy_pipelines is not None else "")
         + (", denoise, edit_mode, outpaint, differential_diffusion, controlnet, cn_strength, cn_start, cn_end, cn_pure" if has_ref else "")
         + (", adetailer, noise_hook, regions" if (has_facedetailer and not user_adetailer) else "")
-        + ", note (very short 4-9 word rationale)."
+        + ", wiring_family_id (optional), civitai_workflow_url (optional — ONLY if the user explicitly provided a CivitAI workflow URL/ID), civitai_workflow_query (optional — ONLY if the user explicitly asked to search/download a CivitAI ComfyUI workflow), note (very short 4-9 word rationale)."
     )
 
     parts = []
@@ -4472,6 +4472,10 @@ def direct_remote_sdxl_prompt(
                 tw.update(pipe_tw)
             if isinstance(obj.get("wiring_family_id"), str) and obj["wiring_family_id"].strip():
                 tw["wiring_family_id"] = obj["wiring_family_id"].strip()
+            if isinstance(obj.get("civitai_workflow_url"), str) and obj["civitai_workflow_url"].strip():
+                tw["civitai_workflow_url"] = obj["civitai_workflow_url"].strip()
+            if isinstance(obj.get("civitai_workflow_query"), str) and obj["civitai_workflow_query"].strip():
+                tw["civitai_workflow_query"] = obj["civitai_workflow_query"].strip()
             if isinstance(obj.get("positive_tis"), list):
                 tw["positive_tis"] = [str(x).strip() for x in obj["positive_tis"][:3] if str(x or "").strip()]
             if isinstance(obj.get("negative_tis"), list):
@@ -5042,10 +5046,11 @@ def flux_generate(
                     upsample_secs = up_s
                     upsample_model = up_mid
 
-            # Resolve active Wiring Family (explicit user pin > Director-chosen saved family)
+            # Resolve active Wiring Family (explicit user pin > CivitAI workflow URL/request > Director-chosen saved family)
             # and apply explicit Advanced/Wiring Family overrides BEFORE resolving sampler/patchers/tools.
             eff_wf_info = None
             wf_overrides = {}
+            civitai_wf_imported = None
             if isinstance(wiring_family, dict) and wiring_family.get("id"):
                 eff_wf_info = {
                     "id": str(wiring_family["id"]),
@@ -5053,20 +5058,55 @@ def flux_generate(
                     "subfamily": str(wiring_family.get("subfamily") or ""),
                     "tags": list(wiring_family.get("tags") or []),
                 }
-            elif director_tweaks.get("wiring_family_id"):
-                try:
-                    import wiring_families as _wf_mod
-                    picked_wf = _wf_mod.get_family(director_tweaks["wiring_family_id"])
-                    if picked_wf and picked_wf.get("director_selectable", True):
-                        eff_wf_info = {
-                            "id": picked_wf["id"],
-                            "family": picked_wf.get("family") or "",
-                            "subfamily": picked_wf.get("subfamily") or "",
-                            "tags": list(picked_wf.get("tags") or []),
-                        }
-                        wf_overrides = _wf_mod.config_to_pipeline_overrides(picked_wf.get("config"))
-                except Exception:
-                    pass
+            else:
+                _cw_url = str(director_tweaks.get("civitai_workflow_url") or "").strip()
+                _cw_query = str(director_tweaks.get("civitai_workflow_query") or "").strip()
+                if not _cw_url:
+                    import re as _cw_re
+                    _cw_m = _cw_re.search(r"https?://(?:www\.)?civitai\.(?:com|red)/models/\d+(?:\?[^\s\"']*)?", str(prompt or ""), _cw_re.I)
+                    if _cw_m:
+                        _cw_url = _cw_m.group(0)
+                if _cw_url or _cw_query:
+                    try:
+                        import civitai_workflows as _cw_mod
+                        import wiring_families as _wf_mod
+                        if job_id:
+                            flux_job_update(job_id, stage="upsampling", pct=9, label="🌐 Downloading & auditing CivitAI ComfyUI workflow…")
+                        cw_res = _cw_mod.director_resolve_workflow(query=_cw_query, url_or_id=_cw_url, base_model="Illustrious")
+                        if cw_res.get("ok") and cw_res.get("family"):
+                            picked_wf = cw_res["family"]
+                            eff_wf_info = {
+                                "id": picked_wf["id"],
+                                "family": picked_wf.get("family") or "",
+                                "subfamily": picked_wf.get("subfamily") or "",
+                                "tags": list(picked_wf.get("tags") or []),
+                                "source": picked_wf.get("source") or "civitai",
+                                "source_url": picked_wf.get("source_url") or "",
+                            }
+                            wf_overrides = _wf_mod.config_to_pipeline_overrides(picked_wf.get("config"))
+                            civitai_wf_imported = {
+                                "id": picked_wf["id"],
+                                "name": f"{picked_wf.get('family', '')} / {picked_wf.get('subfamily', '')}",
+                                "source_url": picked_wf.get("source_url") or "",
+                                "cached": bool(cw_res.get("cached")),
+                                "compatibility_pct": (cw_res.get("audit") or {}).get("compatibility_pct"),
+                            }
+                    except Exception:
+                        pass
+                if eff_wf_info is None and director_tweaks.get("wiring_family_id"):
+                    try:
+                        import wiring_families as _wf_mod
+                        picked_wf = _wf_mod.get_family(director_tweaks["wiring_family_id"])
+                        if picked_wf and picked_wf.get("director_selectable", True):
+                            eff_wf_info = {
+                                "id": picked_wf["id"],
+                                "family": picked_wf.get("family") or "",
+                                "subfamily": picked_wf.get("subfamily") or "",
+                                "tags": list(picked_wf.get("tags") or []),
+                            }
+                            wf_overrides = _wf_mod.config_to_pipeline_overrides(picked_wf.get("config"))
+                    except Exception:
+                        pass
             user_ov = dict(pipeline_overrides) if isinstance(pipeline_overrides, dict) else {}
             merged_ov = dict(wf_overrides)
             for ok_k, ok_v in user_ov.items():
@@ -5501,6 +5541,7 @@ def flux_generate(
                 "pag_scale": pag_scale or None, "rescale_cfg": rescale_cfg or None, "freeu": use_freeu,
                 "pipeline": pipe_labels,
                 "wiring_family": eff_wf_info,
+                "civitai_workflow_imported": civitai_wf_imported,
                 "controlnet": canny_cn or None, "upscaled": upscaled_meta,
                 "adetailer": ("+".join(ad_applied) if ad_applied else None),
                 "fast": None, "seed": sd, "refs": len(refs), "best_of": 1, "attempts": 1,

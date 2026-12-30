@@ -413,6 +413,15 @@ body.noside #side { margin-left: -260px; }
 #wiringGuardDlg .wg-btns button.primary { background: var(--accent); color: #051018; border-color: var(--accent); }
 #wiringGuardDlg .wg-btns button.danger { color: #f87171; border-color: rgba(248,113,113,.45); }
 .dimg-fam-pill { display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; padding: 1px 6px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+#comfyMenu .cw-list { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; }
+#comfyMenu .cw-row { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 6px 8px; display: flex; align-items: center; gap: 8px; }
+#comfyMenu .cw-meta { min-width: 0; flex: 1 1 auto; }
+#comfyMenu .cw-name { font-weight: 600; font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#comfyMenu .cw-sub { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#comfyMenu .cw-msg { padding: 6px 8px; border-radius: 7px; font-size: 11px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--text); }
+#comfyMenu .cw-err { padding: 6px 8px; border-radius: 7px; font-size: 11px; border: 1px solid rgba(248,113,113,.45); background: rgba(248,113,113,.1); color: #fca5a5; }
+#comfyMenu .wf-badge-ok { font-size: 9.5px; padding: 1px 5px; border-radius: 99px; border: 1px solid rgba(74,222,128,.45); background: rgba(74,222,128,.12); color: #4ade80; }
+#comfyMenu .wf-badge-warn { font-size: 9.5px; padding: 1px 5px; border-radius: 99px; border: 1px solid rgba(245,158,11,.5); background: rgba(245,158,11,.12); color: #fbbf24; }
 #comfyMenu .mb-subtabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 #comfyMenu .mb-sub { padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 #comfyMenu .mb-sub:hover { color: var(--text); border-color: var(--accent); }
@@ -3072,7 +3081,11 @@ const WEB_TOOLS = [
   { type: 'function', function: { name: 'search_web_images', description: 'Search online for real reference photographs, artwork, architecture, characters, or product images (Bing Images + Wikimedia Commons fallback). Returns numbered direct image URLs you can visually inspect with inspect_web_image.',
       parameters: { type: 'object', properties: { query: { type: 'string', description: 'Visual image search query' }, count: { type: 'integer', description: 'Number of image results, 1-12 (default 6)' } }, required: ['query'] } } },
   { type: 'function', function: { name: 'inspect_web_image', description: 'Download a public http(s) image URL safely and display it directly to your vision model so you can inspect its real colors, proportions, details, clothing, architecture, lighting, and composition.',
-      parameters: { type: 'object', properties: { url: { type: 'string', description: 'Direct public http(s) image URL (from search_web_images or browse_page)' } }, required: ['url'] } } }
+      parameters: { type: 'object', properties: { url: { type: 'string', description: 'Direct public http(s) image URL (from search_web_images or browse_page)' } }, required: ['url'] } } },
+  { type: 'function', function: { name: 'search_civitai_workflows', description: 'Search CivitAI\'s dedicated ComfyUI Workflows catalog (across civitai.com and civitai.red) for reusable image generation layouts (.json, .zip packs, or workflow PNGs). Returns model IDs, base models, download counts, and filenames.',
+      parameters: { type: 'object', properties: { query: { type: 'string', description: 'Search keywords, e.g. "illustrious portrait", "upscale", "dmd2"' }, base_model: { type: 'string', description: 'Optional base model filter: "Illustrious", "SDXL 1.0", "NoobAI", "Flux.1 D", or "All"' }, sort: { type: 'string', enum: ['Most Downloaded', 'Highest Rated', 'Newest'] }, limit: { type: 'integer', description: 'Number of results (default 8)' } } } } },
+  { type: 'function', function: { name: 'download_civitai_workflow', description: 'Download a CivitAI ComfyUI workflow (by model ID, model/image URL, or direct download URL), audit its node compatibility against the live RTX 5070 Ti /object_info registry, save the raw ComfyUI .json, and register it as a reusable LM-Runner Image Wiring Family.',
+      parameters: { type: 'object', properties: { source: { type: 'string', description: 'CivitAI model ID, model URL, image URL, or direct download URL' }, entry_name: { type: 'string', description: 'Optional specific .json filename inside a multi-workflow .zip pack' }, import_all: { type: 'boolean', description: 'Import up to 6 workflows from a .zip pack as subfamilies (default false)' }, family_name: { type: 'string', description: 'Optional custom family name' }, subfamily_name: { type: 'string', description: 'Optional custom subfamily name' } }, required: ['source'] } } }
 ];
 // Agent mode: file tools that work only inside the agent's workspace folder (the bridge enforces it), plus the web.
 const AGENT_TOOLS = [
@@ -3144,7 +3157,9 @@ let agentDir = 'the workspace folder';
 // "fetch") or with the wrong argument name. Map those onto the two real tools instead of failing.
 function canonTool(name) {
   const n = String(name || '').toLowerCase().replace(/^functions?[.:]/, '');
-  if (n === 'brave_web_search' || n === 'browser_search' || n === 'fetch_page' || n === 'browse_page' || n === 'search_web_images' || n === 'inspect_web_image' || AGENT_NAMES.includes(n)) return n;
+  if (n === 'brave_web_search' || n === 'browser_search' || n === 'fetch_page' || n === 'browse_page' || n === 'search_web_images' || n === 'inspect_web_image' || n === 'search_civitai_workflows' || n === 'download_civitai_workflow' || AGENT_NAMES.includes(n)) return n;
+  if (/civitai.*workflow.*(search|find|list)|search.*civitai.*workflow/.test(n)) return 'search_civitai_workflows';
+  if (/(download|import|fetch|get).*civitai.*workflow|civitai.*workflow.*(download|import)/.test(n)) return 'download_civitai_workflow';
   if (/^(save|create|write)_?file|^write$/.test(n)) return 'write_file';      // agent names first, before the web mapping below
   if (/^(open|cat|load)_?file|^read$/.test(n)) return 'read_file';
   if (/^(ls|dir|list)(_?(dir|files|folder))?$/.test(n)) return 'list_files';
@@ -5591,6 +5606,7 @@ let _smModelsMeta = { ok: false, categories: {} };
 let _cmLoraFilter = '';
 let _cmTab = 'studio';        // 'studio' | 'browser' | 'advanced'
 let _wfState = { loaded: false, items: [], families: [], tags: [], q: '', famFilter: '', tagFilter: '', warn: '' };
+let _cwState = { q: '', base: 'Illustrious', url: '', importAll: false, loading: false, importing: '', items: [], msg: '', err: '' };
 async function loadWiringFamilies(force = false) {
   if (_wfState.loaded && !force) return _wfState.items;
   try {
@@ -6622,9 +6638,17 @@ function renderComfyMenu() {
     ).join('');
     const wfRowsHtml = wfShown.length ? wfShown.map(it => {
       const isAct = (c.wiringFamilyId === it.id);
+      const aud = it.node_audit || null;
+      const hasPct = aud && aud.compatibility_pct !== null && aud.compatibility_pct !== undefined;
+      const missList = (aud && Array.isArray(aud.missing_nodes)) ? aud.missing_nodes : [];
+      const srcBadge = it.source === 'civitai'
+        ? ('<span class="wf-tag" title="' + esc(it.source_url || 'Imported from CivitAI') + '">🌐 CivitAI</span>' +
+            (hasPct ? ('<span class="' + (aud.compatibility_pct >= 95 ? 'wf-badge-ok' : 'wf-badge-warn') + '" title="' + esc(missList.length ? ('Missing nodes: ' + missList.slice(0, 12).join(', ')) : 'All executable nodes installed on 5070 Ti') + '">' + esc(String(aud.compatibility_pct)) + '%</span>') : ''))
+        : '';
       return '<div class="wf-row' + (isAct ? ' active' : '') + '">' +
         '<div class="wf-top">' +
           '<span class="wf-title">' + (it.locked ? '🔒 ' : '') + esc(it.family) + ' <span style="color:var(--muted);font-weight:400">/</span> ' + esc(it.subfamily) + '</span>' +
+          srcBadge +
           (it.director_selectable !== false ? '<span class="wf-tag" title="LLM Director can auto-select this preset">🤖 Dir</span>' : '') +
           '<span style="font-size:10.5px;color:var(--muted)">' + (it.image_count || 0) + ' img</span>' +
         '</div>' +
@@ -6634,11 +6658,44 @@ function renderComfyMenu() {
           '<button type="button" class="cm-pill' + (isAct ? ' on' : '') + '" data-wfload="' + esc(it.id) + '">' + (isAct ? '✓ Active' : 'Load') + '</button>' +
           '<button type="button" class="cm-pill" data-wffork="' + esc(it.id) + '" title="Clone into a new subfamily">🧬 Fork</button>' +
           '<button type="button" class="cm-pill" data-wfimgs="' + esc(it.id) + '" title="Explore images created by this wiring family">🔍 Images</button>' +
+          '<a class="cm-pill" href="' + esc(BRIDGE + '/flux/wiring-families/export?id=' + encodeURIComponent(it.id)) + '" download style="text-decoration:none" title="Export ComfyUI workflow JSON">⬇ .json</a>' +
           '<button type="button" class="cm-pill" data-wflock="' + esc(it.id) + '" data-lock="' + (it.locked ? '0' : '1') + '" title="' + (it.locked ? 'Unlock to allow edits' : 'Lock to prevent accidental overwrite') + '">' + (it.locked ? '🔓 Unlock' : '🔒 Lock') + '</button>' +
           (!it.locked ? '<button type="button" class="cm-pill" data-wfdel="' + esc(it.id) + '" title="Delete unlocked wiring family">🗑</button>' : '') +
         '</div>' +
       '</div>';
     }).join('') : '<div style="padding:12px;color:var(--muted);font-size:11.5px;text-align:center;border:1px dashed var(--line);border-radius:8px">No wiring families match this filter.</div>';
+
+    const cwBaseOpts = [['Illustrious','Illustrious'],['SDXL 1.0','SDXL 1.0'],['NoobAI','NoobAI'],['Flux.1 D','Flux.1 D'],['All','All']].map(([v,l]) => selOpt(v, _cwState.base || 'Illustrious', l)).join('');
+    const cwResHtml = _cwState.items.length ? ('<div class="cw-list">' + _cwState.items.map(it => {
+      const f0 = (it.files && it.files[0]) || {};
+      const fInfo = f0.name ? (f0.ext || '').toUpperCase() + (f0.size_kb ? ' · ' + f0.size_kb + 'KB' : '') : '';
+      const busy = _cwState.importing === String(it.model_id);
+      return '<div class="cw-row">' +
+        '<div class="cw-meta">' +
+          '<div class="cw-name" title="' + esc(it.name || '') + '">' + esc(it.name || ('Workflow ' + it.model_id)) + '</div>' +
+          '<div class="cw-sub">' + esc([it.base_model || '?', (it.downloads || 0).toLocaleString() + ' dl', fInfo, it.creator ? '@' + it.creator : ''].filter(Boolean).join(' · ')) + '</div>' +
+        '</div>' +
+        (it.source_url ? '<a class="cm-pill" href="' + esc(it.source_url) + '" target="_blank" rel="noopener" style="padding:3px 6px;text-decoration:none" title="Open on CivitAI">↗</a>' : '') +
+        '<button type="button" class="cm-pill on" data-cwimp="' + esc(String(it.model_id)) + '"' + (busy ? ' disabled' : '') + ' style="padding:3px 8px;white-space:nowrap">' + (busy ? '⏳…' : '⬇ Import') + '</button>' +
+      '</div>';
+    }).join('') + '</div>') : '';
+    const cwCardHtml =
+      '<div class="adv-card">' +
+        '<div class="adv-card-h"><span>🌐 Import ComfyUI Workflow (CivitAI / JSON)</span><span class="sub">Audits nodes vs 5070 Ti</span></div>' +
+        '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
+          '<input type="text" id="cwSearch" placeholder="Search CivitAI workflows…" value="' + esc(_cwState.q) + '" style="flex:1 1 130px;font-size:11.5px;padding:4px 7px">' +
+          '<select id="cwBase" style="font-size:11.5px;padding:4px 6px">' + cwBaseOpts + '</select>' +
+          '<button type="button" class="cm-pill on" id="cwSearchBtn"' + (_cwState.loading ? ' disabled' : '') + '>' + (_cwState.loading ? '⏳…' : '🔍 Search') + '</button>' +
+        '</div>' +
+        '<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">' +
+          '<input type="text" id="cwUrl" placeholder="Paste CivitAI model/image URL or ID…" value="' + esc(_cwState.url) + '" style="flex:1 1 140px;font-size:11.5px;padding:4px 7px">' +
+          '<label style="display:inline-flex;align-items:center;gap:3px;font-size:10.5px;color:var(--muted);cursor:pointer;white-space:nowrap"><input type="checkbox" id="cwAll"' + (_cwState.importAll ? ' checked' : '') + '> All ZIP</label>' +
+          '<button type="button" class="cm-pill" id="cwImportUrlBtn"' + (_cwState.importing === 'url' ? ' disabled' : '') + '>' + (_cwState.importing === 'url' ? '⏳…' : '⬇ Import') + '</button>' +
+        '</div>' +
+        (_cwState.msg ? '<div class="cw-msg">✓ ' + esc(_cwState.msg) + '</div>' : '') +
+        (_cwState.err ? '<div class="cw-err">⚠ ' + esc(_cwState.err) + '</div>' : '') +
+        cwResHtml +
+      '</div>';
 
     const warnHtml = _wfState.warn
       ? ('<div class="wf-warn"><span>⚠ ' + esc(_wfState.warn) + '</span>' +
@@ -6677,6 +6734,7 @@ function renderComfyMenu() {
               '</div>' +
             '</div>' +
           '</div>' +
+          cwCardHtml +
         '</div>' +
         '<div class="adv-col">' +
           '<div class="adv-card">' +
@@ -6891,6 +6949,59 @@ function renderComfyMenu() {
       await loadWiringFamilies(true);
       applyWiringFamilyRecord(j.item);
     };
+    // CivitAI Workflow Importer bindings
+    const runCwSearch = async () => {
+      _cwState.loading = true; _cwState.err = ''; _cwState.msg = '';
+      renderComfyMenu();
+      try {
+        const qs = new URLSearchParams({ q: _cwState.q || '', base: _cwState.base || 'Illustrious', limit: '10' });
+        const r = await fetch(BRIDGE + '/flux/civitai-workflows?' + qs.toString(), { cache: 'no-store' });
+        const j = await r.json();
+        if (!r.ok || !j.ok) { _cwState.err = (j && j.error) || 'Search failed'; _cwState.items = []; }
+        else { _cwState.items = j.items || []; _cwState.msg = 'Found ' + _cwState.items.length + ' workflow(s) on ' + (j.host || 'civitai.com'); }
+      } catch (e) { _cwState.err = String(e.message || e); }
+      _cwState.loading = false;
+      if (!m.hidden && _cmTab === 'advanced') renderComfyMenu();
+    };
+    const runCwImport = async (srcVal, key) => {
+      if (!srcVal) { _cwState.err = 'Enter a CivitAI URL or model ID.'; renderComfyMenu(); return; }
+      _cwState.importing = key; _cwState.err = ''; _cwState.msg = '';
+      renderComfyMenu();
+      try {
+        const r = await fetch(BRIDGE + '/flux/civitai-workflows/import', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: srcVal, import_all: !!_cwState.importAll, locked: true, director_selectable: true }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) { _cwState.err = (j && j.error) || 'Import failed'; }
+        else {
+          const aud = j.audit || {};
+          const miss = (aud.missing_nodes || []).length;
+          const pctTxt = (aud.compatibility_pct !== null && aud.compatibility_pct !== undefined)
+            ? (aud.compatibility_pct + '% 5070 Ti compat' + (miss ? ', ' + miss + ' missing node(s) mapped to LM-Runner pipeline' : ''))
+            : 'offline audit';
+          _cwState.msg = 'Imported ' + (j.imported || []).length + ' preset(s): ' + (j.primary ? (j.primary.family + ' / ' + j.primary.subfamily) : '') + ' (' + pctTxt + ')';
+          _cwState.url = '';
+          await loadWiringFamilies(true);
+          if (j.primary) applyWiringFamilyRecord(j.primary);
+        }
+      } catch (e) { _cwState.err = String(e.message || e); }
+      _cwState.importing = '';
+      if (!m.hidden && _cmTab === 'advanced') renderComfyMenu();
+    };
+    if (m.querySelector('#cwSearch')) {
+      m.querySelector('#cwSearch').oninput = (e) => { _cwState.q = e.target.value; };
+      m.querySelector('#cwSearch').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); runCwSearch(); } };
+    }
+    if (m.querySelector('#cwBase')) m.querySelector('#cwBase').onchange = (e) => { _cwState.base = e.target.value; };
+    if (m.querySelector('#cwSearchBtn')) m.querySelector('#cwSearchBtn').onclick = () => runCwSearch();
+    if (m.querySelector('#cwUrl')) {
+      m.querySelector('#cwUrl').oninput = (e) => { _cwState.url = e.target.value; };
+      m.querySelector('#cwUrl').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); runCwImport((_cwState.url || '').trim(), 'url'); } };
+    }
+    if (m.querySelector('#cwAll')) m.querySelector('#cwAll').onchange = (e) => { _cwState.importAll = !!e.target.checked; };
+    if (m.querySelector('#cwImportUrlBtn')) m.querySelector('#cwImportUrlBtn').onclick = () => runCwImport((_cwState.url || '').trim(), 'url');
+    m.querySelectorAll('[data-cwimp]').forEach(b => { b.onclick = () => runCwImport(b.dataset.cwimp, b.dataset.cwimp); });
     return;
   }
 

@@ -1220,20 +1220,9 @@ body.doc-open #mascot, body.doc-open #mascotVeil { opacity: 0 !important; visibi
 #docLiveBadge { display: none; align-items: center; gap: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; color: var(--accent); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 8%, transparent); flex: none; }
 #docMobileBack { position: fixed; top: max(10px, env(safe-area-inset-top)); right: calc(12px + var(--duo-rail, 0px)); z-index: 30; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 600 12.5px/1 system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.3); cursor: pointer; }
 #docMobileBack[hidden] { display: none; }
-/* Expanded full-page mode: Doc fills the page, pushing #main into a compact Left Live Inference Sidebar */
-body.doc-open.doc-expanded.noside #side { margin-left: -260px; pointer-events: none; }
-body.doc-open.doc-expanded:not(.noside) #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 22; margin-left: 0; pointer-events: auto; background: var(--side) !important; box-shadow: 12px 0 36px rgba(0, 0, 0, .55); }
-body.doc-open.doc-expanded:not(.noside) #sideScrim { display: block; }
-body.doc-open.doc-expanded:not(.noside) #sideClose { display: inline-flex; align-items: center; justify-content: center; }
+/* Expanded mode: Doc / Image viewer fills the entire width of the chat pane (#main) */
 body.doc-open:not(.noside):not(.doc-expanded):not(.doc-mobile-full) #docPane { width: min(520px, calc((100vw - 260px) * 0.48)); }
-body.doc-open.doc-expanded #main { width: 330px; min-width: 280px; max-width: 350px; flex: none; border-right: 1px solid var(--line); }
-body.doc-open.doc-expanded #docLiveBadge { display: flex; }
-body.doc-open.doc-expanded #top .title { font-size: 13px; }
-body.doc-open.doc-expanded #top #mascotBtn, body.doc-open.doc-expanded #top #liveBtn, body.doc-open.doc-expanded #top #theme, body.doc-open.doc-expanded #top #pwaReload, body.doc-open.doc-expanded #top #meter { display: none; }
-body.doc-open.doc-expanded #msgs { padding: 10px 10px 16px; font-size: 13.5px; }
-body.doc-open.doc-expanded #composer { padding: 6px 8px 8px; }
-body.doc-open.doc-expanded #tools .pill:not(#think):not(#loopBtn):not(#web):not(#agent) { display: none; }
-body.doc-open.doc-expanded #hint { display: none; }
+body.doc-open.doc-expanded #main { display: none; }
 body.doc-open.doc-expanded #docPane { flex: 1; width: auto !important; min-width: 0; border-left: 0; box-shadow: none; }
 body.doc-open.doc-expanded #docResize { display: none; }
 /* Constrained mobile screens & iPhone Duo cover screen: automatic full-screen doc editor */
@@ -1453,7 +1442,7 @@ body.doc-open.doc-mobile-full.doc-mobile-peek #docPane { display: none; }
     <input id="docName" type="text" value="scratchpad.md" placeholder="filename.md" aria-label="Document filename">
     <span id="docImgHeadTitle" hidden>🖼 Workspace Images</span>
     <button class="icon" id="docMobileLive" hidden title="Peek at live inference chat">💬</button>
-    <button class="icon" id="docExpand" title="Expand full-page with Live Inference sidebar on the left">⤢</button>
+    <button class="icon" id="docExpand" title="Expand to fill the chat pane">⤢</button>
     <button class="icon" id="docClose" title="Close document pane">✕</button>
   </header>
   <div id="docBar">
@@ -11862,7 +11851,7 @@ async function attachDocImageItem(it, mode = 'chat') {
   else if (mode === 'imagine' && !(cfg.comfy && cfg.comfy.imagineMode) && !inp.value.trim()) inp.value = '/imagine ';
   grow();
   $('docStatus').textContent = 'Attached ' + it.name + (mode === 'studio' ? ' to /studio' : (mode === 'imagine' ? ' for img2img' : ' to chat'));
-  if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+  revealChatForDocAction();
   inp.focus();
 }
 async function iterateDocImage(it, targetFamily = null) {
@@ -11882,7 +11871,7 @@ async function iterateDocImage(it, targetFamily = null) {
     if (it.rel) pendingImgMeta.set(dataUrl, { rel: it.rel, prompt: '', director_prompt: '', director_note: '' });
     const parsed = parseImagineCommand(cleanPrompt);
     $('docStatus').textContent = `Running ${engLbl} img2img on ${it.name}…`;
-    if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+    revealChatForDocAction();
     await executeFluxImagine(Object.assign({}, parsed, { images: [dataUrl], model_family: fam }), { raw: `🔁 img2img (${engLbl} · ${it.name}): ${cleanPrompt}`, reuseUser: false });
     await refreshDocImages();
   } catch (e) { $('docStatus').textContent = 'img2img failed: ' + (e.message || e); }
@@ -12205,7 +12194,7 @@ async function attachCurrentDocImage(prefillImagine = false) {
     if (prefillImagine && !(cfg.comfy && cfg.comfy.imagineMode) && !$('input').value.trim()) $('input').value = '/imagine ';
     grow();
     $('docStatus').textContent = 'Attached ' + it.name + (prefillImagine ? ' to /imagine' : ' to chat');
-    if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+    revealChatForDocAction();
     $('input').focus();
   } catch (e) { $('docStatus').textContent = 'Could not attach image: ' + (e.message || e); }
 }
@@ -12278,18 +12267,16 @@ function updateDocResponsive() {
   }
   setDocView(docView);
 }
+function revealChatForDocAction() {
+  if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+  else if (docExpanded) { setDocExpanded(false); }
+}
 function setDocExpanded(on) {
   if (isConstrainedMobile()) return;
   docExpanded = !!on;
-  if (docExpanded) {
-    docSideWasOpen = !document.body.classList.contains('noside');
-    document.body.classList.add('noside');
-  } else if (docSideWasOpen && window.innerWidth > 760) {
-    document.body.classList.remove('noside');
-  }
   document.body.classList.toggle('doc-expanded', docExpanded);
   $('docExpand').textContent = docExpanded ? '⤡' : '⤢';
-  $('docExpand').title = docExpanded ? 'Restore right-side pane' : 'Expand full-page with Live Inference sidebar on the left';
+  $('docExpand').title = docExpanded ? 'Restore split view' : 'Expand to fill the chat pane';
   updateDocResponsive();
 }
 async function refreshDocFiles() {
@@ -12422,7 +12409,7 @@ $('docAttach').onclick = () => {
   pendingDocs.push({ name, text: txt });
   renderPending();
   $('docStatus').textContent = 'Attached ' + name + ' to chat composer';
-  if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+  revealChatForDocAction();
   $('input').focus();
 };
 $('docDl').onclick = () => {
@@ -12689,7 +12676,7 @@ async function iterateFromImageMeta(it, triggerBtn = null) {
     const prefix = c.imagineMode ? '' : '/imagine ';
     inp.value = [prefix.trim(), sizeFlag, promptTxt].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ');
     grow();
-    if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); }
+    revealChatForDocAction();
     inp.focus();
 
     const summary = [
@@ -12778,7 +12765,7 @@ function renderDocImgMetaDrawer(it, d) {
     if (!txt) return;
     const inp = $('input');
     inp.value = ((cfg.comfy && cfg.comfy.imagineMode) ? '' : '/imagine ') + txt;
-    grow(); if (isConstrainedMobile()) { docMobilePeeking = true; updateDocResponsive(); } inp.focus();
+    grow(); revealChatForDocAction(); inp.focus();
   };
   const closeB = drawer.querySelector('#docImgMetaClose');
   if (closeB) closeB.onclick = () => { drawer.hidden = true; if ($('docImgInfoBtn')) { $('docImgInfoBtn').classList.remove('on'); $('docImgInfoBtn').setAttribute('aria-expanded', 'false'); } };
